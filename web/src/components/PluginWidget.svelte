@@ -16,6 +16,10 @@
   let err = $state('')
   let frame = $state<HTMLIFrameElement>()
   let frameH = $state(120)
+  // The frame stays invisible until the plugin has drawn data, so the
+  // browser's empty (often white) frame never shows while it loads.
+  let posted = false
+  let drawn = $state(false)
   let running = $state('')
 
   async function tick() {
@@ -54,6 +58,7 @@
       actions: (w.actions ?? []).map((a) => ({ id: a.id, label: a.label })),
     }
     frame.contentWindow.postMessage(JSON.parse(JSON.stringify(msg)), '*') // the frame's origin is opaque ("null")
+    posted = true
   }
 
   function onMessage(e: MessageEvent) {
@@ -66,6 +71,7 @@
         break
       case 'casadash:height':
         if (typeof m.height === 'number' && isFinite(m.height)) frameH = Math.max(40, Math.min(1500, Math.ceil(m.height)))
+        if (posted) drawn = true
         break
       case 'casadash:open':
         try {
@@ -101,8 +107,10 @@
     tick()
     const t = setInterval(tick, 30_000)
     window.addEventListener('message', onMessage)
+    const show = setTimeout(() => (drawn = true), 8000) // never hide a plugin UI for good
     return () => {
       clearInterval(t)
+      clearTimeout(show)
       window.removeEventListener('message', onMessage)
     }
   })
@@ -121,15 +129,19 @@
     <p class="err-text small">{err || res?.error}</p>
   {/if}
   {#if w.ui}
-    <iframe
-      bind:this={frame}
-      src="/api/widgets/plugin/{encodeURIComponent(w.id)}/ui"
-      sandbox="allow-scripts"
-      referrerpolicy="no-referrer"
-      title={title}
-      style="height: {frameH}px"
-      onload={post}
-    ></iframe>
+    <div class="frame">
+      <iframe
+        bind:this={frame}
+        src="/api/widgets/plugin/{encodeURIComponent(w.id)}/ui"
+        sandbox="allow-scripts"
+        referrerpolicy="no-referrer"
+        title={title}
+        class:loading={!drawn}
+        style="height: {frameH}px"
+        onload={post}
+      ></iframe>
+      {#if !drawn && !err && !res?.error}<p class="muted small loading-note">Loading…</p>{/if}
+    </div>
   {:else if err || res?.error}
     <!-- error shown above -->
   {:else if !res}
@@ -188,6 +200,22 @@
     border: none;
     background: transparent;
     color-scheme: normal;
+  }
+  /* opacity, not visibility or zero height: browsers pause hidden frames */
+  iframe.loading {
+    opacity: 0;
+  }
+  iframe {
+    transition: opacity 0.15s;
+  }
+  .frame {
+    position: relative;
+  }
+  .loading-note {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: 0;
   }
   .acts {
     display: flex;
