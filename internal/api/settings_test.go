@@ -18,14 +18,14 @@ func TestNormalizeTimeAndTokens(t *testing.T) {
 		t.Fatalf("public view leaks: %+v", pub)
 	}
 
-	st.Appearance.TimeZone = "Europe/Vilnius"
+	st.Appearance.TimeZone = "Europe/Berlin"
 	st.Appearance.TimeFormat = "12h"
 	st.Appearance.DateFormat = "bogus"
 	st.normalize(prev)
 	if st.Pulse == nil || st.Pulse.Token != "pulse-secret" || st.Docker[0].Token != "docker-secret" || st.Docker[0].HasToken {
 		t.Errorf("masked tokens not restored: %+v %+v", st.Pulse, st.Docker[0])
 	}
-	if st.Appearance.TimeZone != "Europe/Vilnius" || st.Appearance.TimeFormat != "12h" || st.Appearance.DateFormat != "long" {
+	if st.Appearance.TimeZone != "Europe/Berlin" || st.Appearance.TimeFormat != "12h" || st.Appearance.DateFormat != "long" {
 		t.Errorf("time settings: %+v", st.Appearance)
 	}
 

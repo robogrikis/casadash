@@ -105,6 +105,6 @@ export function timeZones(): string[] {
   try {
     return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone')
   } catch {
-    return ['UTC', 'Europe/London', 'Europe/Berlin', 'Europe/Vilnius', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo']
+    return ['UTC', 'Europe/London', 'Europe/Berlin', 'Europe/Helsinki', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo']
   }
 }
