@@ -123,10 +123,10 @@ func TestWeather(t *testing.T) {
 	om := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if r.URL.Path == "/geo" {
-			_, _ = w.Write([]byte(`{"results":[{"name":"Vilnius","admin1":"Vilnius","country":"Lithuania","latitude":54.687,"longitude":25.28}]}`))
+			_, _ = w.Write([]byte(`{"results":[{"name":"Berlin","admin1":"Berlin","country":"Germany","latitude":52.52,"longitude":13.405}]}`))
 			return
 		}
-		if r.URL.Query().Get("latitude") != "54.687" || r.URL.Query().Get("temperature_unit") != "" {
+		if r.URL.Query().Get("latitude") != "52.520" || r.URL.Query().Get("temperature_unit") != "" {
 			w.WriteHeader(400)
 			return
 		}
@@ -140,12 +140,12 @@ func TestWeather(t *testing.T) {
 	if code, _ := call(t, s.handleWeather, "GET", "/", nil); code != 404 {
 		t.Errorf("weather on by default: %d", code)
 	}
-	_, places := callList(t, s.handleWeatherPlaces, "/?q=Vilnius")
-	if len(places) != 1 || places[0].(map[string]any)["lat"] != 54.687 {
+	_, places := callList(t, s.handleWeatherPlaces, "/?q=Berlin")
+	if len(places) != 1 || places[0].(map[string]any)["lat"] != 52.52 {
 		t.Fatalf("places: %v", places)
 	}
 	st := s.loadSettings(ctx)
-	st.Weather = Weather{Enabled: true, Place: "Vilnius", Lat: 54.687, Lon: 25.28, Units: "celsius"}
+	st.Weather = Weather{Enabled: true, Place: "Berlin", Lat: 52.52, Lon: 13.405, Units: "celsius"}
 	st.normalize(st)
 	_ = s.store.SetJSON(ctx, "settings", st)
 	for range 3 {
