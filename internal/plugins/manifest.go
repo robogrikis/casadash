@@ -1,0 +1,315 @@
+// Package plugins implements CasaDash plugins: manifests, settings
+// validation, and the engine that runs no-code (declarative) plugins.
+// See docs/plugins.md for the design.
+package plugins
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// APIVersion is the manifest format this CasaDash understands.
+const APIVersion = 1
+
+type Manifest struct {
+	API         int         `json:"api"`
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Version     string      `json:"version"`
+	Description string      `json:"description,omitempty"`
+	Author      string      `json:"author,omitempty"`
+	License     string      `json:"license,omitempty"`
+	Homepage    string      `json:"homepage,omitempty"`
+	Icon        string      `json:"icon,omitempty"`
+	Settings    []Field     `json:"settings,omitempty"`
+	Fetch       *Fetch      `json:"fetch,omitempty"`
+	Widget      *Widget     `json:"widget,omitempty"`
+	Permissions Permissions `json:"permissions,omitempty"`
+}
+
+type Field struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Type        string   `json:"type"` // text url number bool select secret
+	Required    bool     `json:"required,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Help        string   `json:"help,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Pattern     string   `json:"pattern,omitempty"`
+	Min         *float64 `json:"min,omitempty"`
+	Max         *float64 `json:"max,omitempty"`
+	Options     []Option `json:"options,omitempty"`
+}
+
+type Option struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type Fetch struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Format  string            `json:"format"` // json | feed
+	Every   string            `json:"every,omitempty"`
+}
+
+type Widget struct {
+	Type  string     `json:"type"` // list | stats
+	Title string     `json:"title,omitempty"`
+	Items string     `json:"items,omitempty"`
+	Limit string     `json:"limit,omitempty"`
+	Item  ItemTmpl   `json:"item,omitempty"`
+	Stats []StatTmpl `json:"stats,omitempty"`
+}
+
+type ItemTmpl struct {
+	Title string `json:"title,omitempty"`
+	Link  string `json:"link,omitempty"`
+	Meta  string `json:"meta,omitempty"`
+}
+
+type StatTmpl struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+type Permissions struct {
+	Hosts []string `json:"hosts,omitempty"`
+}
+
+var (
+	idRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	keyRe     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,39}$`)
+	versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
+	hostRe    = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:\d+)?$`)
+)
+
+// Parse decodes and validates a manifest.
+func Parse(b []byte) (*Manifest, error) {
+	var m Manifest
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	return &m, m.Validate()
+}
+
+func (m *Manifest) Validate() error {
+	var errs []string
+	bad := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
+	if m.API != APIVersion {
+		bad("api must be %d (this CasaDash understands api %d)", APIVersion, APIVersion)
+	}
+	if !idRe.MatchString(m.ID) {
+		bad("id must be lowercase letters, digits and '-' (max 40)")
+	}
+	if strings.TrimSpace(m.Name) == "" || len(m.Name) > 60 {
+		bad("name is required (max 60 characters)")
+	}
+	if !versionRe.MatchString(m.Version) {
+		bad("version must look like 1.2.3")
+	}
+	if len(m.Description) > 300 {
+		bad("description is too long (max 300)")
+	}
+	if m.Homepage != "" && !isWebURL(m.Homepage) {
+		bad("homepage must be an http(s) URL")
+	}
+	seen := map[string]bool{}
+	for i, f := range m.Settings {
+		if !keyRe.MatchString(f.Key) || seen[f.Key] {
+			bad("settings[%d]: key must be a unique identifier", i)
+		}
+		seen[f.Key] = true
+		switch f.Type {
+		case "text", "url", "number", "bool", "secret":
+		case "select":
+			if len(f.Options) == 0 {
+				bad("settings[%d]: select needs options", i)
+			}
+		default:
+			bad("settings[%d]: unknown type %q", i, f.Type)
+		}
+		if f.Pattern != "" {
+			if _, err := regexp.Compile(f.Pattern); err != nil {
+				bad("settings[%d]: bad pattern: %v", i, err)
+			}
+		}
+	}
+	for _, h := range m.Permissions.Hosts {
+		if !hostRe.MatchString(h) {
+			bad("permissions.hosts: %q is not a host name", h)
+		}
+	}
+	if m.Fetch == nil || m.Widget == nil {
+		bad("fetch and widget are required for no-code plugins")
+	} else {
+		switch m.Fetch.Format {
+		case "json", "feed":
+		default:
+			bad("fetch.format must be json or feed")
+		}
+		if strings.TrimSpace(m.Fetch.URL) == "" {
+			bad("fetch.url is required")
+		}
+		if _, err := m.Every(); err != nil {
+			bad("fetch.every: %v", err)
+		}
+		for k := range m.Fetch.Headers {
+			if strings.EqualFold(k, "host") || strings.ContainsAny(k, " :\r\n") {
+				bad("fetch.headers: %q not allowed", k)
+			}
+		}
+		switch m.Widget.Type {
+		case "list":
+			if m.Widget.Item.Title == "" {
+				bad("list widget needs item.title (items \"\" means the whole response)")
+			}
+		case "stats":
+			if len(m.Widget.Stats) == 0 || len(m.Widget.Stats) > 12 {
+				bad("stats widget needs 1 to 12 stats")
+			}
+		default:
+			bad("widget.type must be list or stats")
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// Every is the cache time for fetched data (default 5m, minimum 30s).
+func (m *Manifest) Every() (time.Duration, error) {
+	if m.Fetch == nil || m.Fetch.Every == "" {
+		return 5 * time.Minute, nil
+	}
+	d, err := time.ParseDuration(m.Fetch.Every)
+	if err != nil {
+		return 0, err
+	}
+	if d < 30*time.Second {
+		return 0, errors.New("must be at least 30s")
+	}
+	return d, nil
+}
+
+// Secret reports whether a setting key is a secret.
+func (m *Manifest) Secret(key string) bool {
+	for _, f := range m.Settings {
+		if f.Key == key {
+			return f.Type == "secret"
+		}
+	}
+	return false
+}
+
+// CleanSettings validates user input against the manifest, applies defaults
+// and converts types. Unknown keys are dropped.
+func (m *Manifest) CleanSettings(in map[string]any) (map[string]any, error) {
+	out := map[string]any{}
+	var errs []string
+	for _, f := range m.Settings {
+		v, ok := in[f.Key]
+		if !ok || v == nil || v == "" {
+			if f.Default != nil {
+				v, ok = f.Default, true
+			} else if f.Type == "bool" {
+				v, ok = false, true
+			} else {
+				ok = false
+			}
+		}
+		if !ok {
+			if f.Required {
+				errs = append(errs, f.Label+" is required")
+			}
+			continue
+		}
+		switch f.Type {
+		case "number":
+			n, err := toFloat(v)
+			if err != nil {
+				errs = append(errs, f.Label+" must be a number")
+				continue
+			}
+			if (f.Min != nil && n < *f.Min) || (f.Max != nil && n > *f.Max) {
+				errs = append(errs, fmt.Sprintf("%s must be between %v and %v", f.Label, deref(f.Min), deref(f.Max)))
+				continue
+			}
+			out[f.Key] = n
+		case "bool":
+			b, isBool := v.(bool)
+			if !isBool {
+				errs = append(errs, f.Label+" must be true or false")
+				continue
+			}
+			out[f.Key] = b
+		default:
+			s := strings.TrimSpace(fmt.Sprint(v))
+			if len(s) > 2000 {
+				errs = append(errs, f.Label+" is too long")
+				continue
+			}
+			if f.Type == "url" && !isWebURL(s) {
+				errs = append(errs, f.Label+" must be an http(s) URL")
+				continue
+			}
+			if f.Type == "select" && !hasOption(f.Options, s) {
+				errs = append(errs, f.Label+" has an unknown value")
+				continue
+			}
+			if f.Pattern != "" && !regexp.MustCompile(f.Pattern).MatchString(s) {
+				errs = append(errs, f.Label+" has the wrong format")
+				continue
+			}
+			out[f.Key] = s
+		}
+	}
+	if len(errs) > 0 {
+		return out, errors.New(strings.Join(errs, "; "))
+	}
+	return out, nil
+}
+
+func hasOption(opts []Option, v string) bool {
+	for _, o := range opts {
+		if o.Value == v {
+			return true
+		}
+	}
+	return false
+}
+
+func deref(f *float64) any {
+	if f == nil {
+		return "any"
+	}
+	return *f
+}
+
+func toFloat(v any) (float64, error) {
+	switch n := v.(type) {
+	case float64:
+		return n, nil
+	case int:
+		return float64(n), nil
+	case string:
+		return strconv.ParseFloat(strings.TrimSpace(n), 64)
+	case json.Number:
+		return n.Float64()
+	}
+	return 0, errors.New("not a number")
+}
+
+func isWebURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}

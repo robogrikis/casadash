@@ -101,7 +101,7 @@ func main() {
 
 	srv, err := api.New(api.Options{
 		Store: st, Pinger: pinger, Host: hoststats.New(*procPath, *diskPath),
-		DataDir: *dataDir, Web: webui.FS(), SecureCookie: *secure,
+		DataDir: *dataDir, Web: webui.FS(), SecureCookie: *secure, Version: version,
 	})
 	if err != nil {
 		slog.Error("init", "err", err)

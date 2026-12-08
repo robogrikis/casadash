@@ -56,6 +56,7 @@ export interface DockerEndpoint {
 export interface AppState {
   groups: Group[]
   settings: Settings
+  widgets: WidgetSummary[]
   authed: boolean
   needsSetup: boolean
   dockerEndpoints: { id: string; name: string }[]
@@ -178,4 +179,74 @@ export const api = {
   post: <T>(p: string, b?: unknown) => req<T>('POST', p, b),
   put: <T>(p: string, b?: unknown) => req<T>('PUT', p, b),
   del: <T>(p: string) => req<T>('DELETE', p),
+}
+
+// ---- plugins (see docs/plugins.md) ----
+
+export interface PluginField {
+  key: string
+  label: string
+  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret'
+  required?: boolean
+  default?: unknown
+  help?: string
+  placeholder?: string
+  pattern?: string
+  min?: number
+  max?: number
+  options?: { value: string; label: string }[]
+}
+
+export interface PluginManifest {
+  api: number
+  id: string
+  name: string
+  version: string
+  description?: string
+  author?: string
+  license?: string
+  homepage?: string
+  icon?: string
+  settings?: PluginField[]
+  permissions?: { hosts?: string[] }
+  widget?: { type: string }
+}
+
+export interface PluginView {
+  manifest: PluginManifest
+  readme: string
+  source: string
+  missing?: boolean
+}
+
+export interface PluginWidget {
+  id: string
+  plugin: string
+  title: string
+  enabled: boolean
+  settings: Record<string, unknown>
+}
+
+export interface PluginList {
+  installed: PluginView[]
+  available: PluginView[]
+  widgets: PluginWidget[]
+}
+
+export interface WidgetSummary {
+  id: string
+  plugin: string
+  title: string
+  icon?: string
+  type: string
+}
+
+export interface WidgetResult {
+  type: 'list' | 'stats'
+  title?: string
+  link?: string
+  items?: { title: string; link?: string; meta?: string }[]
+  stats?: { label: string; value: string }[]
+  fetched: string
+  error?: string
 }

@@ -20,15 +20,14 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 
 These are directions, not promises. The order is a rough priority.
 
-### 1. Integrations and plugins
+### 1. Plugins
 
-Let other self-hosted services feed live data into tiles and widgets: Pi-hole blocked %, Jellyfin "now playing", Sonarr/Radarr queues, qBittorrent speeds, Immich stats, Uptime Kuma, Syncthing, Nginx Proxy Manager.
+Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr/Radarr, Immich, Uptime Kuma, Syncthing and more. The full design is in [docs/plugins.md](docs/plugins.md).
 
-The plan, in stages:
-
-1. **Built-in integrations behind one Go interface.** Each integration has a settings form (generated from a schema, so it's still all GUI), a poll interval and a small widget. The backend proxies every call, so API keys never reach the browser.
-2. **A "widget endpoint" spec** so anything can plug in without changing CasaDash. A service or script serves JSON like `{title, items: [{label, value, status}]}` and CasaDash renders it. That's enough for most homelab scripts.
-3. **Real plugins, maybe.** Sandboxed WASM or JS plugins can bring their own UI. This only happens if stages 1–2 aren't enough, because a plugin runtime adds a lot of attack surface.
+- [x] **Phase 1, foundation:** plugin manager in Settings, no-code plugins (JSON and RSS/Atom), list and stats widgets, install from the bundled catalog or a URL, secrets kept on the server. Bundled: RSS feed, GitHub releases.
+- [ ] **Phase 2, layout:** place and resize widgets and app tiles on a grid, in groups or the sidebar.
+- [ ] **Phase 3, code plugins:** sandboxed WebAssembly (wazero), Go SDK and template; Pulse moves out of the core into a `casadash-plugins` repo as the advanced example.
+- [ ] **Phase 4:** custom UI in sandboxed iframes, plugin actions with a permission prompt, homepage `customapi` import.
 
 ### 2. AI and MCP
 

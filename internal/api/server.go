@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/robogrikis/casadash/internal/plugins"
+	bundled "github.com/robogrikis/casadash/plugins"
 	"io"
 	"io/fs"
 	"mime"
@@ -51,6 +53,9 @@ type Server struct {
 	docker map[string]*docker.Client
 
 	icons iconCache
+
+	catalog []plugins.Package // bundled plugins
+	plugEng *plugins.Engine
 }
 
 type Options struct {
@@ -60,6 +65,7 @@ type Options struct {
 	DataDir      string
 	Web          fs.FS
 	SecureCookie bool
+	Version      string
 }
 
 func New(o Options) (*Server, error) {
@@ -67,9 +73,15 @@ func New(o Options) (*Server, error) {
 	if err := os.MkdirAll(up, 0o755); err != nil {
 		return nil, err
 	}
+	catalog, err := plugins.LoadCatalog(bundled.FS)
+	if err != nil {
+		return nil, fmt.Errorf("bundled plugins: %w", err)
+	}
 	return &Server{
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{},
+		catalog: catalog,
+		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}, nil
 }
 
@@ -84,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	m.HandleFunc("GET /api/widgets/host", s.handleHost)
 	m.HandleFunc("GET /api/widgets/pulse", s.handlePulse)
+	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
 	m.HandleFunc("GET /api/icons", s.handleIcons)
 	m.HandleFunc("GET /uploads/", s.handleUploads)
 
@@ -108,6 +121,14 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/docker/suggestions", s.handleDockerSuggest)
 	a("POST /api/test/pulse", s.handleTestPulse)
 	a("GET /api/debug/pulse", s.handleDebugPulse)
+	a("GET /api/plugins", s.handlePluginsList)
+	a("POST /api/plugins", s.handlePluginInstall)
+	a("DELETE /api/plugins/{id}", s.handlePluginUninstall)
+	a("POST /api/plugins/widgets", s.handleWidgetCreate)
+	a("PUT /api/plugins/widgets/order", s.handleWidgetOrder)
+	a("PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
+	a("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
+	a("POST /api/plugins/test", s.handleWidgetTest)
 	a("POST /api/test/docker", s.handleTestDocker)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
@@ -292,10 +313,12 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.loadSettings(r.Context())
+	authed := s.isAuthed(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"groups":     groups,
 		"settings":   st.public(),
-		"authed":     s.isAuthed(r),
+		"widgets":    s.visibleWidgets(r.Context(), st, authed),
+		"authed":     authed,
 		"needsSetup": !s.authConfigured(r.Context()),
 		"dockerEndpoints": func() []map[string]string {
 			out := []map[string]string{}
@@ -626,6 +649,7 @@ type backup struct {
 	Exported time.Time     `json:"exported"`
 	Groups   []store.Group `json:"groups"`
 	Settings Settings      `json:"settings"`
+	Plugins  *pluginState  `json:"plugins,omitempty"` // without secrets
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
@@ -640,7 +664,8 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		st.Docker[i].Token = ""
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="casadash-%s.json"`, time.Now().Format("2006-01-02")))
-	writeJSON(w, http.StatusOK, backup{Version: 1, Exported: time.Now(), Groups: groups, Settings: st})
+	ps := s.stripSecrets(s.loadPlugins(r.Context()))
+	writeJSON(w, http.StatusOK, backup{Version: 1, Exported: time.Now(), Groups: groups, Settings: st, Plugins: &ps})
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
@@ -669,6 +694,34 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	b.Settings.normalize(prev)
 	_ = s.store.SetJSON(r.Context(), "settings", b.Settings)
+	if b.Plugins != nil {
+		// keep the secrets of widgets that still exist (backups have none)
+		cur := s.loadPlugins(r.Context())
+		prev := map[string]map[string]any{}
+		for _, wd := range cur.Widgets {
+			prev[wd.ID] = wd.Settings
+		}
+		for i, wd := range b.Plugins.Widgets {
+			if m := s.manifestFor(*b.Plugins, wd.Plugin); m != nil {
+				for _, f := range m.Settings {
+					if f.Type == "secret" && prev[wd.ID][f.Key] != nil {
+						if b.Plugins.Widgets[i].Settings == nil {
+							b.Plugins.Widgets[i].Settings = map[string]any{}
+						}
+						b.Plugins.Widgets[i].Settings[f.Key] = prev[wd.ID][f.Key]
+					}
+				}
+			}
+		}
+		if b.Plugins.Installed == nil {
+			b.Plugins.Installed = []installedPlugin{}
+		}
+		if b.Plugins.Widgets == nil {
+			b.Plugins.Widgets = []pluginWidget{}
+		}
+		_ = s.savePlugins(r.Context(), *b.Plugins)
+		s.plugEng.Forget("")
+	}
 	s.mu.Lock()
 	s.pulseC = nil
 	s.docker = map[string]*docker.Client{}

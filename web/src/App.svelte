@@ -9,6 +9,7 @@
   import HostWidget from './components/HostWidget.svelte'
   import Icon from './components/Icon.svelte'
   import LoginModal from './components/LoginModal.svelte'
+  import PluginWidget from './components/PluginWidget.svelte'
   import PulseWidget from './components/PulseWidget.svelte'
   import SettingsDrawer from './components/SettingsDrawer.svelte'
   import TileCard from './components/TileCard.svelte'
@@ -34,7 +35,8 @@
   let ap = $derived(st?.settings.appearance)
   let showHost = $derived(!!st?.settings.widgets.host && (st.settings.widgets.public || st.authed))
   let showPulse = $derived(!!st?.settings.widgets.pulse && (st.settings.widgets.public || st.authed))
-  let hasSidebar = $derived(showHost || showPulse)
+  let pluginWidgets = $derived(st?.widgets ?? [])
+  let hasSidebar = $derived(showHost || showPulse || pluginWidgets.length > 0)
 
   let filtered = $derived.by(() => {
     const q = query.trim().toLowerCase()
@@ -224,6 +226,7 @@
         <aside>
           {#if showHost}<HostWidget />{/if}
           {#if showPulse}<PulseWidget />{/if}
+          {#each pluginWidgets as w (w.id)}<PluginWidget {w} />{/each}
         </aside>
       {/if}
 

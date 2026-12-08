@@ -6,11 +6,12 @@
   import { isVideo } from '../lib/wallpaper'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
+  import PluginsTab from './PluginsTab.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  let tab = $state<'look' | 'widgets' | 'docker' | 'import' | 'account'>('look')
+  let tab = $state<'look' | 'widgets' | 'plugins' | 'docker' | 'import' | 'account'>('look')
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
   let testMsg = $state<Record<string, string>>({})
@@ -212,7 +213,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['widgets', 'Widgets'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account']] as [k, label] (k)}
+      {#each [['look', 'Appearance'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account']] as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
@@ -365,6 +366,8 @@
 
       <h4>Privacy</h4>
       <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Show stats to visitors who are not logged in</label>
+    {:else if tab === 'plugins'}
+      <PluginsTab bind:s={s!} goto={(t) => (tab = t)} />
     {:else if tab === 'docker'}
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> Show Docker button in the top bar</label>
       <p class="muted small">

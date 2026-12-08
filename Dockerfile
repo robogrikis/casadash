@@ -16,6 +16,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY plugins ./plugins
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
 ARG VERSION=dev
 ARG TARGETOS TARGETARCH

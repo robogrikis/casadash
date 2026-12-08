@@ -1,0 +1,338 @@
+package plugins
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	maxBody      = 2 << 20
+	fetchTimeout = 10 * time.Second
+	maxItems     = 50
+)
+
+// Result is what the browser receives for a widget: plain data, no secrets.
+type Result struct {
+	Type    string    `json:"type"`
+	Title   string    `json:"title,omitempty"`
+	Link    string    `json:"link,omitempty"`
+	Items   []Item    `json:"items,omitempty"`
+	Stats   []Stat    `json:"stats,omitempty"`
+	Fetched time.Time `json:"fetched"`
+	Error   string    `json:"error,omitempty"`
+}
+
+type Item struct {
+	Title string `json:"title"`
+	Link  string `json:"link,omitempty"`
+	Meta  string `json:"meta,omitempty"`
+}
+
+type Stat struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// Engine runs no-code plugins and caches their results.
+type Engine struct {
+	UserAgent string
+	Now       func() time.Time
+	client    *http.Client
+
+	mu    sync.Mutex
+	cache map[string]cached
+}
+
+type cached struct {
+	res *Result
+	at  time.Time
+	ttl time.Duration
+}
+
+func NewEngine(userAgent string) *Engine {
+	return &Engine{UserAgent: userAgent, Now: time.Now, client: &http.Client{Timeout: fetchTimeout}, cache: map[string]cached{}}
+}
+
+// Get returns the widget result, from cache while it is fresh.
+func (e *Engine) Get(ctx context.Context, cacheKey string, m *Manifest, settings map[string]any) *Result {
+	key := cacheKey + "|" + settingsHash(m, settings)
+	e.mu.Lock()
+	c, ok := e.cache[key]
+	e.mu.Unlock()
+	if ok && e.Now().Sub(c.at) < c.ttl {
+		return c.res
+	}
+	res, err := e.Run(ctx, m, settings)
+	ttl, _ := m.Every()
+	if err != nil {
+		res = &Result{Type: m.Widget.Type, Error: err.Error(), Fetched: e.Now()}
+		ttl = 30 * time.Second // retry errors sooner
+	}
+	e.mu.Lock()
+	e.cache[key] = cached{res: res, at: e.Now(), ttl: ttl}
+	e.mu.Unlock()
+	return res
+}
+
+// Forget drops the cached results of one widget, or all with "".
+func (e *Engine) Forget(widgetID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for k := range e.cache {
+		if widgetID == "" || strings.HasPrefix(k, widgetID+"|") {
+			delete(e.cache, k)
+		}
+	}
+}
+
+func settingsHash(m *Manifest, s map[string]any) string {
+	b, _ := json.Marshal(struct {
+		ID, V string
+		S     map[string]any
+	}{m.ID, m.Version, s})
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:8])
+}
+
+// Run fetches and renders once, without caching.
+func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
+	if m.Fetch == nil || m.Widget == nil {
+		return nil, errors.New("plugin has no fetch/widget")
+	}
+	now := e.Now()
+	target, err := e.target(m, settings, now)
+	if err != nil {
+		return nil, err
+	}
+	allowed := allowedHosts(m, settings)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range m.Fetch.Headers {
+		if hv, ok := headerValue(v, settings, now); ok {
+			req.Header.Set(k, hv)
+		}
+	}
+	req.Header.Set("User-Agent", e.UserAgent)
+	if m.Fetch.Format == "feed" {
+		req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5")
+	} else if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/json")
+	}
+	client := *e.client
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if !allowed[strings.ToLower(r.URL.Host)] && !allowed[strings.ToLower(r.URL.Hostname())] {
+			return fmt.Errorf("redirect to %s is not allowed for this plugin", r.URL.Host)
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch failed: %w", unwrapURLErr(err))
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading response: %w", err)
+	}
+	if len(body) > maxBody {
+		return nil, errors.New("response is larger than 2 MB")
+	}
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%s answered %s", target.Host, resp.Status)
+	}
+	var data any
+	if m.Fetch.Format == "feed" {
+		f, err := parseFeed(body)
+		if err != nil {
+			return nil, err
+		}
+		data = f
+	} else if err := json.Unmarshal(body, &data); err != nil {
+		return nil, errors.New("response is not JSON")
+	}
+	return renderWidget(m, settings, data, resp.Request.URL, now), nil
+}
+
+// headerValue renders a header template; a header whose placeholders are all
+// empty (e.g. an optional token left blank) is skipped.
+func headerValue(tmpl string, settings map[string]any, now time.Time) (string, bool) {
+	filled := false
+	has := false
+	out := tmplRe.ReplaceAllStringFunc(tmpl, func(match string) string {
+		has = true
+		sm := tmplRe.FindStringSubmatch(match)
+		v := filter(lookup(settings, sm[1]), sm[2], now)
+		if v != "" {
+			filled = true
+		}
+		return v
+	})
+	return out, filled || !has
+}
+
+// target renders and checks the fetch URL.
+func (e *Engine) target(m *Manifest, settings map[string]any, now time.Time) (*url.URL, error) {
+	raw := render(m.Fetch.URL, settings, now, nil)
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return nil, errors.New("fetch URL contains spaces (check the settings)")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("fetch URL must be http(s) (check the settings)")
+	}
+	if u.User != nil {
+		return nil, errors.New("credentials in URLs are not allowed; use a secret setting")
+	}
+	allowed := allowedHosts(m, settings)
+	if !allowed[strings.ToLower(u.Host)] && !allowed[strings.ToLower(u.Hostname())] {
+		return nil, fmt.Errorf("this plugin may not contact %s", u.Host)
+	}
+	return u, nil
+}
+
+// allowedHosts: the manifest's permissions plus hosts the user typed into url settings.
+func allowedHosts(m *Manifest, settings map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, h := range m.Permissions.Hosts {
+		out[strings.ToLower(h)] = true
+	}
+	for _, f := range m.Settings {
+		if f.Type != "url" {
+			continue
+		}
+		if s, ok := settings[f.Key].(string); ok {
+			if u, err := url.Parse(s); err == nil && u.Host != "" {
+				out[strings.ToLower(u.Host)] = true
+			}
+		}
+	}
+	return out
+}
+
+// scope resolves "settings.x" to non-secret settings, everything else to data.
+type scope struct {
+	data     any
+	settings map[string]any
+}
+
+func (m *Manifest) publicSettings(s map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range s {
+		if !m.Secret(k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (sc scope) render(tmpl string, now time.Time) string {
+	return tmplRe.ReplaceAllStringFunc(tmpl, func(match string) string {
+		sm := tmplRe.FindStringSubmatch(match)
+		path := strings.TrimSpace(sm[1])
+		var v any
+		if rest, ok := strings.CutPrefix(path, "settings."); ok {
+			v = lookup(sc.settings, rest)
+		} else {
+			v = lookup(sc.data, path)
+		}
+		return filter(v, sm[2], now)
+	})
+}
+
+func renderWidget(m *Manifest, settings map[string]any, data any, base *url.URL, now time.Time) *Result {
+	pub := m.publicSettings(settings)
+	root := scope{data, pub}
+	w := m.Widget
+	res := &Result{Type: w.Type, Fetched: now}
+	res.Title = clip(root.render(w.Title, now), 80)
+	switch w.Type {
+	case "list":
+		arr, _ := lookup(data, w.Items).([]any)
+		limit := 10
+		if w.Limit != "" {
+			// limit may use settings directly ({{count}}) or settings.count
+			l := scope{pub, pub}.render(w.Limit, now)
+			if n, err := strconv.Atoi(strings.TrimSpace(l)); err == nil {
+				limit = n
+			} else if f, err := strconv.ParseFloat(strings.TrimSpace(l), 64); err == nil {
+				limit = int(f)
+			}
+		}
+		limit = max(1, min(limit, maxItems))
+		res.Items = []Item{}
+		for _, it := range arr {
+			if len(res.Items) >= limit {
+				break
+			}
+			sc := scope{it, pub}
+			title := clip(sc.render(w.Item.Title, now), 200)
+			if title == "" {
+				title = "(untitled)"
+			}
+			res.Items = append(res.Items, Item{
+				Title: title,
+				Link:  safeLink(sc.render(w.Item.Link, now), base),
+				Meta:  clip(sc.render(w.Item.Meta, now), 120),
+			})
+		}
+	case "stats":
+		for _, st := range w.Stats {
+			res.Stats = append(res.Stats, Stat{Label: clip(st.Label, 40), Value: clip(root.render(st.Value, now), 60)})
+		}
+	}
+	if feed, ok := lookup(data, "feed.link").(string); ok {
+		res.Link = safeLink(feed, base)
+	}
+	return res
+}
+
+// safeLink keeps only http(s) links, resolving relative ones against base.
+func safeLink(s string, base *url.URL) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	if base != nil && !u.IsAbs() {
+		u = base.ResolveReference(u)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return ""
+	}
+	return u.String()
+}
+
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+func unwrapURLErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}

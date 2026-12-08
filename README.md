@@ -14,6 +14,7 @@ A fast homelab dashboard you set up **entirely from the browser**.
 - **Customise.** Wallpaper (preset, upload or URL, including looping video wallpapers, with a guide in Settings for checking and re-encoding any video), blur and dim, accent colour, dark or light glass, tile size, greeting and search. A clock with your choice of time zone, 12/24-hour time, seconds, and date format (presets or a custom pattern).
 - **Host widget.** CPU, RAM, disk and network of the Docker host or LXC.
 - **Pulse widget.** Everything your [Pulse](https://github.com/rcourtman/Pulse) instance monitors (Proxmox nodes, VMs and LXCs, Docker hosts and containers, storage, PBS) plus its active alerts, read with a read-only API token.
+- **Plugins.** Add widgets from plugins in **Settings → Plugins**: RSS/Atom feeds and GitHub releases ship with CasaDash, and anyone can write a plugin as a small JSON file, no code needed. See [docs/plugins.md](docs/plugins.md).
 - **Docker panel.** Containers grouped by compose stack, with start, stop and restart, on one or several Docker hosts. Optional links to the web UI that manages each host or stack (Dockge, Portainer, ...). Running containers that aren't on the dashboard are suggested as new apps, and `homepage.*` labels are understood.
 - **Homepage import.** Load `services.yaml` and `bookmarks.yaml` in one click. JSON backup and restore.
 - **Small and simple.** One Go binary with an embedded Svelte UI and SQLite. No Node at runtime.
@@ -115,7 +116,7 @@ go run ./cmd/casadash -data ./data/dev          # http://localhost:3000
 go test ./...
 ```
 
-Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,pulse,hoststats,importer}` (Go), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
+Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,pulse,hoststats,importer,plugins,agent}` (Go), `plugins/` (bundled plugins), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
 
 ## Security notes
 

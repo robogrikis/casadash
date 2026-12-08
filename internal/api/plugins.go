@@ -1,0 +1,533 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/robogrikis/casadash/internal/plugins"
+)
+
+// pluginState is stored under the "plugins" key.
+type pluginState struct {
+	Installed []installedPlugin `json:"installed"`
+	Widgets   []pluginWidget    `json:"widgets"`
+}
+
+type installedPlugin struct {
+	ID     string `json:"id"`
+	Source string `json:"source"` // "bundled" or the manifest URL
+	// For URL installs the package is stored; bundled ones always use the
+	// version shipped with this CasaDash.
+	Manifest    *plugins.Manifest `json:"manifest,omitempty"`
+	Readme      string            `json:"readme,omitempty"`
+	InstalledAt time.Time         `json:"installedAt"`
+}
+
+type pluginWidget struct {
+	ID       string         `json:"id"`
+	Plugin   string         `json:"plugin"`
+	Title    string         `json:"title"`
+	Enabled  bool           `json:"enabled"`
+	Settings map[string]any `json:"settings"`
+}
+
+func (s *Server) loadPlugins(ctx context.Context) pluginState {
+	var ps pluginState
+	_, _ = s.store.GetJSON(ctx, "plugins", &ps)
+	if ps.Installed == nil {
+		ps.Installed = []installedPlugin{}
+	}
+	if ps.Widgets == nil {
+		ps.Widgets = []pluginWidget{}
+	}
+	return ps
+}
+
+func (s *Server) savePlugins(ctx context.Context, ps pluginState) error {
+	return s.store.SetJSON(ctx, "plugins", ps)
+}
+
+func (s *Server) bundled(id string) *plugins.Package {
+	for i := range s.catalog {
+		if s.catalog[i].Manifest.ID == id {
+			return &s.catalog[i]
+		}
+	}
+	return nil
+}
+
+// pkg resolves an installed plugin to its package.
+func (s *Server) pkg(ip installedPlugin) *plugins.Package {
+	if ip.Source == "bundled" {
+		return s.bundled(ip.ID)
+	}
+	if ip.Manifest == nil {
+		return nil
+	}
+	return &plugins.Package{Manifest: ip.Manifest, Readme: ip.Readme}
+}
+
+func (ps pluginState) find(id string) (installedPlugin, bool) {
+	for _, p := range ps.Installed {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return installedPlugin{}, false
+}
+
+func (s *Server) manifestFor(ps pluginState, id string) *plugins.Manifest {
+	ip, ok := ps.find(id)
+	if !ok {
+		return nil
+	}
+	if p := s.pkg(ip); p != nil {
+		return p.Manifest
+	}
+	return nil
+}
+
+// masked returns widget settings with secrets replaced by tokenMask.
+func masked(m *plugins.Manifest, in map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range in {
+		if m != nil && m.Secret(k) {
+			if v != nil && v != "" {
+				out[k] = tokenMask
+			}
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// restoreSecrets keeps stored secrets where the client sent back the mask.
+func restoreSecrets(m *plugins.Manifest, in, prev map[string]any) map[string]any {
+	if in == nil {
+		in = map[string]any{}
+	}
+	for k, v := range in {
+		if v == tokenMask && m.Secret(k) {
+			in[k] = prev[k]
+		}
+	}
+	return in
+}
+
+// ---------- admin API ----------
+
+type pluginView struct {
+	Manifest *plugins.Manifest `json:"manifest"`
+	Readme   string            `json:"readme"`
+	Source   string            `json:"source"`
+	Missing  bool              `json:"missing,omitempty"` // bundled plugin no longer shipped
+}
+
+func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
+	ps := s.loadPlugins(r.Context())
+	installed := []pluginView{}
+	have := map[string]bool{}
+	for _, ip := range ps.Installed {
+		have[ip.ID] = true
+		if p := s.pkg(ip); p != nil {
+			installed = append(installed, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: ip.Source})
+		} else {
+			installed = append(installed, pluginView{Manifest: &plugins.Manifest{ID: ip.ID, Name: ip.ID}, Source: ip.Source, Missing: true})
+		}
+	}
+	available := []pluginView{}
+	for _, p := range s.catalog {
+		if !have[p.Manifest.ID] {
+			available = append(available, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: "bundled"})
+		}
+	}
+	widgets := make([]pluginWidget, 0, len(ps.Widgets))
+	for _, wd := range ps.Widgets {
+		wd.Settings = masked(s.manifestFor(ps, wd.Plugin), wd.Settings)
+		widgets = append(widgets, wd)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"installed": installed, "available": available, "widgets": widgets})
+}
+
+func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
+	var body struct{ ID, URL string }
+	if err := readJSON(r, &body); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var ip installedPlugin
+	switch {
+	case body.ID != "" && body.URL == "":
+		if s.bundled(body.ID) == nil {
+			httpErr(w, http.StatusNotFound, "no bundled plugin "+body.ID)
+			return
+		}
+		ip = installedPlugin{ID: body.ID, Source: "bundled"}
+	case body.URL != "":
+		m, readme, err := fetchPluginPackage(r.Context(), body.URL)
+		if err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if s.bundled(m.ID) != nil {
+			httpErr(w, http.StatusConflict, fmt.Sprintf("%q is the id of a bundled plugin; choose another id", m.ID))
+			return
+		}
+		ip = installedPlugin{ID: m.ID, Source: body.URL, Manifest: m, Readme: readme}
+	default:
+		httpErr(w, http.StatusBadRequest, "give a bundled plugin id or a manifest URL")
+		return
+	}
+	ip.InstalledAt = time.Now().UTC()
+	ps := s.loadPlugins(r.Context())
+	replaced := false
+	for i := range ps.Installed {
+		if ps.Installed[i].ID == ip.ID { // reinstall = update, widgets kept
+			ps.Installed[i] = ip
+			replaced = true
+		}
+	}
+	if !replaced {
+		ps.Installed = append(ps.Installed, ip)
+	}
+	if err := s.savePlugins(r.Context(), ps); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.plugEng.Forget("")
+	writeJSON(w, http.StatusOK, map[string]any{"id": ip.ID, "updated": replaced})
+}
+
+// fetchPluginPackage downloads manifest.json from a URL and README.md next to it.
+func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+		return nil, "", errors.New("give the http(s) URL of a plugin's manifest.json")
+	}
+	get := func(u string, limit int64) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		req.Header.Set("User-Agent", "CasaDash")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%s: %s", u, resp.Status)
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err == nil && int64(len(b)) > limit {
+			err = fmt.Errorf("%s is too large", u)
+		}
+		return b, err
+	}
+	b, err := get(u.String(), 256<<10)
+	if err != nil {
+		return nil, "", err
+	}
+	m, err := plugins.Parse(b)
+	if err != nil {
+		return nil, "", err
+	}
+	ru := *u
+	ru.Path = path.Join(path.Dir(u.Path), "README.md")
+	ru.RawQuery = ""
+	readme, _ := get(ru.String(), 256<<10) // optional
+	return m, string(readme), nil
+}
+
+func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ps := s.loadPlugins(r.Context())
+	keep := ps.Installed[:0]
+	found := false
+	for _, ip := range ps.Installed {
+		if ip.ID == id {
+			found = true
+			continue
+		}
+		keep = append(keep, ip)
+	}
+	if !found {
+		httpErr(w, http.StatusNotFound, "not installed")
+		return
+	}
+	ps.Installed = keep
+	widgets := ps.Widgets[:0]
+	for _, wd := range ps.Widgets {
+		if wd.Plugin == id {
+			s.plugEng.Forget(wd.ID)
+			continue
+		}
+		widgets = append(widgets, wd)
+	}
+	ps.Widgets = widgets
+	if err := s.savePlugins(r.Context(), ps); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type widgetBody struct {
+	Plugin   string         `json:"plugin"`
+	Title    string         `json:"title"`
+	Enabled  *bool          `json:"enabled"`
+	Settings map[string]any `json:"settings"`
+}
+
+func newWidgetID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return "w" + hex.EncodeToString(b)
+}
+
+func (s *Server) handleWidgetCreate(w http.ResponseWriter, r *http.Request) {
+	var body widgetBody
+	if err := readJSON(r, &body); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ps := s.loadPlugins(r.Context())
+	m := s.manifestFor(ps, body.Plugin)
+	if m == nil {
+		httpErr(w, http.StatusBadRequest, "plugin not installed")
+		return
+	}
+	clean, err := m.CleanSettings(body.Settings)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wd := pluginWidget{ID: newWidgetID(), Plugin: m.ID, Title: clip(body.Title, 60), Enabled: true, Settings: clean}
+	ps.Widgets = append(ps.Widgets, wd)
+	if err := s.savePlugins(r.Context(), ps); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	wd.Settings = masked(m, wd.Settings)
+	writeJSON(w, http.StatusCreated, wd)
+}
+
+func (s *Server) handleWidgetUpdate(w http.ResponseWriter, r *http.Request) {
+	var body widgetBody
+	if err := readJSON(r, &body); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ps := s.loadPlugins(r.Context())
+	id := r.PathValue("id")
+	for i := range ps.Widgets {
+		wd := &ps.Widgets[i]
+		if wd.ID != id {
+			continue
+		}
+		m := s.manifestFor(ps, wd.Plugin)
+		if m == nil {
+			httpErr(w, http.StatusBadRequest, "plugin not installed")
+			return
+		}
+		if body.Settings != nil {
+			clean, err := m.CleanSettings(restoreSecrets(m, body.Settings, wd.Settings))
+			if err != nil {
+				httpErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			wd.Settings = clean
+		}
+		wd.Title = clip(body.Title, 60)
+		if body.Enabled != nil {
+			wd.Enabled = *body.Enabled
+		}
+		if err := s.savePlugins(r.Context(), ps); err != nil {
+			httpErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.plugEng.Forget(id)
+		out := *wd
+		out.Settings = masked(m, out.Settings)
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	httpErr(w, http.StatusNotFound, "no such widget")
+}
+
+func (s *Server) handleWidgetDelete(w http.ResponseWriter, r *http.Request) {
+	ps := s.loadPlugins(r.Context())
+	id := r.PathValue("id")
+	out := ps.Widgets[:0]
+	for _, wd := range ps.Widgets {
+		if wd.ID != id {
+			out = append(out, wd)
+		}
+	}
+	if len(out) == len(ps.Widgets) {
+		httpErr(w, http.StatusNotFound, "no such widget")
+		return
+	}
+	ps.Widgets = out
+	if err := s.savePlugins(r.Context(), ps); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.plugEng.Forget(id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleWidgetOrder(w http.ResponseWriter, r *http.Request) {
+	var ids []string
+	if err := readJSON(r, &ids); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ps := s.loadPlugins(r.Context())
+	pos := map[string]int{}
+	for i, id := range ids {
+		pos[id] = i
+	}
+	ordered := make([]pluginWidget, 0, len(ps.Widgets))
+	rest := []pluginWidget{}
+	for _, id := range ids {
+		for _, wd := range ps.Widgets {
+			if wd.ID == id {
+				ordered = append(ordered, wd)
+			}
+		}
+	}
+	for _, wd := range ps.Widgets {
+		if _, ok := pos[wd.ID]; !ok {
+			rest = append(rest, wd)
+		}
+	}
+	ps.Widgets = append(ordered, rest...)
+	if err := s.savePlugins(r.Context(), ps); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleWidgetTest runs a plugin once with unsaved settings (masked secrets
+// are taken from the saved widget given by id).
+func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		widgetBody
+		ID string `json:"id"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ps := s.loadPlugins(r.Context())
+	m := s.manifestFor(ps, body.Plugin)
+	if m == nil {
+		httpErr(w, http.StatusBadRequest, "plugin not installed")
+		return
+	}
+	prev := map[string]any{}
+	for _, wd := range ps.Widgets {
+		if wd.ID == body.ID && body.ID != "" {
+			prev = wd.Settings
+		}
+	}
+	clean, err := m.CleanSettings(restoreSecrets(m, body.Settings, prev))
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.plugEng.Run(r.Context(), m, clean)
+	if err != nil {
+		httpErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// ---------- public ----------
+
+// widgetSummary is what /api/state lists for the sidebar.
+type widgetSummary struct {
+	ID     string `json:"id"`
+	Plugin string `json:"plugin"`
+	Title  string `json:"title"`
+	Icon   string `json:"icon,omitempty"`
+	Type   string `json:"type"`
+}
+
+func (s *Server) visibleWidgets(ctx context.Context, st Settings, authed bool) []widgetSummary {
+	out := []widgetSummary{}
+	if !st.Widgets.Public && !authed {
+		return out
+	}
+	ps := s.loadPlugins(ctx)
+	for _, wd := range ps.Widgets {
+		if !wd.Enabled {
+			continue
+		}
+		m := s.manifestFor(ps, wd.Plugin)
+		if m == nil || m.Widget == nil {
+			continue
+		}
+		out = append(out, widgetSummary{ID: wd.ID, Plugin: m.ID, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type})
+	}
+	return out
+}
+
+func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
+	st := s.loadSettings(r.Context())
+	if !st.Widgets.Public && !s.isAuthed(r) {
+		httpErr(w, http.StatusNotFound, "widget not found")
+		return
+	}
+	ps := s.loadPlugins(r.Context())
+	id := r.PathValue("id")
+	for _, wd := range ps.Widgets {
+		if wd.ID != id || !wd.Enabled {
+			continue
+		}
+		m := s.manifestFor(ps, wd.Plugin)
+		if m == nil {
+			break
+		}
+		writeJSON(w, http.StatusOK, s.plugEng.Get(r.Context(), wd.ID, m, wd.Settings))
+		return
+	}
+	httpErr(w, http.StatusNotFound, "widget not found")
+}
+
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// stripSecrets removes secret settings (for backups).
+func (s *Server) stripSecrets(ps pluginState) pluginState {
+	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets))}
+	for i, wd := range ps.Widgets {
+		m := s.manifestFor(ps, wd.Plugin)
+		clean := map[string]any{}
+		for k, v := range wd.Settings {
+			if m == nil || !m.Secret(k) {
+				clean[k] = v
+			}
+		}
+		wd.Settings = clean
+		out.Widgets[i] = wd
+	}
+	return out
+}
