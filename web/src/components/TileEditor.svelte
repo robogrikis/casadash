@@ -17,7 +17,14 @@
     newTab: tile.newTab ?? true,
     ping: tile.ping ?? true,
     groupId: tile.groupId ?? groupId ?? groups[0]?.id ?? 0,
+    size: tile.size || '1x1',
   })
+  const sizes = [
+    ['1x1', 'Small (1×1)'],
+    ['2x1', 'Wide (2×1)'],
+    ['1x2', 'Tall (1×2)'],
+    ['2x2', 'Large (2×2)'],
+  ]
   let newGroup = $state('')
   let saving = $state(false)
   // svelte-ignore state_referenced_locally
@@ -91,6 +98,13 @@
         <input type="text" bind:value={newGroup} placeholder="Name" />
       </label>
     </div>
+    <label class="field">
+      <span>Size</span>
+      <select bind:value={form.size}>
+        {#each sizes as [v, label] (v)}<option value={v}>{label}</option>{/each}
+        {#if !sizes.some(([v]) => v === form.size)}<option value={form.size}>{form.size.replace('x', '×')}</option>{/if}
+      </select>
+    </label>
     <label class="check"><input type="checkbox" bind:checked={form.newTab} /> Open in new tab</label>
     <label class="check"><input type="checkbox" bind:checked={form.ping} /> Show online status</label>
     {#if form.ping}

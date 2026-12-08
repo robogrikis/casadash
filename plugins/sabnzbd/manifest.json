@@ -1,0 +1,59 @@
+{
+  "api": 1,
+  "id": "sabnzbd",
+  "name": "SABnzbd",
+  "version": "1.0.0",
+  "description": "SABnzbd download speed, what is left and time remaining.",
+  "author": "CasaDash",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/sabnzbd",
+  "icon": "sabnzbd",
+  "settings": [
+    {
+      "key": "url",
+      "label": "Address",
+      "type": "url",
+      "required": true,
+      "placeholder": "http://192.168.1.x:8080",
+      "help": "The address you open SABnzbd at, as CasaDash's server can reach it."
+    },
+    {
+      "key": "apiKey",
+      "label": "API key",
+      "type": "secret",
+      "required": true,
+      "help": "SABnzbd → Config → General → Security → API Key."
+    }
+  ],
+  "fetch": {
+    "url": "{{url | trimslash}}/api?mode=queue&output=json&apikey={{apiKey}}",
+    "format": "json",
+    "every": "1m"
+  },
+  "widget": {
+    "type": "stats",
+    "title": "SABnzbd",
+    "stats": [
+      {
+        "label": "Status",
+        "value": "{{queue.status}}"
+      },
+      {
+        "label": "Speed",
+        "value": "{{queue.kbpersec | number}} KB/s"
+      },
+      {
+        "label": "Left",
+        "value": "{{queue.sizeleft}}"
+      },
+      {
+        "label": "Time left",
+        "value": "{{queue.timeleft}}"
+      },
+      {
+        "label": "In queue",
+        "value": "{{queue.noofslots | number}}"
+      }
+    ]
+  }
+}

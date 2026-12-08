@@ -9,6 +9,10 @@ export interface Tile {
   position: number
   newTab: boolean
   ping: boolean
+  /** "WxH" grid cells; empty means 1x1 */
+  size?: string
+  /** set when this grid item shows a widget: "host", "pulse" or "plugin:<id>" */
+  widget?: string
 }
 
 export interface Group {
@@ -210,6 +214,8 @@ export interface PluginManifest {
   settings?: PluginField[]
   permissions?: { hosts?: string[] }
   widget?: { type: string }
+  /** set for code (WebAssembly) plugins */
+  code?: { wasm: string; sha256: string; every?: string }
 }
 
 export interface PluginView {
@@ -236,17 +242,20 @@ export interface PluginList {
 export interface WidgetSummary {
   id: string
   plugin: string
+  name: string
   title: string
   icon?: string
   type: string
 }
 
 export interface WidgetResult {
-  type: 'list' | 'stats'
+  type: 'list' | 'stats' | 'auto'
   title?: string
   link?: string
   items?: { title: string; link?: string; meta?: string }[]
   stats?: { label: string; value: string }[]
+  /** code plugins only */
+  meters?: { label: string; value?: string; percent: number }[]
   fetched: string
   error?: string
 }

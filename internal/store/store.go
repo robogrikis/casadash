@@ -34,6 +34,11 @@ type Tile struct {
 	Position    int    `json:"position"`
 	NewTab      bool   `json:"newTab"`
 	Ping        bool   `json:"ping"`
+	// Size is "WxH" in grid cells ("" means 1x1).
+	Size string `json:"size,omitempty"`
+	// Widget, when set, makes this grid item a widget instead of an app:
+	// "host", "pulse" or "plugin:<widget id>".
+	Widget string `json:"widget,omitempty"`
 }
 
 type Store struct {
@@ -80,10 +85,40 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// migrate adds columns that newer versions need to databases made by older ones.
+func migrate(db *sql.DB) error {
+	have := map[string]bool{}
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('tiles')`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	rows.Close()
+	for _, c := range []string{"size", "widget"} {
+		if !have[c] {
+			if _, err := db.Exec(`ALTER TABLE tiles ADD COLUMN ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("add column %s: %w", c, err)
+			}
+		}
+	}
+	return nil
+}
 
 // ---- groups & tiles ----
 
@@ -118,7 +153,7 @@ func (s *Store) Layout(ctx context.Context) ([]Group, error) {
 }
 
 func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, group_id, name, url, icon, description, status_url, position, new_tab, ping
+	rows, err := s.db.QueryContext(ctx, `SELECT id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget
 		FROM tiles ORDER BY position, id`)
 	if err != nil {
 		return nil, err
@@ -127,7 +162,7 @@ func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
 	var out []Tile
 	for rows.Next() {
 		var t Tile
-		if err := rows.Scan(&t.ID, &t.GroupID, &t.Name, &t.URL, &t.Icon, &t.Description, &t.StatusURL, &t.Position, &t.NewTab, &t.Ping); err != nil {
+		if err := rows.Scan(&t.ID, &t.GroupID, &t.Name, &t.URL, &t.Icon, &t.Description, &t.StatusURL, &t.Position, &t.NewTab, &t.Ping, &t.Size, &t.Widget); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -155,9 +190,9 @@ func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
 }
 
 func (s *Store) CreateTile(ctx context.Context, t Tile) (Tile, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, position)
-		VALUES(?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
-		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.GroupID)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, position)
+		VALUES(?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
+		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.GroupID)
 	if err != nil {
 		return Tile{}, err
 	}
@@ -167,8 +202,20 @@ func (s *Store) CreateTile(ctx context.Context, t Tile) (Tile, error) {
 }
 
 func (s *Store) UpdateTile(ctx context.Context, t Tile) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET group_id=?, name=?, url=?, icon=?, description=?, status_url=?, new_tab=?, ping=? WHERE id=?`,
-		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET group_id=?, name=?, url=?, icon=?, description=?, status_url=?, new_tab=?, ping=?, size=?, widget=? WHERE id=?`,
+		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.ID))
+}
+
+// SetTileSize changes only the size of a tile (used by drag-to-resize).
+func (s *Store) SetTileSize(ctx context.Context, id int64, size string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET size=? WHERE id=?`, size, id))
+}
+
+// DeleteWidgetTiles removes the grid items that show the given widget, so it
+// goes back to the sidebar (or disappears when the widget itself is deleted).
+func (s *Store) DeleteWidgetTiles(ctx context.Context, widget string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM tiles WHERE widget=?`, widget)
+	return err
 }
 
 func (s *Store) DeleteTile(ctx context.Context, id int64) error {
@@ -241,9 +288,9 @@ func (s *Store) AppendGroups(ctx context.Context, groups []Group) (added int, er
 			if exists > 0 {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, position)
-				VALUES(?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
-				gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, gid); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, position)
+				VALUES(?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
+				gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, gid); err != nil {
 				return 0, err
 			}
 			added++
@@ -260,8 +307,8 @@ func insertGroups(ctx context.Context, tx *sql.Tx, groups []Group, start int) er
 		}
 		gid, _ := res.LastInsertId()
 		for ti, t := range g.Tiles {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, position)
-				VALUES(?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, ti); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, position)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, ti); err != nil {
 				return err
 			}
 		}

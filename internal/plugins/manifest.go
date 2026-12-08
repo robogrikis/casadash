@@ -29,8 +29,16 @@ type Manifest struct {
 	Icon        string      `json:"icon,omitempty"`
 	Settings    []Field     `json:"settings,omitempty"`
 	Fetch       *Fetch      `json:"fetch,omitempty"`
+	Code        *Code       `json:"code,omitempty"`
 	Widget      *Widget     `json:"widget,omitempty"`
 	Permissions Permissions `json:"permissions,omitempty"`
+}
+
+// Code makes a code plugin: a WebAssembly module run in a sandbox (see wasm.go).
+type Code struct {
+	Wasm   string `json:"wasm"`   // file name next to manifest.json
+	SHA256 string `json:"sha256"` // hex checksum of the .wasm file
+	Every  string `json:"every,omitempty"`
 }
 
 type Field struct {
@@ -86,6 +94,8 @@ type Permissions struct {
 var (
 	idRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	keyRe     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,39}$`)
+	shaRe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	wasmRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.wasm$`)
 	versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
 	hostRe    = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:\d+)?$`)
 )
@@ -148,9 +158,28 @@ func (m *Manifest) Validate() error {
 			bad("permissions.hosts: %q is not a host name", h)
 		}
 	}
-	if m.Fetch == nil || m.Widget == nil {
+	switch {
+	case m.Code != nil && m.Fetch != nil:
+		bad("a plugin has either fetch (no-code) or code, not both")
+	case m.Code != nil:
+		if !wasmRe.MatchString(m.Code.Wasm) {
+			bad("code.wasm must be a .wasm file name next to manifest.json")
+		}
+		if !shaRe.MatchString(m.Code.SHA256) {
+			bad("code.sha256 must be the lowercase hex SHA-256 of the .wasm file")
+		}
+		if _, err := m.Every(); err != nil {
+			bad("code.every: %v", err)
+		}
+		if m.Widget == nil {
+			m.Widget = &Widget{Type: "auto"}
+		}
+		if m.Widget.Type != "auto" {
+			bad("widget.type must be auto for code plugins (the code decides what to show)")
+		}
+	case m.Fetch == nil || m.Widget == nil:
 		bad("fetch and widget are required for no-code plugins")
-	} else {
+	default:
 		switch m.Fetch.Format {
 		case "json", "feed":
 		default:
@@ -188,10 +217,16 @@ func (m *Manifest) Validate() error {
 
 // Every is the cache time for fetched data (default 5m, minimum 30s).
 func (m *Manifest) Every() (time.Duration, error) {
-	if m.Fetch == nil || m.Fetch.Every == "" {
+	every := ""
+	if m.Fetch != nil {
+		every = m.Fetch.Every
+	} else if m.Code != nil {
+		every = m.Code.Every
+	}
+	if every == "" {
 		return 5 * time.Minute, nil
 	}
-	d, err := time.ParseDuration(m.Fetch.Every)
+	d, err := time.ParseDuration(every)
 	if err != nil {
 		return 0, err
 	}

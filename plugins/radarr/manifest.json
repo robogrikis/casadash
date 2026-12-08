@@ -1,0 +1,55 @@
+{
+  "api": 1,
+  "id": "radarr",
+  "name": "Radarr queue",
+  "version": "1.0.0",
+  "description": "Movies Radarr is downloading right now.",
+  "author": "CasaDash",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/radarr",
+  "icon": "radarr",
+  "settings": [
+    {
+      "key": "url",
+      "label": "Address",
+      "type": "url",
+      "required": true,
+      "placeholder": "http://192.168.1.x:7878",
+      "help": "The address you open Radarr at, as CasaDash's server can reach it."
+    },
+    {
+      "key": "apiKey",
+      "label": "API key",
+      "type": "secret",
+      "required": true,
+      "help": "Radarr → Settings → General → Security → API Key."
+    },
+    {
+      "key": "count",
+      "label": "Items to show",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 20
+    }
+  ],
+  "fetch": {
+    "url": "{{url | trimslash}}/api/v3/queue?pageSize={{count}}&includeMovie=true",
+    "headers": {
+      "X-Api-Key": "{{apiKey}}"
+    },
+    "format": "json",
+    "every": "1m"
+  },
+  "widget": {
+    "type": "list",
+    "title": "Radarr queue",
+    "items": "records",
+    "limit": "{{count}}",
+    "item": {
+      "title": "{{movie.title}}",
+      "link": "{{settings.url | trimslash}}/activity/queue",
+      "meta": "{{status}} {{timeleft}}"
+    }
+  }
+}

@@ -24,11 +24,13 @@ const (
 
 // Result is what the browser receives for a widget: plain data, no secrets.
 type Result struct {
-	Type    string    `json:"type"`
-	Title   string    `json:"title,omitempty"`
-	Link    string    `json:"link,omitempty"`
-	Items   []Item    `json:"items,omitempty"`
-	Stats   []Stat    `json:"stats,omitempty"`
+	Type   string  `json:"type"`
+	Title  string  `json:"title,omitempty"`
+	Link   string  `json:"link,omitempty"`
+	Items  []Item  `json:"items,omitempty"`
+	Stats  []Stat  `json:"stats,omitempty"`
+	Meters []Meter `json:"meters,omitempty"` // code plugins only
+
 	Fetched time.Time `json:"fetched"`
 	Error   string    `json:"error,omitempty"`
 }
@@ -44,14 +46,24 @@ type Stat struct {
 	Value string `json:"value"`
 }
 
+// Meter is a labelled bar, e.g. CPU 42%.
+type Meter struct {
+	Label   string  `json:"label"`
+	Value   string  `json:"value,omitempty"`
+	Percent float64 `json:"percent"`
+}
+
 // Engine runs no-code plugins and caches their results.
 type Engine struct {
 	UserAgent string
 	Now       func() time.Time
 	client    *http.Client
+	// LoadCode returns the .wasm bytes of a code plugin (set by the server).
+	LoadCode func(m *Manifest) ([]byte, error)
 
 	mu    sync.Mutex
 	cache map[string]cached
+	wasm  wasmRuntime
 }
 
 type cached struct {
@@ -107,6 +119,9 @@ func settingsHash(m *Manifest, s map[string]any) string {
 
 // Run fetches and renders once, without caching.
 func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
+	if m.Code != nil {
+		return e.runCode(ctx, m, settings)
+	}
 	if m.Fetch == nil || m.Widget == nil {
 		return nil, errors.New("plugin has no fetch/widget")
 	}

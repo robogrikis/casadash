@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ type Server struct {
 
 	catalog []plugins.Package // bundled plugins
 	plugEng *plugins.Engine
+	codeDir string // .wasm files of installed code plugins, by checksum
 }
 
 type Options struct {
@@ -73,16 +75,22 @@ func New(o Options) (*Server, error) {
 	if err := os.MkdirAll(up, 0o755); err != nil {
 		return nil, err
 	}
+	code := filepath.Join(o.DataDir, "plugins")
+	if err := os.MkdirAll(code, 0o755); err != nil {
+		return nil, err
+	}
 	catalog, err := plugins.LoadCatalog(bundled.FS)
 	if err != nil {
 		return nil, fmt.Errorf("bundled plugins: %w", err)
 	}
-	return &Server{
+	s := &Server{
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{},
-		catalog: catalog,
+		catalog: catalog, codeDir: code,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
-	}, nil
+	}
+	s.plugEng.LoadCode = s.loadCode
+	return s, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -111,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/tiles", s.handleCreateTile)
 	a("PUT /api/tiles/{id}", s.handleUpdateTile)
 	a("DELETE /api/tiles/{id}", s.handleDeleteTile)
+	a("PUT /api/tiles/{id}/size", s.handleTileSize)
 	a("PUT /api/order", s.handleOrder)
 	a("POST /api/upload", s.handleUpload)
 	a("POST /api/import/homepage", s.handleImportHomepage)
@@ -398,10 +407,40 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	s.pinger.Kick()
 }
 
+var (
+	sizeRe   = regexp.MustCompile(`^([1-4])x([1-4])$`)
+	widgetRe = regexp.MustCompile(`^(host|pulse|plugin:[a-z0-9-]{1,40})$`)
+)
+
+// validSize normalizes a grid size: "" or "WxH" with 1-4 cells each way.
+func validSize(size string) (string, error) {
+	size = strings.TrimSpace(size)
+	if size == "" || size == "1x1" {
+		return "", nil
+	}
+	if !sizeRe.MatchString(size) {
+		return "", fmt.Errorf("size must look like 2x1 (1 to 4 cells each way): %q", size)
+	}
+	return size, nil
+}
+
 func validTile(t *store.Tile) error {
 	t.Name = strings.TrimSpace(t.Name)
 	t.URL = strings.TrimSpace(t.URL)
 	t.StatusURL = strings.TrimSpace(t.StatusURL)
+	t.Widget = strings.TrimSpace(t.Widget)
+	var err error
+	if t.Size, err = validSize(t.Size); err != nil {
+		return err
+	}
+	if t.Widget != "" {
+		// a widget placed in a group: it has no link of its own
+		if !widgetRe.MatchString(t.Widget) {
+			return fmt.Errorf("unknown widget %q", t.Widget)
+		}
+		t.URL, t.StatusURL, t.Ping, t.Icon, t.Description = "", "", false, "", ""
+		return nil
+	}
 	if t.Name == "" {
 		return errors.New("name required")
 	}
@@ -446,6 +485,23 @@ func (s *Server) handleUpdateTile(w http.ResponseWriter, r *http.Request) {
 	}
 	s.storeResult(w, s.store.UpdateTile(r.Context(), t))
 	s.pinger.Kick()
+}
+
+func (s *Server) handleTileSize(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	var body struct {
+		Size string `json:"size"`
+	}
+	if err != nil || readJSON(r, &body) != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	size, err := validSize(body.Size)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.storeResult(w, s.store.SetTileSize(r.Context(), id, size))
 }
 
 func (s *Server) handleDeleteTile(w http.ResponseWriter, r *http.Request) {

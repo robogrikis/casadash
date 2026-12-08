@@ -1,0 +1,54 @@
+{
+  "api": 1,
+  "id": "immich",
+  "name": "Immich",
+  "version": "1.0.0",
+  "description": "Photos, videos and storage used in Immich.",
+  "author": "CasaDash",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/immich",
+  "icon": "immich",
+  "settings": [
+    {
+      "key": "url",
+      "label": "Address",
+      "type": "url",
+      "required": true,
+      "placeholder": "http://192.168.1.x:2283",
+      "help": "The address you open Immich at, as CasaDash's server can reach it."
+    },
+    {
+      "key": "apiKey",
+      "label": "API key",
+      "type": "secret",
+      "required": true,
+      "help": "Immich → Account Settings → API Keys, from an admin account."
+    }
+  ],
+  "fetch": {
+    "url": "{{url | trimslash}}/api/server/statistics",
+    "headers": {
+      "x-api-key": "{{apiKey}}"
+    },
+    "format": "json",
+    "every": "15m"
+  },
+  "widget": {
+    "type": "stats",
+    "title": "Immich",
+    "stats": [
+      {
+        "label": "Photos",
+        "value": "{{photos | number}}"
+      },
+      {
+        "label": "Videos",
+        "value": "{{videos | number}}"
+      },
+      {
+        "label": "Storage",
+        "value": "{{usage | bytes}}"
+      }
+    ]
+  }
+}

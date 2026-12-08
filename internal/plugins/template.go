@@ -74,6 +74,8 @@ func filter(v any, name string, now time.Time) string {
 		return strings.ToLower(str(v))
 	case "upper":
 		return strings.ToUpper(str(v))
+	case "trimslash": // base URLs: "http://host:port/" + "/api" without "//"
+		return strings.TrimRight(str(v), "/")
 	case "number":
 		f, err := toFloat(v)
 		if err != nil {

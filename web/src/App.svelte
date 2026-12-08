@@ -6,6 +6,8 @@
   import { store } from './lib/store.svelte'
   import { formatDate, formatTime, hourIn } from './lib/time'
   import DockerPanel from './components/DockerPanel.svelte'
+  import GridWidget from './components/GridWidget.svelte'
+  import ResizeHandle from './components/ResizeHandle.svelte'
   import HostWidget from './components/HostWidget.svelte'
   import Icon from './components/Icon.svelte'
   import LoginModal from './components/LoginModal.svelte'
@@ -35,19 +37,84 @@
   let ap = $derived(st?.settings.appearance)
   let showHost = $derived(!!st?.settings.widgets.host && (st.settings.widgets.public || st.authed))
   let showPulse = $derived(!!st?.settings.widgets.pulse && (st.settings.widgets.public || st.authed))
-  let pluginWidgets = $derived(st?.widgets ?? [])
-  let hasSidebar = $derived(showHost || showPulse || pluginWidgets.length > 0)
+  // Widgets placed in a group leave the sidebar.
+  let placed = $derived(new Set(layout.flatMap((g) => g.tiles.filter((t) => t.widget).map((t) => t.widget!))))
+  let pluginWidgets = $derived((st?.widgets ?? []).filter((w) => !placed.has('plugin:' + w.id)))
+  let sideHost = $derived(showHost && !placed.has('host'))
+  let sidePulse = $derived(showPulse && !placed.has('pulse'))
+  let hasSidebar = $derived(sideHost || sidePulse || pluginWidgets.length > 0)
+
+  function widgetVisible(ref: string) {
+    if (ref === 'host') return showHost
+    if (ref === 'pulse') return showPulse
+    return !!st?.widgets.some((w) => 'plugin:' + w.id === ref)
+  }
+
+  // Widgets that can still be added to a group (edit mode).
+  let addable = $derived.by(() => {
+    const out: { ref: string; label: string }[] = []
+    if (st?.settings.widgets.host) out.push({ ref: 'host', label: 'Host stats' })
+    if (st?.settings.widgets.pulse) out.push({ ref: 'pulse', label: 'Pulse' })
+    const seen: Record<string, number> = {}
+    for (const w of st?.widgets ?? []) {
+      const base = w.title || w.name || w.plugin
+      seen[base] = (seen[base] ?? 0) + 1
+      out.push({ ref: 'plugin:' + w.id, label: seen[base] > 1 ? `${base} (${seen[base]})` : base })
+    }
+    return out.filter((o) => !placed.has(o.ref))
+  })
 
   let filtered = $derived.by(() => {
+    if (store.editing) return layout // indexes must match layout for drag & drop
     const q = query.trim().toLowerCase()
-    if (!q || store.editing) return layout
-    return layout
+    const base = layout.map((g) => ({ ...g, tiles: g.tiles.filter((t) => !t.widget || widgetVisible(t.widget)) }))
+    if (!q) return base
+    return base
       .map((g) => ({
         ...g,
-        tiles: g.tiles.filter((t) => [t.name, t.description, t.url].some((v) => v.toLowerCase().includes(q))),
+        tiles: g.tiles.filter((t) => !t.widget && [t.name, t.description, t.url].some((v) => v.toLowerCase().includes(q))),
       }))
       .filter((g) => g.tiles.length)
   })
+
+  // ---- grid geometry: columns follow the page width ----
+  const GAP = 14
+  let groupsW = $state(0)
+  let innerW = $state(1200)
+  let tileMin = $derived(innerW <= 900 ? 100 : ap?.tileSize === 's' ? 94 : ap?.tileSize === 'l' ? 146 : 118)
+  let rowH = $derived.by(() => {
+    const desc = ap?.descriptions ?? true
+    if (ap?.tileSize === 's') return 96
+    if (ap?.tileSize === 'l') return desc ? 172 : 148
+    return desc ? 138 : 114
+  })
+  let cols = $derived(Math.max(1, Math.floor((groupsW + GAP) / (tileMin + GAP))))
+  let cellW = $derived(cols > 0 ? (groupsW - (cols - 1) * GAP) / cols : tileMin)
+
+  function cellsOf(t: Tile): [number, number] {
+    const m = /^(\d)x(\d)$/.exec(t.size ?? '')
+    return m ? [Number(m[1]), Number(m[2])] : [1, 1]
+  }
+  function span(t: Tile) {
+    const [w, h] = cellsOf(t)
+    return `grid-column: span ${Math.min(w, cols)}; grid-row: span ${h}`
+  }
+  function resizing(gi: number, ti: number, w: number, h: number) {
+    dragging = true
+    layout[gi].tiles[ti].size = w === 1 && h === 1 ? '' : `${w}x${h}`
+  }
+  async function commitSize(t: Tile) {
+    await store.run(() => api.put(`/api/tiles/${t.id}/size`, { size: t.size ?? '' }))
+    dragging = false
+  }
+  async function addWidget(g: Group, ref: string) {
+    if (!ref) return
+    const size = cols >= 3 ? '3x2' : `${Math.min(2, cols)}x2`
+    await store.run(() => api.post('/api/tiles', { groupId: g.id, widget: ref, size, name: '' }))
+  }
+  async function unplaceWidget(t: Tile) {
+    await store.run(() => api.del(`/api/tiles/${t.id}`), 'Moved back to the sidebar')
+  }
 
   let greeting = $derived.by(() => {
     if (ap?.greeting) return ap.greeting
@@ -159,7 +226,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} bind:innerWidth={innerW} />
 
 <div class="bg" style="background:{wallpaperCss}; filter: blur({ap?.blur ?? 0}px); inset: {-(ap?.blur ?? 0) * 2}px">
   {#if isVideo(ap?.wallpaper)}
@@ -175,7 +242,7 @@
     <button class="btn" onclick={() => store.load()}>Retry</button>
   </div>
 {:else if st}
-  <div class="page" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
+  <div class="page" style="--row: {rowH}px; --gap: {GAP}px" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
     <header class="top">
       <div class="brand">
         <img src="/favicon.svg" alt="" />
@@ -213,7 +280,7 @@
     {#if store.editing}
       <div class="editbar glass">
         <Icon name="edit" />
-        <span>Edit mode: drag apps to reorder or move between groups.</span>
+        <span>Edit mode: drag to reorder or move between groups, drag a corner to resize.</span>
         <span class="spacer"></span>
         <button class="btn small" onclick={() => (store.tileEditor = { tile: {} })}><Icon name="plus" /> App</button>
         <button class="btn small" onclick={addGroup}><Icon name="plus" /> Group</button>
@@ -224,13 +291,13 @@
     <main class:with-side={hasSidebar}>
       {#if hasSidebar}
         <aside>
-          {#if showHost}<HostWidget />{/if}
-          {#if showPulse}<PulseWidget />{/if}
+          {#if sideHost}<HostWidget />{/if}
+          {#if sidePulse}<PulseWidget />{/if}
           {#each pluginWidgets as w (w.id)}<PluginWidget {w} />{/each}
         </aside>
       {/if}
 
-      <div class="groups">
+      <div class="groups" bind:clientWidth={groupsW}>
         {#if layout.length === 0}
           <div class="empty glass">
             <h2>Welcome to {st.settings.title}</h2>
@@ -252,7 +319,8 @@
                 <button class="mini danger" title="Delete group" onclick={() => deleteGroup(g)}><Icon name="trash" /></button>
               {:else}
                 <h2>{g.name}</h2>
-                <span class="count">{g.tiles.length}</span>
+                {@const apps = g.tiles.filter((t) => !t.widget).length}
+                {#if apps}<span class="count">{apps}</span>{/if}
               {/if}
             </div>
             {#if store.editing}
@@ -262,17 +330,58 @@
                 onconsider={(e) => consider(gi, e)}
                 onfinalize={(e) => finalize(gi, e)}
               >
-                {#each layout[gi].tiles as t (t.id)}
-                  <div animate:flip={{ duration: FLIP }}>
-                    <TileCard tile={t} onedit={() => (store.tileEditor = { tile: t })} ondelete={() => deleteTile(t)} />
+                {#each layout[gi].tiles as t, ti (t.id)}
+                  {@const [w, h] = cellsOf(t)}
+                  <div class="item" style={span(t)} animate:flip={{ duration: FLIP }}>
+                    {#if t.widget}
+                      <GridWidget ref={t.widget} visible={widgetVisible(t.widget)} onremove={() => unplaceWidget(t)} />
+                    {:else}
+                      <TileCard tile={t} cells={[Math.min(w, cols), h]} onedit={() => (store.tileEditor = { tile: t })} ondelete={() => deleteTile(t)} />
+                    {/if}
+                    <ResizeHandle
+                      w={Math.min(w, cols)}
+                      {h}
+                      maxW={Math.min(4, cols)}
+                      minW={t.widget ? Math.min(2, cols) : 1}
+                      minH={t.widget ? 2 : 1}
+                      {cellW}
+                      cellH={rowH}
+                      gap={GAP}
+                      onchange={(nw, nh) => resizing(gi, ti, nw, nh)}
+                      oncommit={() => commitSize(layout[gi].tiles[ti])}
+                    />
                   </div>
                 {/each}
               </div>
-              <button class="addtile" onclick={() => (store.tileEditor = { tile: {}, groupId: g.id })}><Icon name="plus" /> Add app to {g.name}</button>
+              <div class="addrow">
+                <button class="addtile" onclick={() => (store.tileEditor = { tile: {}, groupId: g.id })}><Icon name="plus" /> Add app to {g.name}</button>
+                {#if addable.length}
+                  <select
+                    class="addtile"
+                    aria-label="Add a widget to {g.name}"
+                    value=""
+                    onchange={(e) => {
+                      const el = e.target as HTMLSelectElement
+                      addWidget(g, el.value)
+                      el.value = ''
+                    }}
+                  >
+                    <option value="" disabled>+ Add widget…</option>
+                    {#each addable as a (a.ref)}<option value={a.ref}>{a.label}</option>{/each}
+                  </select>
+                {/if}
+              </div>
             {:else}
               <div class="grid">
                 {#each g.tiles as t (t.id)}
-                  <TileCard tile={t} onedit={() => {}} ondelete={() => {}} />
+                  {@const [w, h] = cellsOf(t)}
+                  <div class="item" style={span(t)}>
+                    {#if t.widget}
+                      <GridWidget ref={t.widget} visible={true} onremove={() => {}} />
+                    {:else}
+                      <TileCard tile={t} cells={[Math.min(w, cols), h]} onedit={() => {}} ondelete={() => {}} />
+                    {/if}
+                  </div>
                 {/each}
               </div>
             {/if}
@@ -466,8 +575,24 @@
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
-    gap: 14px;
+    grid-auto-rows: var(--row);
+    grid-auto-flow: row dense;
+    gap: var(--gap);
     min-height: 60px;
+  }
+  .item {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  .addrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  select.addtile {
+    width: auto;
+    color: inherit;
   }
   .addtile {
     margin-top: 10px;

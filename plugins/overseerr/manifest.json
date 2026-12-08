@@ -1,0 +1,58 @@
+{
+  "api": 1,
+  "id": "overseerr",
+  "name": "Overseerr requests",
+  "version": "1.0.0",
+  "description": "Media requests in Overseerr or Jellyseerr: pending, processing, available.",
+  "author": "CasaDash",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/overseerr",
+  "icon": "overseerr",
+  "settings": [
+    {
+      "key": "url",
+      "label": "Address",
+      "type": "url",
+      "required": true,
+      "placeholder": "http://192.168.1.x:5055",
+      "help": "The address you open Overseerr at, as CasaDash's server can reach it."
+    },
+    {
+      "key": "apiKey",
+      "label": "API key",
+      "type": "secret",
+      "required": true,
+      "help": "Overseerr → Settings → General → API Key."
+    }
+  ],
+  "fetch": {
+    "url": "{{url | trimslash}}/api/v1/request/count",
+    "headers": {
+      "X-Api-Key": "{{apiKey}}"
+    },
+    "format": "json",
+    "every": "5m"
+  },
+  "widget": {
+    "type": "stats",
+    "title": "Requests",
+    "stats": [
+      {
+        "label": "Pending",
+        "value": "{{pending | number}}"
+      },
+      {
+        "label": "Processing",
+        "value": "{{processing | number}}"
+      },
+      {
+        "label": "Available",
+        "value": "{{available | number}}"
+      },
+      {
+        "label": "Total",
+        "value": "{{total | number}}"
+      }
+    ]
+  }
+}

@@ -3,6 +3,7 @@
   // which fetches and caches it; this only polls the cached result.
   import { onMount } from 'svelte'
   import { api, type WidgetResult, type WidgetSummary } from '../lib/api'
+  import { level } from '../lib/util'
   import AppIcon from './AppIcon.svelte'
 
   let { w }: { w: WidgetSummary } = $props()
@@ -38,10 +39,30 @@
     <p class="err-text small">{err || res?.error}</p>
   {:else if !res}
     <p class="muted small">Loading…</p>
-  {:else if res.type === 'list'}
-    {#if !res.items?.length}
+  {:else}
+    {#if res.stats?.length}
+      <div class="stats">
+        {#each res.stats as st, i (i)}
+          <div class="stat">
+            <div class="v">{st.value || '–'}</div>
+            <div class="muted small">{st.label}</div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    {#if res.meters?.length}
+      <div class="meters">
+        {#each res.meters as mt, i (i)}
+          <div class="metric">
+            <div class="label"><span>{mt.label}</span><span>{mt.value ?? `${mt.percent.toFixed(0)}%`}</span></div>
+            <div class="bar"><i class={level(mt.percent)} style="width: {mt.percent}%"></i></div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    {#if res.type === 'list' && !res.items?.length}
       <p class="muted small">Nothing yet.</p>
-    {:else}
+    {:else if res.items?.length}
       <ul>
         {#each res.items as it, i (i)}
           <li>
@@ -55,15 +76,6 @@
         {/each}
       </ul>
     {/if}
-  {:else if res.type === 'stats'}
-    <div class="stats">
-      {#each res.stats ?? [] as st, i (i)}
-        <div class="stat">
-          <div class="v">{st.value || '–'}</div>
-          <div class="muted small">{st.label}</div>
-        </div>
-      {/each}
-    </div>
   {/if}
 </section>
 
@@ -112,6 +124,11 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
     gap: 10px;
+  }
+  .stats + .meters,
+  .stats + ul,
+  .meters + ul {
+    margin-top: 12px;
   }
   .stat .v {
     font-size: 20px;

@@ -4,12 +4,21 @@
   import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
 
-  let { tile, onedit, ondelete }: { tile: Tile; onedit: () => void; ondelete: () => void } = $props()
+  let {
+    tile,
+    onedit,
+    ondelete,
+    cells = [1, 1],
+  }: { tile: Tile; onedit: () => void; ondelete: () => void; cells?: [number, number] } = $props()
+
+  // 2x1 and wider: icon beside the text. Two rows or more: a bigger icon.
+  let wide = $derived(cells[0] >= 2 && cells[1] === 1)
+  let big = $derived(cells[1] >= 2 && cells[0] >= 2)
 
   let h = $derived(store.health[String(tile.id)])
   let size = $derived(store.state?.settings.appearance.tileSize ?? 'm')
   let showDesc = $derived(store.state?.settings.appearance.descriptions ?? true)
-  let iconPx = $derived(size === 's' ? 38 : size === 'l' ? 60 : 48)
+  let iconPx = $derived((size === 's' ? 38 : size === 'l' ? 60 : 48) * (big ? 1.5 : 1))
   let title = $derived(
     [tile.description, tile.url, h ? (h.up ? `up · ${h.code} · ${h.latencyMs} ms` : `down · ${h.error ?? h.code}`) : '']
       .filter(Boolean)
@@ -18,24 +27,26 @@
 </script>
 
 {#if store.editing}
-  <div class="tile editing size-{size}" {title}>
+  <div class="tile editing size-{size}" class:wide class:big {title}>
     <div class="actions">
       <button class="mini" onclick={onedit} aria-label="Edit {tile.name}"><Icon name="edit" /></button>
       <button class="mini danger" onclick={ondelete} aria-label="Delete {tile.name}"><Icon name="trash" /></button>
     </div>
     <AppIcon icon={tile.icon} name={tile.name} size={iconPx} />
-    <span class="name">{tile.name}</span>
+    <span class="text"><span class="name">{tile.name}</span></span>
   </div>
 {:else}
-  <a class="tile size-{size}" href={tile.url || undefined} target={tile.newTab ? '_blank' : undefined} rel="noopener noreferrer" {title}>
+  <a class="tile size-{size}" class:wide class:big href={tile.url || undefined} target={tile.newTab ? '_blank' : undefined} rel="noopener noreferrer" {title}>
     {#if tile.ping && h}
       <span class="dot status" class:up={h.up} class:down={!h.up}></span>
     {/if}
     <AppIcon icon={tile.icon} name={tile.name} size={iconPx} />
-    <span class="name">{tile.name}</span>
-    {#if showDesc && tile.description && size !== 's'}
-      <span class="desc">{tile.description}</span>
-    {/if}
+    <span class="text">
+      <span class="name">{tile.name}</span>
+      {#if showDesc && tile.description && (size !== 's' || wide || big)}
+        <span class="desc">{tile.description}</span>
+      {/if}
+    </span>
   </a>
 {/if}
 
@@ -59,8 +70,39 @@
       transform 0.15s ease,
       background 0.15s ease,
       box-shadow 0.15s ease;
-    min-height: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    overflow: hidden;
     user-select: none;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    align-items: inherit;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tile.wide {
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    text-align: left;
+    gap: 14px;
+    padding: 12px 16px;
+  }
+  .tile.wide .text {
+    align-items: flex-start;
+  }
+  .tile.big {
+    justify-content: center;
+  }
+  .tile.big .name {
+    font-size: 16px;
+  }
+  .tile.big .desc {
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
   }
   a.tile:hover {
     transform: translateY(-3px);

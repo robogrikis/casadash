@@ -162,6 +162,9 @@
       {#if preview.stats}
         <ul class="small">{#each preview.stats as st, i (i)}<li>{st.label}: <strong>{st.value}</strong></li>{/each}</ul>
       {/if}
+      {#if preview.meters}
+        <ul class="small">{#each preview.meters as mt, i (i)}<li>{mt.label}: <strong>{mt.value || `${mt.percent.toFixed(0)}%`}</strong></li>{/each}</ul>
+      {/if}
     </div>
   {/if}
 {:else}
@@ -183,7 +186,13 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
-    <small class="muted">Saved with the Save button below. Pulse will become a separate plugin later.</small>
+    <small class="muted"
+      >Saved with the Save button below. Pulse is also available as a code plugin from the <a
+        href="https://github.com/robogrikis/casadash-plugins"
+        target="_blank"
+        rel="noreferrer">plugins repository</a
+      >; the built-in one stays until the plugin can do everything it does.</small
+    >
   </div>
 
   {#if !data}
@@ -197,7 +206,7 @@
         <div class="ph">
           <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
           <div class="pt">
-            <strong>{m.name}</strong> <span class="muted small">{m.version} · {p.source === 'bundled' ? 'bundled' : 'from URL'}</span>
+            <strong>{m.name}</strong> <span class="muted small">{m.version} · {p.source === 'bundled' ? 'bundled' : 'from URL'}{m.code ? ' · runs code in a sandbox' : ''}</span>
             {#if m.description}<div class="muted small">{m.description}</div>{/if}
           </div>
         </div>
@@ -232,7 +241,7 @@
             <div class="pt">
               <strong>{m.name}</strong> <span class="muted small">{m.version}</span>
               {#if m.description}<div class="muted small">{m.description}</div>{/if}
-              <div class="muted small">Can contact: {hosts(m)}</div>
+              <div class="muted small">Can contact: {hosts(m)}{m.code ? ' · runs code in a sandbox' : ''}</div>
             </div>
           </div>
           <div class="row">
@@ -251,7 +260,9 @@
     </div>
     <small class="muted">
       Only install plugins you trust. A plugin runs on the CasaDash server and can only contact the hosts it declares, plus addresses
-      you type into its settings; it never sees your other secrets. Installing a plugin with the same id again updates it.
+      you type into its settings; it never sees your other secrets. Code plugins run in a sandbox with no files, limited memory and
+      time, and the same network rules; their download is checked against the checksum in their manifest. Installing a plugin with
+      the same id again updates it.
     </small>
   {/if}
 {/if}

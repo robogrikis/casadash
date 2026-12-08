@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -174,10 +176,16 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		ip = installedPlugin{ID: body.ID, Source: "bundled"}
 	case body.URL != "":
-		m, readme, err := fetchPluginPackage(r.Context(), body.URL)
+		m, readme, code, err := fetchPluginPackage(r.Context(), body.URL)
 		if err != nil {
 			httpErr(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if code != nil {
+			if err := s.saveCode(m, code); err != nil {
+				httpErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 		}
 		if s.bundled(m.ID) != nil {
 			httpErr(w, http.StatusConflict, fmt.Sprintf("%q is the id of a bundled plugin; choose another id", m.ID))
@@ -205,17 +213,20 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.plugEng.Forget("")
+	s.pruneCode(ps)
 	writeJSON(w, http.StatusOK, map[string]any{"id": ip.ID, "updated": replaced})
 }
 
-// fetchPluginPackage downloads manifest.json from a URL and README.md next to it.
-func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, string, error) {
+// fetchPluginPackage downloads manifest.json from a URL, README.md next to
+// it, and for code plugins the .wasm file named in the manifest, checked
+// against the manifest's SHA-256.
+func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, string, []byte, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-		return nil, "", errors.New("give the http(s) URL of a plugin's manifest.json")
+		return nil, "", nil, errors.New("give the http(s) URL of a plugin's manifest.json")
 	}
 	get := func(u string, limit int64) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		req.Header.Set("User-Agent", "CasaDash")
@@ -235,17 +246,75 @@ func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, str
 	}
 	b, err := get(u.String(), 256<<10)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	m, err := plugins.Parse(b)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	ru := *u
-	ru.Path = path.Join(path.Dir(u.Path), "README.md")
-	ru.RawQuery = ""
-	readme, _ := get(ru.String(), 256<<10) // optional
-	return m, string(readme), nil
+	sibling := func(name string) string {
+		su := *u
+		su.Path = path.Join(path.Dir(u.Path), name)
+		su.RawQuery = ""
+		return su.String()
+	}
+	readme, _ := get(sibling("README.md"), 256<<10) // optional
+	var code []byte
+	if m.Code != nil {
+		if code, err = get(sibling(m.Code.Wasm), 32<<20); err != nil {
+			return nil, "", nil, fmt.Errorf("plugin code: %w", err)
+		}
+		if err := plugins.CheckCode(m, code); err != nil {
+			return nil, "", nil, err
+		}
+	}
+	return m, string(readme), code, nil
+}
+
+// Code plugins are stored as <data>/plugins/<sha256>.wasm. The name is the
+// checksum, so a file can't be swapped without the manifest noticing.
+func (s *Server) codePath(m *plugins.Manifest) string {
+	return filepath.Join(s.codeDir, m.Code.SHA256+".wasm")
+}
+
+func (s *Server) saveCode(m *plugins.Manifest, b []byte) error {
+	tmp, err := os.CreateTemp(s.codeDir, "upload-*.tmp")
+	if err != nil {
+		return fmt.Errorf("saving plugin code: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return fmt.Errorf("saving plugin code: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("saving plugin code: %w", err)
+	}
+	return os.Rename(tmp.Name(), s.codePath(m))
+}
+
+func (s *Server) loadCode(m *plugins.Manifest) ([]byte, error) {
+	b, err := os.ReadFile(s.codePath(m))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("the plugin's code is missing; install the plugin again from its URL")
+	}
+	return b, err
+}
+
+// pruneCode removes .wasm files no installed plugin uses any more.
+func (s *Server) pruneCode(ps pluginState) {
+	used := map[string]bool{}
+	for _, ip := range ps.Installed {
+		if ip.Manifest != nil && ip.Manifest.Code != nil {
+			used[ip.Manifest.Code.SHA256+".wasm"] = true
+		}
+	}
+	ents, _ := os.ReadDir(s.codeDir)
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".wasm") && !used[e.Name()] {
+			_ = os.Remove(filepath.Join(s.codeDir, e.Name()))
+		}
+	}
 }
 
 func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
@@ -269,6 +338,7 @@ func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
 	for _, wd := range ps.Widgets {
 		if wd.Plugin == id {
 			s.plugEng.Forget(wd.ID)
+			_ = s.store.DeleteWidgetTiles(r.Context(), "plugin:"+wd.ID)
 			continue
 		}
 		widgets = append(widgets, wd)
@@ -278,6 +348,7 @@ func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.pruneCode(ps)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -383,6 +454,7 @@ func (s *Server) handleWidgetDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.plugEng.Forget(id)
+	_ = s.store.DeleteWidgetTiles(r.Context(), "plugin:"+id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -461,6 +533,7 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 type widgetSummary struct {
 	ID     string `json:"id"`
 	Plugin string `json:"plugin"`
+	Name   string `json:"name"` // the plugin's name, for menus
 	Title  string `json:"title"`
 	Icon   string `json:"icon,omitempty"`
 	Type   string `json:"type"`
@@ -480,7 +553,7 @@ func (s *Server) visibleWidgets(ctx context.Context, st Settings, authed bool) [
 		if m == nil || m.Widget == nil {
 			continue
 		}
-		out = append(out, widgetSummary{ID: wd.ID, Plugin: m.ID, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type})
+		out = append(out, widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type})
 	}
 	return out
 }

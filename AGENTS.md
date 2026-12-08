@@ -16,7 +16,7 @@ A homelab dashboard configured entirely from the browser. One Go binary with an 
 | `internal/agent` | Docker agent: strict allow-list reverse proxy |
 | `internal/docker` | Docker Engine API client and tile suggestions |
 | `internal/pulse` | Pulse API client and parser |
-| `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates) |
+| `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates), the WebAssembly sandbox for code plugins (`wasm.go`) |
 | `plugins/` | bundled plugins (`<id>/manifest.json` + `README.md`), embedded in the binary |
 | `docs/plugins.md` | plugin design and manifest spec |
 | `internal/health`, `hoststats`, `importer` | health pings, `/proc` stats, homepage YAML import |
@@ -52,6 +52,7 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 - Every state-changing request needs a login and the `X-CasaDash: 1` header (CSRF guard). Keep it that way for new endpoints.
 - Uploads are type-sniffed from their content, never trusted by name. Videos are accepted only as wallpapers.
 - Plugins run on the server only. A plugin may contact only its `permissions.hosts` and hosts the user typed into its `url` settings (also after redirects); secret settings are masked, never sent to browsers, and stripped from backups; rendered links must be http(s). Keep these guarantees, with tests, when changing `internal/plugins` or `internal/api/plugins.go`.
+- Code plugins (WebAssembly) run in wazero with no file system, environment or network of their own, capped memory and time, at most 16 fetches per run, secret values scrubbed from output and logs, and a SHA-256 check of the downloaded module. Don't add host functions casually: each one is new reach for untrusted code. The ABI is documented in `docs/plugins.md`; change it only with a new ABI version.
 - New bundled plugins go in `plugins/<id>/` with a README that explains setup in plain words. Update the spec in `docs/plugins.md` when the manifest format changes.
 - The Docker agent allows exactly: `GET /_ping`, `GET /containers/json`, `POST /containers/{id}/start|stop|restart`. Don't widen it casually: anything that can create, exec, mount or delete is root on the host. Any change needs tests proving that denied calls never reach Docker.
 - The systemd units are sandboxed. Don't loosen them without a reason written in a comment.

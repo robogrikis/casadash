@@ -25,8 +25,9 @@ These are directions, not promises. The order is a rough priority.
 Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr/Radarr, Immich, Uptime Kuma, Syncthing and more. The full design is in [docs/plugins.md](docs/plugins.md).
 
 - [x] **Phase 1, foundation:** plugin manager in Settings, no-code plugins (JSON and RSS/Atom), list and stats widgets, install from the bundled catalog or a URL, secrets kept on the server. Bundled: RSS feed, GitHub releases.
-- [ ] **Phase 2, layout:** place and resize widgets and app tiles on a grid, in groups or the sidebar.
-- [ ] **Phase 3, code plugins:** sandboxed WebAssembly (wazero), Go SDK and template; Pulse moves out of the core into a `casadash-plugins` repo as the advanced example.
+- [x] **Phase 2, layout:** resize app tiles and widgets on the grid (drag a corner or use the arrow keys), place widgets in groups or the sidebar. Plugins for Jellyfin, Radarr, Sonarr, Overseerr, Immich and SABnzbd.
+- [x] **Phase 3, code plugins:** sandboxed WebAssembly (wazero), Go SDK and template in [casadash-plugins](https://github.com/robogrikis/casadash-plugins), Pulse and Pi-hole v6 as code plugins.
+- [ ] Browse the casadash-plugins catalog inside CasaDash; retire the built-in Pulse widget once the plugin matches it.
 - [ ] **Phase 4:** custom UI in sandboxed iframes, plugin actions with a permission prompt, homepage `customapi` import.
 
 ### 2. AI and MCP

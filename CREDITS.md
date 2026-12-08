@@ -21,6 +21,7 @@ Go modules (see `go.mod`):
 | [modernc.org/sqlite](https://gitlab.com/cznic/sqlite) and its `modernc.org/libc`, `mathutil`, `memory` | BSD-3-Clause (SQLite itself is public domain) |
 | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) (bcrypt), [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | BSD-3-Clause |
 | [gopkg.in/yaml.v3](https://github.com/go-yaml/yaml) | MIT and Apache-2.0 |
+| [github.com/tetratelabs/wazero](https://github.com/tetratelabs/wazero) (runs code plugins) | Apache-2.0 |
 | [github.com/google/uuid](https://github.com/google/uuid) | BSD-3-Clause |
 | [github.com/dustin/go-humanize](https://github.com/dustin/go-humanize) | MIT |
 | [github.com/mattn/go-isatty](https://github.com/mattn/go-isatty) | MIT |
