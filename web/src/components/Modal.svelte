@@ -1,0 +1,114 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte'
+  import Icon from './Icon.svelte'
+
+  let {
+    title,
+    onclose,
+    children,
+    footer,
+    width = 520,
+    side = false,
+  }: { title: string; onclose: () => void; children: Snippet; footer?: Snippet; width?: number; side?: boolean } = $props()
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') onclose()
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="backdrop" class:side onclick={(e) => e.target === e.currentTarget && onclose()}>
+  <div class="panel" role="dialog" aria-modal="true" aria-label={title} style="--w:{width}px">
+    <header>
+      <h2>{title}</h2>
+      <button class="icon-btn" onclick={onclose} aria-label="Close"><Icon name="x" /></button>
+    </header>
+    <div class="body">{@render children()}</div>
+    {#if footer}<footer>{@render footer()}</footer>{/if}
+  </div>
+</div>
+
+<style>
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(5, 8, 14, 0.5);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    animation: fade 0.15s ease;
+  }
+  .panel {
+    width: min(var(--w), 100%);
+    max-height: calc(100vh - 40px);
+    display: flex;
+    flex-direction: column;
+    background: var(--glass-strong);
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    backdrop-filter: blur(30px);
+    -webkit-backdrop-filter: blur(30px);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+    animation: pop 0.18s ease;
+  }
+  .side {
+    place-items: stretch end;
+    padding: 0;
+  }
+  .side .panel {
+    max-height: 100vh;
+    height: 100vh;
+    border-radius: 20px 0 0 20px;
+    animation: slide 0.2s ease;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 18px 10px 22px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+  }
+  header .icon-btn {
+    background: transparent;
+    border: none;
+    backdrop-filter: none;
+  }
+  .body {
+    flex: 1;
+    padding: 6px 22px 18px;
+    overflow-y: auto;
+  }
+  footer {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    padding: 12px 22px 18px;
+    border-top: 1px solid var(--glass-border);
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      transform: scale(0.96);
+      opacity: 0;
+    }
+  }
+  @keyframes slide {
+    from {
+      transform: translateX(40px);
+      opacity: 0;
+    }
+  }
+</style>

@@ -1,0 +1,602 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { api, type Settings } from '../lib/api'
+  import { store } from '../lib/store.svelte'
+  import { formatDate, formatTime, timeZones } from '../lib/time'
+  import { isVideo } from '../lib/wallpaper'
+  import Icon from './Icon.svelte'
+  import Modal from './Modal.svelte'
+
+  let { onclose }: { onclose: () => void } = $props()
+
+  let s = $state<Settings | null>(null)
+  let tab = $state<'look' | 'widgets' | 'docker' | 'import' | 'account'>('look')
+  let saving = $state(false)
+  let wpInput = $state<HTMLInputElement>()!
+  let testMsg = $state<Record<string, string>>({})
+  const zones = timeZones()
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  let preview = $state(new Date())
+  onMount(() => {
+    const t = setInterval(() => (preview = new Date()), 1000)
+    return () => clearInterval(t)
+  })
+
+  function newToken(): string {
+    const b = new Uint8Array(24)
+    crypto.getRandomValues(b)
+    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  }
+  let shownToken = $state<Record<number, string>>({})
+  function generate(i: number) {
+    if (!s) return
+    if (s.docker[i].hasToken && !confirm('Replace the saved token? The agent on that host must then be restarted with the new one.')) return
+    const t = newToken()
+    s.docker[i].token = t
+    shownToken[i] = t
+  }
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      store.toast('Copied')
+    } catch {
+      store.toast('Copy failed: select the text and copy it by hand', 'err')
+    }
+  }
+  function agentCompose(token: string): string {
+    return `services:
+  casadash-agent:
+    image: ghcr.io/robogrikis/casadash:latest
+    command: ["agent"]
+    restart: unless-stopped
+    user: "0:0" # needs read/write access to the Docker socket
+    ports:
+      - "9380:9380"
+    environment:
+      CASADASH_AGENT_TOKEN: "${token || '<paste the token here>'}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock`
+  }
+
+  onMount(async () => {
+    try {
+      s = await api.get<Settings>('/api/settings')
+    } catch (e) {
+      store.toast((e as Error).message, 'err')
+      onclose()
+    }
+  })
+
+  // Live preview of appearance while editing.
+  $effect(() => {
+    if (s && store.state) store.state.settings.appearance = { ...s.appearance }
+  })
+
+  async function save() {
+    if (!s) return
+    saving = true
+    const r = await store.run(() => api.put<Settings>('/api/settings', s), 'Settings saved')
+    if (r) s = r
+    saving = false
+  }
+
+  // Upload with progress (video wallpapers can be 100+ MB).
+  let upPct = $state<number | null>(null)
+  let videoErr = $state('')
+  function uploadWallpaper(e: Event) {
+    const input = e.target as HTMLInputElement
+    const f = input.files?.[0]
+    input.value = ''
+    if (!f || !s) return
+    const video = f.type.startsWith('video/') || isVideo(f.name)
+    const maxMB = video ? 300 : 10
+    if (f.size > maxMB << 20) {
+      store.toast(`File too large (max ${maxMB} MB)${video ? ': re-encode it smaller, e.g. 1080p H.264' : ''}`, 'err')
+      return
+    }
+    const fd = new FormData()
+    fd.append('file', f)
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/upload?kind=wallpaper')
+    xhr.setRequestHeader('X-CasaDash', '1')
+    xhr.upload.onprogress = (ev) => ev.lengthComputable && (upPct = Math.round((ev.loaded / ev.total) * 100))
+    xhr.onload = () => {
+      upPct = null
+      let data: { url?: string; error?: string } = {}
+      try {
+        data = JSON.parse(xhr.responseText)
+      } catch {}
+      if (xhr.status === 201 && data.url && s) {
+        videoErr = ''
+        s.appearance.wallpaper = data.url
+      } else store.toast(data.error || `Upload failed (${xhr.status})`, 'err')
+    }
+    xhr.onerror = () => {
+      upPct = null
+      store.toast('Upload failed: network error', 'err')
+    }
+    upPct = 0
+    xhr.send(fd)
+  }
+  function checkVideo(el: HTMLVideoElement) {
+    videoErr = ''
+    el.onerror = () =>
+      (videoErr = "This browser can't play this video, often because it's HEVC/H.265. Re-encode it to an H.264 .mp4 (see \"Using a video as wallpaper\" above).")
+  }
+
+  const wallpapers = [
+    { name: 'Dusk', css: 'linear-gradient(135deg,#1e3c72,#2a5298 40%,#e96443)' },
+    { name: 'Aurora', css: 'linear-gradient(160deg,#0f2027,#203a43 45%,#2c5364 70%,#3ecf8e)' },
+    { name: 'Grape', css: 'linear-gradient(135deg,#41295a,#2f0743 50%,#ff6a88)' },
+    { name: 'Ocean', css: 'linear-gradient(180deg,#00c6ff,#0072ff 60%,#0b1a3a)' },
+    { name: 'Sand', css: 'linear-gradient(135deg,#f6d365,#fda085 60%,#a16b8f)' },
+    { name: 'Night', css: 'radial-gradient(ellipse at top,#26304a,#0d1017 70%)' },
+  ]
+  const accents = ['#4f8cff', '#3ecf8e', '#f5b942', '#ff5d8f', '#a46bff', '#ff7a45', '#22c3e6']
+
+  async function test(kind: 'pulse' | 'docker', i = 0) {
+    if (!s) return
+    const key = kind + i
+    testMsg[key] = 'Testing…'
+    try {
+      if (kind === 'pulse') {
+        const r = await api.post<{ resources: number; alerts: number; counts: Record<string, { total: number; up: number }> }>('/api/test/pulse', s.pulse)
+        const kinds = Object.entries(r.counts ?? {})
+          .map(([k, c]) => `${c.total} ${k}`)
+          .join(', ')
+        testMsg[key] = `✓ ${r.resources} resource(s)${kinds ? ` (${kinds})` : ''}, ${r.alerts} active alert(s)`
+      } else {
+        const r = await api.post<{ containers: number }>('/api/test/docker', s.docker[i])
+        testMsg[key] = `✓ ${r.containers} container(s)`
+      }
+    } catch (e) {
+      testMsg[key] = '✗ ' + (e as Error).message
+    }
+  }
+
+  // ---- import ----
+  let services = $state('')
+  let bookmarks = $state('')
+  async function readInto(e: Event, which: 'services' | 'bookmarks') {
+    const f = (e.target as HTMLInputElement).files?.[0]
+    if (!f) return
+    const t = await f.text()
+    if (which === 'services') services = t
+    else bookmarks = t
+  }
+  async function importHomepage() {
+    const r = await store.run(() => api.post<{ groups: number; tiles: number }>('/api/import/homepage', { services, bookmarks }))
+    if (r) {
+      store.toast(`Imported ${r.tiles} apps in ${r.groups} groups`)
+      services = bookmarks = ''
+      store.loadHealth()
+    }
+  }
+  async function restore(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0]
+    if (!f) return
+    if (!confirm('Replace ALL groups, apps and settings with this backup?')) return
+    let data
+    try {
+      data = JSON.parse(await f.text())
+    } catch {
+      store.toast('Not a JSON file', 'err')
+      return
+    }
+    const r = await store.run(() => api.post('/api/import/backup', data), 'Backup restored')
+    if (r) s = await api.get<Settings>('/api/settings')
+  }
+
+  // ---- account ----
+  let pwCur = $state('')
+  let pwNew = $state('')
+  async function changePw() {
+    const r = await store.run(() => api.post('/api/auth/password', { current: pwCur, new: pwNew }), 'Password changed')
+    if (r) pwCur = pwNew = ''
+  }
+  async function logout() {
+    await api.post('/api/auth/logout')
+    store.editing = false
+    await store.load()
+    onclose()
+  }
+
+  function close() {
+    store.load() // drop unsaved preview
+    onclose()
+  }
+</script>
+
+<Modal title="Settings" onclose={close} side width={520}>
+  {#if !s}
+    <p class="muted">Loading…</p>
+  {:else}
+    <nav class="tabs">
+      {#each [['look', 'Appearance'], ['widgets', 'Widgets'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account']] as [k, label] (k)}
+        <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
+      {/each}
+    </nav>
+
+    {#if tab === 'look'}
+      <label class="field"><span>Dashboard title</span><input type="text" bind:value={s.title} /></label>
+      <label class="field"><span>Greeting</span><input type="text" bind:value={s.appearance.greeting} placeholder="Defaults to Good morning / afternoon / evening" /></label>
+
+      <div class="field">
+        <span>Wallpaper</span>
+        <div class="wps">
+          {#each wallpapers as w (w.name)}
+            <button class="wp" class:sel={s.appearance.wallpaper === w.css} style="background:{w.css}" title={w.name} onclick={() => (s!.appearance.wallpaper = w.css)}></button>
+          {/each}
+          <button class="wp upload" onclick={() => wpInput.click()} title="Upload image or video" disabled={upPct !== null}><Icon name="upload" /></button>
+          <input bind:this={wpInput} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden onchange={uploadWallpaper} />
+        </div>
+        {#if upPct !== null}
+          <div class="progress"><div style="width:{upPct}%"></div></div>
+          <small>Uploading… {upPct}%</small>
+        {/if}
+        <input type="text" bind:value={s.appearance.wallpaper} placeholder="Image or video URL, /uploads/…, or a CSS gradient" />
+        <small>Images up to 10 MB; videos (.mp4, .webm, .mov) up to 300 MB play muted on a loop.</small>
+        <details class="guide">
+          <summary>Using a video as wallpaper</summary>
+          <ol class="small">
+            <li>Make or find a video you like: your own clip, a free one (e.g. Pexels or Pixabay), or a macOS aerial (see below).</li>
+            <li>
+              Check its format. <strong>H.264 .mp4</strong> or <strong>.webm</strong> plays in every browser. HEVC/H.265 (common for
+              iPhone and Mac videos) and very large 4K files often don't, or load slowly. To check:
+              <pre>ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 in.mov</pre>
+            </li>
+            <li>
+              If needed, re-encode it to a 1080p H.264 .mp4 without sound (usually a few MB per 10 s):
+              <pre>ffmpeg -i in.mov -vf scale=1920:-2 -c:v libx264 -crf 24 -preset slow -an -movflags +faststart wallpaper.mp4</pre>
+              Don't have ffmpeg? HandBrake does the same with its "Fast 1080p30" preset (untick audio).
+            </li>
+            <li>Upload it with the upload button above. If CasaDash can't play it, a warning shows here.</li>
+          </ol>
+          <p class="muted small">
+            <strong>Example: macOS aerials.</strong> Pick one in System Settings → Wallpaper so macOS downloads it, then find the
+            <code>.mov</code> files in <code>/Library/Application Support/com.apple.idleassetsd/Customer/</code> (Finder → Go → Go to Folder…).
+            They are 4K HEVC, so re-encode them as above. They're Apple's: fine on your own dashboard, but don't publish them.
+          </p>
+        </details>
+      </div>
+      {#if isVideo(s.appearance.wallpaper)}
+        {#key s.appearance.wallpaper}
+          <!-- hidden probe: reports codecs this browser can't decode -->
+          <video class="probe" src={s.appearance.wallpaper.trim()} preload="metadata" muted {@attach checkVideo}></video>
+        {/key}
+        {#if videoErr}<p class="err small">{videoErr}</p>{/if}
+        <label class="check"><input type="checkbox" bind:checked={s.appearance.videoPaused} /> Don't animate: show the video's first frame as a still</label>
+        <p class="muted small">Video pauses while the tab is hidden and when your system asks for reduced motion.</p>
+      {/if}
+      <label class="field"><span>Background blur: {s.appearance.blur}px</span><input type="range" min="0" max="40" bind:value={s.appearance.blur} /></label>
+      <label class="field"><span>Background dim: {s.appearance.dim}%</span><input type="range" min="0" max="90" bind:value={s.appearance.dim} /></label>
+
+      <div class="field">
+        <span>Accent colour</span>
+        <div class="row">
+          {#each accents as a (a)}
+            <button class="swatch" class:sel={s.appearance.accent === a} style="background:{a}" aria-label={a} onclick={() => (s!.appearance.accent = a)}></button>
+          {/each}
+          <input type="color" bind:value={s.appearance.accent} />
+        </div>
+      </div>
+      <div class="two">
+        <label class="field">
+          <span>Theme</span>
+          <select bind:value={s.appearance.theme}><option value="dark">Dark glass</option><option value="light">Light glass</option></select>
+        </label>
+        <label class="field">
+          <span>Tile size</span>
+          <select bind:value={s.appearance.tileSize}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" bind:checked={s.appearance.descriptions} /> Show descriptions on tiles</label>
+      <label class="check"><input type="checkbox" bind:checked={s.appearance.clock} /> Show clock and greeting</label>
+      {#if s.appearance.clock}
+        <div class="two">
+          <label class="field">
+            <span>Time zone</span>
+            <select bind:value={s.appearance.timeZone}>
+              <option value="">This browser ({browserZone})</option>
+              {#each zones as z (z)}<option value={z}>{z.replaceAll('_', ' ')}</option>{/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>Time format</span>
+            <select bind:value={s.appearance.timeFormat}>
+              <option value="">Language default</option>
+              <option value="24h">24-hour (14:30)</option>
+              <option value="12h">12-hour (2:30 PM)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Date format</span>
+            <select bind:value={s.appearance.dateFormat}>
+              <option value="long">Long (Monday, 8 December)</option>
+              <option value="short">Short (Mon, 8 Dec)</option>
+              <option value="iso">ISO (2026-12-08)</option>
+              <option value="dmy">Day first (08.12.2026)</option>
+              <option value="mdy">Month first (12/08/2026)</option>
+              <option value="custom">Custom…</option>
+              <option value="none">Hide date</option>
+            </select>
+          </label>
+          {#if s.appearance.dateFormat === 'custom'}
+            <label class="field">
+              <span>Pattern</span>
+              <input type="text" maxlength="40" bind:value={s.appearance.dateCustom} placeholder="dddd, D MMMM YYYY" />
+            </label>
+          {/if}
+        </div>
+        <label class="check"><input type="checkbox" bind:checked={s.appearance.seconds} /> Show seconds</label>
+        {#if s.appearance.dateFormat === 'custom'}
+          <p class="muted small">Tokens: <code>YYYY</code> <code>YY</code> year · <code>MMMM</code> <code>MMM</code> <code>MM</code> <code>M</code> month · <code>DD</code> <code>D</code> day · <code>dddd</code> <code>ddd</code> weekday · <code>[text]</code> literal.</p>
+        {/if}
+        <p class="muted small">Preview: <strong>{formatTime(preview, s.appearance)}</strong>{s.appearance.dateFormat !== 'none' ? ' · ' + formatDate(preview, s.appearance) : ''}</p>
+      {/if}
+      <label class="check"><input type="checkbox" bind:checked={s.search.enabled} /> Show search bar</label>
+      {#if s.search.enabled}
+        <label class="field">
+          <span>Search engine</span>
+          <select bind:value={s.search.provider}>
+            <option value="https://duckduckgo.com/?q={'{q}'}">DuckDuckGo</option>
+            <option value="https://www.google.com/search?q={'{q}'}">Google</option>
+            <option value="https://search.brave.com/search?q={'{q}'}">Brave</option>
+            <option value="https://www.startpage.com/do/search?q={'{q}'}">Startpage</option>
+          </select>
+          <small>Typing filters your apps; Enter searches the web (or opens the only matching app).</small>
+        </label>
+      {/if}
+    {:else if tab === 'widgets'}
+      <h4>Docker host stats</h4>
+      <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> Show CPU / RAM / disk / network of the machine CasaDash runs on</label>
+      <p class="muted small">In Docker, mount the host's <code>/proc</code> at <code>/host/proc</code> (see docker-compose.yml) to see the LXC's numbers.</p>
+
+      <h4>Pulse</h4>
+      <label class="check"><input type="checkbox" bind:checked={s.widgets.pulse} /> Show the Pulse widget: everything Pulse monitors (hosts, VMs, containers, Docker, storage) and its active alerts</label>
+      <label class="field"><span>Pulse URL</span><input type="url" bind:value={s.pulse.url} placeholder="http://192.168.1.x:7655" /></label>
+      <label class="field">
+        <span>API token</span>
+        <input type="password" bind:value={s.pulse.token} placeholder={s.pulse.hasToken ? 'Saved (leave as is to keep)' : 'Pulse → Settings → Security → API tokens'} autocomplete="off" />
+        <small>Create a token with only the <code>monitoring:read</code> scope. It stays on the server and is never sent to browsers.</small>
+      </label>
+      <label class="check"><input type="checkbox" bind:checked={s.pulse.insecure} /> Accept self-signed certificate</label>
+      <div class="row"><button class="btn small" onclick={() => test('pulse')}>Test connection</button><span class="small">{testMsg.pulse0 ?? ''}</span></div>
+
+      <h4>Privacy</h4>
+      <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Show stats to visitors who are not logged in</label>
+    {:else if tab === 'docker'}
+      <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> Show Docker button in the top bar</label>
+      <p class="muted small">
+        Add one entry per Docker host (each machine or LXC that runs Docker). On each host run the small <strong>CasaDash agent</strong>:
+        it lets CasaDash list containers and start / stop / restart them, and nothing else, and it needs a token.
+      </p>
+      {#each s.docker as ep, i (i)}
+        <div class="ep">
+          <div class="two">
+            <label class="field"><span>Name</span><input type="text" bind:value={ep.name} placeholder="Docker host 1" /></label>
+            <label class="field"><span>Agent URL</span><input type="text" bind:value={ep.url} placeholder="http://192.168.1.x:9380" /></label>
+            <label class="field"><span>Host address for port links</span><input type="text" bind:value={ep.hostAddr} placeholder="192.168.1.x" /></label>
+            <label class="field"><span>Manager URL (optional)</span><input type="text" bind:value={ep.manageUrl} placeholder={'https://manager.lan/compose/{stack}'} /><small>A web UI for this host (Dockge, Portainer, ...). Put <code>{'{stack}'}</code> where the stack name goes to link each stack, e.g. Dockge: <code>{'https://dockge.lan/compose/{stack}'}</code>.</small></label>
+          </div>
+          <label class="field">
+            <span>Agent token</span>
+            <div class="row nowrap">
+              <input type="password" bind:value={ep.token} placeholder={ep.hasToken ? 'Saved (leave as is to keep)' : 'Generate one, or paste the agent\'s token'} autocomplete="off" />
+              <button class="btn small" onclick={() => generate(i)}>Generate</button>
+            </div>
+            <small>Not needed for a local <code>unix:///var/run/docker.sock</code>.</small>
+          </label>
+          <details class="guide" open={!ep.hasToken && !!shownToken[i]}>
+            <summary>How to set up the agent on this host</summary>
+            <ol class="small">
+              <li>Click <strong>Generate</strong> above (shown only until you save), then <strong>Save</strong>.</li>
+              <li>
+                On that host, create a compose stack <code>casadash-agent</code> (in Dockge, Portainer, or a folder with <code>docker compose up -d</code>) with:
+                <pre>{agentCompose(shownToken[i] ?? '')}</pre>
+                <button class="btn small" onclick={() => copy(agentCompose(shownToken[i] ?? ''))}><Icon name="copy" /> Copy</button>
+              </li>
+              <li>Set <strong>Agent URL</strong> to <code>http://&lt;that host's IP&gt;:9380</code> and click <strong>Test</strong>.</li>
+            </ol>
+            <p class="muted small">
+              Prefer no Docker image? Run <code>bash install.sh --agent</code> on the host instead: it installs the agent as a
+              systemd service and prints a token to paste here. The agent controls containers, so only let the CasaDash machine
+              reach port 9380 (firewall), keep the token secret, and use one token per host.
+            </p>
+          </details>
+          <div class="row">
+            <button class="btn small" onclick={() => test('docker', i)}>Test</button>
+            <span class="small">{testMsg['docker' + i] ?? ''}</span>
+            <span class="spacer"></span>
+            <button class="btn small danger" onclick={() => s!.docker.splice(i, 1)}><Icon name="trash" /> Remove</button>
+          </div>
+        </div>
+      {/each}
+      <button class="btn" onclick={() => s!.docker.push({ id: '', name: `Docker ${s!.docker.length + 1}`, url: 'http://', token: '', hostAddr: '', manageUrl: '' })}><Icon name="plus" /> Add Docker host</button>
+    {:else if tab === 'import'}
+      <h4>Import from homepage (gethomepage.dev)</h4>
+      <p class="muted small">Pick your <code>services.yaml</code> and/or <code>bookmarks.yaml</code>. Groups with the same name are merged and duplicates skipped.</p>
+      <div class="two">
+        <label class="btn filebtn"><Icon name="upload" /> services.yaml {services ? '✓' : ''}<input type="file" accept=".yaml,.yml" hidden onchange={(e) => readInto(e, 'services')} /></label>
+        <label class="btn filebtn"><Icon name="upload" /> bookmarks.yaml {bookmarks ? '✓' : ''}<input type="file" accept=".yaml,.yml" hidden onchange={(e) => readInto(e, 'bookmarks')} /></label>
+      </div>
+      <textarea rows="6" bind:value={services} placeholder="…or paste services.yaml here"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn primary" disabled={!services && !bookmarks} onclick={importHomepage}>Import</button></div>
+
+      <h4>Backup</h4>
+      <div class="row">
+        <a class="btn" href="/api/export" download><Icon name="download" /> Download backup</a>
+        <label class="btn"><Icon name="upload" /> Restore…<input type="file" accept=".json" hidden onchange={restore} /></label>
+      </div>
+      <p class="muted small">Backups don't include the Pulse or Docker agent tokens.</p>
+    {:else if tab === 'account'}
+      <h4>Change password</h4>
+      <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
+      <label class="field"><span>New password (8+ characters)</span><input type="password" bind:value={pwNew} autocomplete="new-password" /></label>
+      <button class="btn" disabled={!pwCur || pwNew.length < 8} onclick={changePw}>Change password</button>
+      <h4>Session</h4>
+      <button class="btn danger" onclick={logout}>Log out</button>
+    {/if}
+  {/if}
+
+  {#snippet footer()}
+    {#if tab !== 'import' && tab !== 'account'}
+      <button class="btn" onclick={close}>Close</button>
+      <button class="btn primary" onclick={save} disabled={saving || !s}><Icon name="check" /> Save</button>
+    {:else}
+      <button class="btn" onclick={close}>Close</button>
+    {/if}
+  {/snippet}
+</Modal>
+
+<style>
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 18px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--input);
+  }
+  .tabs button {
+    flex: 1;
+    border: none;
+    background: none;
+    padding: 6px 8px;
+    border-radius: 9px;
+    cursor: pointer;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .tabs button.active {
+    background: var(--accent);
+    color: #fff;
+  }
+  h4 {
+    margin: 20px 0 10px;
+    font-size: 14px;
+  }
+  h4:first-child {
+    margin-top: 0;
+  }
+  .small {
+    font-size: 12.5px;
+  }
+  .nowrap {
+    flex-wrap: nowrap;
+  }
+  .progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--input);
+    overflow: hidden;
+    margin-bottom: 4px;
+  }
+  .progress div {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.2s;
+  }
+  .probe {
+    display: none;
+  }
+  .err {
+    color: #ff6b6b;
+  }
+  .nowrap input {
+    flex: 1;
+  }
+  .guide {
+    margin: 4px 0 10px;
+  }
+  .guide summary {
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--accent);
+  }
+  .guide ol {
+    padding-left: 18px;
+  }
+  .guide li {
+    margin: 6px 0;
+  }
+  .guide pre {
+    margin: 6px 0;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--input);
+    font-size: 11.5px;
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+  }
+  .wps {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .wp {
+    width: 58px;
+    height: 40px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .wp.sel {
+    border-color: #fff;
+    outline: 2px solid var(--accent);
+  }
+  .wp.upload {
+    display: grid;
+    place-items: center;
+    background: var(--input);
+    border: 1px dashed var(--glass-border);
+  }
+  .wp :global(svg),
+  .btn :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  .swatch {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .swatch.sel {
+    border-color: #fff;
+    outline: 2px solid var(--swatch, transparent);
+  }
+  input[type='color'] {
+    width: 34px;
+    height: 28px;
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+  }
+  .ep {
+    padding: 12px;
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+    margin-bottom: 10px;
+  }
+  .filebtn {
+    justify-content: center;
+    margin-bottom: 10px;
+  }
+  textarea {
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+  }
+  code {
+    font-size: 12px;
+  }
+</style>

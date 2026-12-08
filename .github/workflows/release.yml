@@ -1,0 +1,44 @@
+name: release
+
+# Push a tag like v0.2.0 to publish standalone binaries (for LXC / bare-metal installs).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+
+      - name: Build UI
+        working-directory: web
+        run: npm ci && npm run build
+
+      - name: Test
+        run: go vet ./... && go test ./...
+
+      - name: Build binaries
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" \
+              -o dist/casadash-linux-$arch ./cmd/casadash
+          done
+          cp contrib/install.sh contrib/proxmox-lxc.sh contrib/casadash.service dist/
+          cd dist && sha256sum casadash-linux-* > SHA256SUMS
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "CasaDash $GITHUB_REF_NAME" --generate-notes

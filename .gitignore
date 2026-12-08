@@ -1,0 +1,15 @@
+# local data: database, uploads, and the copied homepage config (contains private hostnames)
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# build output
+/casadash
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+web/node_modules/
+web/dist/
+
+.env
+.DS_Store

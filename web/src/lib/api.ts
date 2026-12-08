@@ -1,0 +1,181 @@
+export interface Tile {
+  id: number
+  groupId: number
+  name: string
+  url: string
+  icon: string
+  description: string
+  statusUrl: string
+  position: number
+  newTab: boolean
+  ping: boolean
+}
+
+export interface Group {
+  id: number
+  name: string
+  position: number
+  tiles: Tile[]
+}
+
+export interface Settings {
+  title: string
+  appearance: {
+    wallpaper: string
+    blur: number
+    dim: number
+    accent: string
+    theme: 'dark' | 'light'
+    tileSize: 's' | 'm' | 'l'
+    descriptions: boolean
+    clock: boolean
+    greeting: string
+    timeZone: string
+    timeFormat: '' | '24h' | '12h'
+    seconds: boolean
+    dateFormat: 'long' | 'short' | 'iso' | 'dmy' | 'mdy' | 'custom' | 'none'
+    dateCustom: string
+    videoPaused: boolean
+  }
+  widgets: { host: boolean; pulse: boolean; docker: boolean; public: boolean }
+  search: { enabled: boolean; provider: string }
+  pulse: { url: string; token?: string; hasToken: boolean; insecure: boolean }
+  docker: DockerEndpoint[]
+}
+
+export interface DockerEndpoint {
+  id: string
+  name: string
+  url: string
+  token?: string
+  hasToken?: boolean
+  hostAddr: string
+  manageUrl: string
+}
+
+export interface AppState {
+  groups: Group[]
+  settings: Settings
+  authed: boolean
+  needsSetup: boolean
+  dockerEndpoints: { id: string; name: string }[]
+}
+
+export interface HealthResult {
+  up: boolean
+  code: number
+  latencyMs: number
+  error?: string
+}
+
+export interface HostStats {
+  cpuPercent: number
+  cpuCores: number
+  load1: number
+  memTotal: number
+  memUsed: number
+  diskPath: string
+  diskTotal: number
+  diskUsed: number
+  netRxRate: number
+  netTxRate: number
+  uptime: number
+  hostname: string
+}
+
+export interface PulseResource {
+  id: string
+  type: string
+  kind: 'node' | 'host' | 'docker-host' | 'pbs' | 'vm' | 'lxc' | 'docker' | 'storage' | 'other'
+  name: string
+  parent?: string
+  status: string
+  up: boolean
+  cpu: number // percent, -1 unknown
+  memPct: number
+  memUsed: number
+  memTotal: number
+  diskPct: number
+  diskUsed: number
+  diskTotal: number
+  uptime: number
+  incidents?: number
+}
+
+export interface PulseAlert {
+  id: string
+  level: string
+  resource: string
+  message: string
+  since?: string
+}
+
+export interface PulseData {
+  resources: PulseResource[]
+  alerts: PulseAlert[]
+  counts: Record<string, { total: number; up: number }>
+  format: string
+  url: string
+}
+
+export interface Container {
+  id: string
+  name: string
+  image: string
+  state: string
+  status: string
+  project?: string
+  ports: { private: number; public: number; type: string }[]
+}
+
+export interface EndpointContainers {
+  id: string
+  name: string
+  manageUrl?: string
+  hostAddr?: string
+  error?: string
+  containers: Container[]
+}
+
+export interface Suggestion {
+  name: string
+  url: string
+  icon: string
+  description: string
+  group?: string
+  container: string
+  endpoint: string
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, headers: { 'X-CasaDash': '1' }, credentials: 'same-origin' }
+  if (body instanceof FormData) {
+    init.body = body
+  } else if (body !== undefined) {
+    ;(init.headers as Record<string, string>)['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(body)
+  }
+  const res = await fetch(path, init)
+  const text = await res.text()
+  let data: any = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    /* not json */
+  }
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText)
+  return data as T
+}
+
+export const api = {
+  get: <T>(p: string) => req<T>('GET', p),
+  post: <T>(p: string, b?: unknown) => req<T>('POST', p, b),
+  put: <T>(p: string, b?: unknown) => req<T>('PUT', p, b),
+  del: <T>(p: string) => req<T>('DELETE', p),
+}

@@ -1,0 +1,49 @@
+[Unit]
+Description=CasaDash homelab dashboard
+Documentation=https://github.com/robogrikis/casadash
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=casadash
+Group=casadash
+Environment=CASADASH_ADDR=:3000
+Environment=CASADASH_DATA=/var/lib/casadash
+EnvironmentFile=-/etc/casadash/casadash.env
+ExecStart=/usr/local/bin/casadash
+Restart=always
+RestartSec=3
+
+# systemd creates /var/lib/casadash owned by the service user
+StateDirectory=casadash
+StateDirectoryMode=0750
+
+# Sandboxing. If the service fails with status 226/NAMESPACE inside an old
+# unprivileged LXC, enable "nesting" on the container (Options -> Features).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

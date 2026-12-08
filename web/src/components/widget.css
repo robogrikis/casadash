@@ -1,0 +1,47 @@
+.widget {
+  padding: 16px 18px;
+}
+.widget header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.widget header svg {
+  width: 18px;
+  height: 18px;
+  opacity: 0.85;
+}
+.widget h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget .small {
+  font-size: 12px;
+}
+.widget .metric {
+  margin-bottom: 10px;
+}
+.widget .label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+.widget .label span:first-child {
+  font-weight: 600;
+}
+.widget .label span:last-child {
+  color: var(--text-dim);
+}
+.widget .net {
+  display: flex;
+  gap: 14px;
+  font-size: 12.5px;
+  margin-top: 4px;
+}

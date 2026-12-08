@@ -1,0 +1,115 @@
+<script lang="ts">
+  import { api, type Tile } from '../lib/api'
+  import { store } from '../lib/store.svelte'
+  import IconPicker from './IconPicker.svelte'
+  import Modal from './Modal.svelte'
+
+  let { tile, groupId, onclose }: { tile: Partial<Tile>; groupId?: number; onclose: () => void } = $props()
+
+  const groups = store.state?.groups ?? []
+  // svelte-ignore state_referenced_locally
+  let form = $state({
+    name: tile.name ?? '',
+    url: tile.url ?? '',
+    icon: tile.icon ?? '',
+    description: tile.description ?? '',
+    statusUrl: tile.statusUrl ?? '',
+    newTab: tile.newTab ?? true,
+    ping: tile.ping ?? true,
+    groupId: tile.groupId ?? groupId ?? groups[0]?.id ?? 0,
+  })
+  let newGroup = $state('')
+  let saving = $state(false)
+  // svelte-ignore state_referenced_locally
+  let isNew = !tile.id
+
+  // Guess an icon from the name for new tiles, until the user picks one.
+  // svelte-ignore state_referenced_locally
+  let iconTouched = !!tile.icon
+  $effect(() => {
+    if (isNew && !iconTouched && form.name) {
+      form.icon = form.name.toLowerCase().replace(/\s*\(.*\)$/, '').trim().replace(/\s+/g, '-')
+    }
+  })
+
+  async function save(e: Event) {
+    e.preventDefault()
+    saving = true
+    let gid = form.groupId
+    if (!gid || newGroup.trim()) {
+      const name = newGroup.trim() || 'Apps'
+      const g = await store.run(() => api.post<{ id: number }>('/api/groups', { name }))
+      if (!g) {
+        saving = false
+        return
+      }
+      gid = g.id
+    }
+    const body = { ...form, groupId: gid }
+    const ok = isNew
+      ? await store.run(() => api.post('/api/tiles', body), `Added ${form.name}`)
+      : await store.run(() => api.put(`/api/tiles/${tile.id}`, body), 'Saved')
+    saving = false
+    if (ok) {
+      onclose()
+      setTimeout(() => store.loadHealth(), 2500)
+    }
+  }
+</script>
+
+<Modal title={isNew ? 'Add app' : `Edit ${tile.name}`} {onclose} width={560}>
+  <form id="tile-form" onsubmit={save}>
+    <label class="field">
+      <span>Name</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input type="text" bind:value={form.name} required autofocus />
+    </label>
+    <label class="field">
+      <span>URL</span>
+      <input type="url" bind:value={form.url} placeholder="https://jellyfin.example.lan" />
+    </label>
+    <div class="field">
+      <span>Icon</span>
+      <div oninput={() => (iconTouched = true)} onclick={() => (iconTouched = true)} role="presentation">
+        <IconPicker bind:value={form.icon} name={form.name} />
+      </div>
+    </div>
+    <label class="field">
+      <span>Description</span>
+      <input type="text" bind:value={form.description} placeholder="Optional" />
+    </label>
+    <div class="two">
+      <label class="field">
+        <span>Group</span>
+        <select bind:value={form.groupId}>
+          {#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+          {#if !groups.length}<option value={0}>(new group)</option>{/if}
+        </select>
+      </label>
+      <label class="field">
+        <span>…or new group</span>
+        <input type="text" bind:value={newGroup} placeholder="Name" />
+      </label>
+    </div>
+    <label class="check"><input type="checkbox" bind:checked={form.newTab} /> Open in new tab</label>
+    <label class="check"><input type="checkbox" bind:checked={form.ping} /> Show online status</label>
+    {#if form.ping}
+      <label class="field">
+        <span>Status check URL</span>
+        <input type="url" bind:value={form.statusUrl} placeholder="Defaults to the app URL (use an internal address if the public one is behind auth)" />
+      </label>
+    {/if}
+  </form>
+  {#snippet footer()}
+    <button class="btn" type="button" onclick={onclose}>Cancel</button>
+    <button class="btn primary" type="submit" form="tile-form" disabled={saving}>{isNew ? 'Add' : 'Save'}</button>
+  {/snippet}
+</Modal>
+
+<style>
+  .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+</style>

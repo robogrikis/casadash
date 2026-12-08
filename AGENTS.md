@@ -1,0 +1,71 @@
+# Guidance for AI coding agents
+
+This file is for AI agents (Claude Code, Codex, Copilot, Cursor, ...) working on CasaDash or a fork of it. Humans may find it useful too. Read it before you change anything.
+
+## What CasaDash is
+
+A homelab dashboard configured entirely from the browser. One Go binary with an embedded Svelte UI and SQLite, plus `casadash agent`, a token-protected Docker gateway for remote Docker hosts. Users run it on their own LAN, often as root-installed services on Proxmox LXCs. Treat their machines and data with care.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `cmd/casadash` | main: server, `agent` and `token` subcommands, flags/env |
+| `internal/api` | HTTP API, auth, settings, uploads, backup, integrations |
+| `internal/store` | SQLite (modernc, no CGO) |
+| `internal/agent` | Docker agent: strict allow-list reverse proxy |
+| `internal/docker` | Docker Engine API client and tile suggestions |
+| `internal/pulse` | Pulse API client and parser |
+| `internal/health`, `hoststats`, `importer` | health pings, `/proc` stats, homepage YAML import |
+| `internal/webui/dist` | built UI, embedded (only `.gitkeep` is committed) |
+| `web/` | Svelte 5 (runes) + Vite + TypeScript |
+| `contrib/` | `install.sh`, `proxmox-lxc.sh`, systemd unit, agent compose |
+
+## Build and check
+
+Run all of these before you say a change is done. CI runs the same.
+
+```bash
+cd web && npm ci && npm run check && npm run build && cd ..
+gofmt -l cmd internal          # must print nothing
+go vet ./... && go test ./...
+bash -n contrib/install.sh && bash -n contrib/proxmox-lxc.sh
+bash contrib/install.sh --print-unit | diff - contrib/casadash.service   # keep these two in sync
+```
+
+For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and check it in a browser. Say what you could not test, for example scripts that need a real Proxmox host.
+
+## Rules
+
+**Privacy**
+- Never commit `data/`. It is gitignored and may hold a user's real config, database and private hostnames.
+- Never put real hostnames, public IPs, tokens or personal details in code, tests, fixtures, docs or commit messages. Use placeholders such as `192.168.1.x`, `example.com` and `0123456789abcdef-test`.
+
+**Secrets**
+- Tokens (Pulse, Docker agent) stay on the server. The admin API returns them masked (`tokenMask`), `normalize()` keeps the stored value when the mask comes back, `public()` strips them, and backups leave them out. Follow the same pattern for any new secret, and add a test.
+- Never pass secrets on a command line (they show in `ps`). Use environment files with mode 0600 or stdin.
+
+**Security model**
+- Every state-changing request needs a login and the `X-CasaDash: 1` header (CSRF guard). Keep it that way for new endpoints.
+- Uploads are type-sniffed from their content, never trusted by name. Videos are accepted only as wallpapers.
+- The Docker agent allows exactly: `GET /_ping`, `GET /containers/json`, `POST /containers/{id}/start|stop|restart`. Don't widen it casually: anything that can create, exec, mount or delete is root on the host. Any change needs tests proving that denied calls never reach Docker.
+- The systemd units are sandboxed. Don't loosen them without a reason written in a comment.
+- Scripts that run as root must stay readable, show what they will do, and ask before destructive steps.
+
+**Code**
+- Keep it small: no CGO, a single static binary, no runtime Node. Prefer the standard library. Every new dependency needs a reason and an AGPL-compatible license, and goes into [CREDITS.md](CREDITS.md).
+- Go: `gofmt`, wrap errors with context, tests next to the code (`*_test.go`), fakes and `httptest` rather than real services.
+- Svelte 5 runes (`$state`, `$derived`, `$effect`). All user settings are edited in the GUI, so a new option needs a UI control, backend validation in `normalize()`, and a default.
+- Keep `README.md`, `ROADMAP.md` and the in-app help in step with behaviour changes.
+
+**Licensing**
+- CasaDash is AGPL-3.0-or-later. Don't copy code from projects with incompatible or unclear licenses. Being inspired by a design is fine; copying source is not. CasaOS is credited as inspiration only.
+- Credit everything you bring in, in `CREDITS.md`.
+
+**Git**
+- Don't commit, push, tag or publish unless the human asks. Check that `data/` and secrets are not staged.
+- Say in commits or PRs that the change was AI-assisted.
+
+## Talking to users
+
+Many users are homelabbers, not developers. Explain what changed and what they need to do in plain words, give commands they can copy, and be honest about what was not tested.

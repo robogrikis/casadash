@@ -1,0 +1,156 @@
+# CasaDash
+
+A fast homelab dashboard you set up **entirely from the browser**.
+
+> **Free and open source** under the [AGPL-3.0](LICENSE). Forks welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
+>
+> **Status: early testing (v0.2.x).** It works in one homelab so far. See [ROADMAP.md](ROADMAP.md) for what still needs testing and what's planned (integrations and plugins, AI and MCP).
+
+> [!WARNING]
+> **This project is AI-coded.** Read the [disclaimer](#disclaimer) before you run it, especially before exposing it to the internet.
+
+- **Apps from the GUI.** Add, edit, drag to reorder and move apps between groups. Choose from 3,600+ icons in the [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) catalogue, use `mdi-*` / `si-*` icons (via [Iconify](https://iconify.design)) or `sh-*` icons ([selfh.st](https://selfh.st/icons/)), or upload your own.
+- **Live status.** Every app gets a background health check and a green or red dot.
+- **Customise.** Wallpaper (preset, upload or URL, including looping video wallpapers, with a guide in Settings for checking and re-encoding any video), blur and dim, accent colour, dark or light glass, tile size, greeting and search. A clock with your choice of time zone, 12/24-hour time, seconds, and date format (presets or a custom pattern).
+- **Host widget.** CPU, RAM, disk and network of the Docker host or LXC.
+- **Pulse widget.** Everything your [Pulse](https://github.com/rcourtman/Pulse) instance monitors (Proxmox nodes, VMs and LXCs, Docker hosts and containers, storage, PBS) plus its active alerts, read with a read-only API token.
+- **Docker panel.** Containers grouped by compose stack, with start, stop and restart, on one or several Docker hosts. Optional links to the web UI that manages each host or stack (Dockge, Portainer, ...). Running containers that aren't on the dashboard are suggested as new apps, and `homepage.*` labels are understood.
+- **Homepage import.** Load `services.yaml` and `bookmarks.yaml` in one click. JSON backup and restore.
+- **Small and simple.** One Go binary with an embedded Svelte UI and SQLite. No Node at runtime.
+
+## Run it with Docker Compose
+
+1. Create a compose stack from [`docker-compose.yml`](docker-compose.yml): paste it into Dockge or Portainer, or save it in a folder and run `docker compose up -d`.
+   The image is built by GitHub Actions into `ghcr.io/robogrikis/casadash` (amd64 and arm64). You can also clone the repo and use `docker compose up -d --build`.
+2. Open `http://<lxc-ip>:3000` and set the admin password. Visitors can still view the dashboard without it.
+3. Go to **Settings → Import / Backup** and pick your homepage `services.yaml` and `bookmarks.yaml`.
+4. Go to **Settings → Docker**, add `http://casadash-agent:9380` with the token from `.env`. Optionally set a **Manager URL**, e.g. `https://dockge.lan/compose/{stack}` for Dockge. For Docker on other machines see [Docker hosts](#docker-hosts-the-casadash-agent).
+5. Go to **Settings → Widgets → Pulse** and enter the Pulse URL (`http://<pulse>:7655`) and an API token that has only the `monitoring:read` scope. Click **Test connection**.
+
+## Docker hosts: the CasaDash agent
+
+CasaDash talks to Docker through a small **agent** that is built into the same binary (`casadash agent`). Run one on every Docker host, for example each LXC or VM that runs Docker. The agent:
+
+- only allows listing containers and starting, stopping and restarting them. Create, exec, kill, delete, logs, images, volumes and everything else get `403`, and request bodies are dropped.
+- needs a bearer token on every request, and never passes the token on to Docker.
+
+Setup for a host on another machine:
+
+1. In CasaDash go to **Settings → Docker → Add Docker host**, click **Generate** to make a token, then **Save**. The guide under each host has a ready-to-copy compose snippet that includes the token.
+2. On that host, either:
+   - create a compose stack from [`contrib/agent-compose.yml`](contrib/agent-compose.yml) and put the token in its `.env` as `CASADASH_AGENT_TOKEN=...`, or
+   - without Docker images, run `bash install.sh --agent`. This installs a sandboxed `casadash-agent` systemd service, creates a token and prints it once. Paste that token into CasaDash instead of generating one there.
+3. Set **Agent URL** to `http://<host-ip>:9380` and click **Test**.
+
+The agent can stop your containers, so firewall port `9380` so only the CasaDash machine can reach it, and use a different token on each host.
+
+> Why not `docker-socket-proxy`? With `POST=1` and `CONTAINERS=1` it also allows `POST /containers/create`, which lets anyone who can reach it start a privileged container that mounts the host's disk, and it has no authentication.
+
+## Run it as a Proxmox LXC (no Docker)
+
+CasaDash is a single binary, so a tiny LXC is enough.
+
+### One command on the Proxmox host
+
+[`contrib/proxmox-lxc.sh`](contrib/proxmox-lxc.sh) runs on the **Proxmox VE host** as root. It does the whole setup: download the Debian 12 template, create an unprivileged LXC (nesting on, starts at boot), update it, and install CasaDash inside with `install.sh`. It asks for the container ID, resources, storage, network (DHCP or a static IP, VLAN) and port, and shows a summary before it creates anything.
+
+> [!CAUTION]
+> **Read scripts before you run them as root**, this one included. It creates a container and installs software, and nothing stops a script from doing more than it says. Download it, read it, then run the file. Don't paste a `curl … | bash` you haven't read, from this project or any other.
+
+```bash
+# On the Proxmox host:
+curl -fsSLO https://github.com/robogrikis/casadash/releases/latest/download/proxmox-lxc.sh
+less proxmox-lxc.sh          # read it
+bash proxmox-lxc.sh
+```
+
+To run without questions, set the values and add `-y`, e.g. `CTID=150 IP=192.168.1.50/24 GW=192.168.1.1 bash proxmox-lxc.sh -y`. `bash proxmox-lxc.sh --help` lists every setting. Installing from a private fork? Set `GITHUB_TOKEN`; it reaches the container only through a temporary root-only file that is deleted right after the install, so it never appears in the process list.
+
+### Manually, in an LXC you created yourself
+
+1. In Proxmox, create a **Debian 12 LXC** with 1 core, 256 MB RAM and 2 GB disk. Leave it unprivileged and keep the default *nesting* feature on.
+2. Get [`install.sh`](contrib/install.sh) into the LXC, read it, and run it as root:
+
+   ```bash
+   curl -fsSLO https://github.com/robogrikis/casadash/releases/latest/download/install.sh
+   less install.sh              # read it
+   bash install.sh
+   ```
+
+   No internet in the LXC? Download `casadash-linux-amd64` from the [releases page](https://github.com/robogrikis/casadash/releases), `scp` it in with `install.sh`, and run `bash install.sh --binary ./casadash-linux-amd64`.
+3. Open `http://<lxc-ip>:3000`, then continue from step 3 of the Docker Compose steps above.
+   Because CasaDash doesn't run next to Docker here, run the [agent](#docker-hosts-the-casadash-agent) on each Docker host and add each one as `http://<docker-host-ip>:9380` with its token.
+
+| What | Where |
+|---|---|
+| binary | `/usr/local/bin/casadash` |
+| data (database, uploads) | `/var/lib/casadash` |
+| settings | `/etc/casadash/casadash.env` (port, HTTPS cookie flag) |
+| service | `systemctl status casadash`, `journalctl -u casadash -f` |
+
+- **Update:** run `install.sh` again. It does nothing if you already have the latest version. Use `--version v0.2.0` to pin a release.
+- **Change the port:** `install.sh --port 8080`.
+- **Remove:** `install.sh --uninstall`, which keeps your data. Add `--purge` to delete everything.
+
+The systemd service runs as its own `casadash` user with a strict sandbox: a read-only system, no capabilities and a syscall filter. If it fails with `226/NAMESPACE` on an old unprivileged LXC, turn on *nesting* for the container.
+
+**Publishing binaries:** push a tag, for example `git tag v0.2.0 && git push --tags`. The `release` workflow attaches `casadash-linux-amd64`, `casadash-linux-arm64`, `install.sh`, `proxmox-lxc.sh` and `SHA256SUMS` to a GitHub release.
+
+### Environment
+
+| Variable | Default | |
+|---|---|---|
+| `CASADASH_ADDR` | `:3000` | listen address |
+| `CASADASH_DATA` | `/data` (container) | SQLite database and uploads |
+| `CASADASH_PROC` | `/proc` | mount the host `/proc` at `/host/proc` and set this to show host stats |
+| `CASADASH_DISK` | `/` | the path whose disk usage is shown |
+| `CASADASH_SECURE_COOKIE` | unset | set to `1` when served over HTTPS |
+
+## Develop
+
+```bash
+cd web && npm install && npm run build && cd ..
+go run ./cmd/casadash -data ./data/dev          # http://localhost:3000
+# UI hot-reload: run `npm run dev` in web/ as well (it proxies /api to :3000)
+go test ./...
+```
+
+Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,pulse,hoststats,importer}` (Go), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
+
+## Security notes
+
+- Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard.
+- Docker access goes through the token-protected CasaDash agent, which only allows listing, starting, stopping and restarting containers.
+- The Pulse token and Docker agent tokens stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.
+- You choose whether host and Pulse stats are visible without a login (**Settings → Widgets → Privacy**).
+
+## Disclaimer
+
+**CasaDash is AI-coded.** Nearly all of the code, scripts and docs in this repository were written by an AI coding assistant (Anthropic's Claude, working in Claude Code). The project owner set the goals and features and made the design decisions. The AI wrote the implementation, then tested it with automated tests and by driving the UI in a browser.
+
+What that means for you:
+
+- **No line-by-line human review.** The code has not been independently audited. It may contain bugs, security issues, or code that looks right but behaves wrongly in edge cases. AI tools are good at plausible-looking code, which is exactly why plausible-looking code still needs checking.
+- **Some parts were never run for real.** [ROADMAP.md](ROADMAP.md) lists what was tested only against mocks or not at all, such as `proxmox-lxc.sh` on a real Proxmox host and the Pulse widget against a real Pulse.
+- **Keep it on your LAN.** Don't put it on the public internet. Reach it over a VPN (WireGuard, Tailscale) or behind an authenticating reverse proxy. It has an admin password, but its login and session handling have not been security-reviewed.
+- **Read the scripts.** `install.sh` and `proxmox-lxc.sh` run as root and change your system. Read them before you run them.
+- **Back up.** Use **Settings → Import / Backup**, and take Proxmox snapshots before updating.
+- **No warranty.** You use it at your own risk.
+
+Bug reports and reviews are very welcome: please open an issue. For security problems, please use a [private security advisory](https://github.com/robogrikis/casadash/security/advisories/new) instead.
+
+## Contributing and forks
+
+CasaDash is free software, and forks are welcome: make it yours, then share what you build. See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents working on the code should read [AGENTS.md](AGENTS.md).
+
+## Credits
+
+Inspired by the [CasaOS](https://github.com/IceWhaleTech/CasaOS) dashboard. CasaDash uses no CasaOS code. It also reads [homepage](https://github.com/gethomepage/homepage) config files and the [Pulse](https://github.com/rcourtman/Pulse) API, and uses icons from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons), [selfh.st](https://selfh.st/icons/) and [Iconify](https://iconify.design). [CREDITS.md](CREDITS.md) lists every project and license CasaDash builds on.
+
+## License
+
+Copyright © 2026 robogrikis and CasaDash contributors.
+
+CasaDash is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License](LICENSE), version 3 or (at your option) any later version.
+
+In short: use it for anything, change it, and share it. If you share a modified version, including running it as a service that other people use, you must publish its source under the same license and keep the credits. That keeps CasaDash and every fork of it open source. It comes with no warranty.

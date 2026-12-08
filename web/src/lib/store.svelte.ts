@@ -1,0 +1,66 @@
+import { api, type AppState, type HealthResult, type Tile } from './api'
+
+class Store {
+  state = $state<AppState | null>(null)
+  health = $state<Record<string, HealthResult>>({})
+  editing = $state(false)
+  error = $state('')
+  toasts = $state<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
+
+  // UI panels
+  tileEditor = $state<{ tile: Partial<Tile>; groupId?: number } | null>(null)
+  settingsOpen = $state(false)
+  dockerOpen = $state(false)
+  loginOpen = $state(false)
+
+  private seq = 0
+
+  async load() {
+    try {
+      this.state = await api.get<AppState>('/api/state')
+      this.error = ''
+      if (!this.state.authed) this.editing = false
+    } catch (e) {
+      this.error = (e as Error).message
+    }
+  }
+
+  async loadHealth() {
+    try {
+      this.health = await api.get('/api/health')
+    } catch {
+      /* ignore */
+    }
+  }
+
+  toast(text: string, kind: 'ok' | 'err' = 'ok') {
+    const id = ++this.seq
+    this.toasts.push({ id, text, kind })
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'err' ? 6000 : 3000)
+  }
+
+  /** Run an API call, toast errors, reload state on success. */
+  async run<T>(fn: () => Promise<T>, okMsg?: string): Promise<T | undefined> {
+    try {
+      const r = await fn()
+      if (okMsg) this.toast(okMsg)
+      await this.load()
+      return r
+    } catch (e) {
+      const err = e as { status?: number; message: string }
+      if (err.status === 401) {
+        this.loginOpen = true
+        await this.load()
+      }
+      this.toast(err.message, 'err')
+      return undefined
+    }
+  }
+
+  requireAuth(then: () => void) {
+    if (this.state?.authed) then()
+    else this.loginOpen = true
+  }
+}
+
+export const store = new Store()

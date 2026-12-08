@@ -1,0 +1,34 @@
+# CasaDash: run as a compose stack (Dockge, Portainer, or `docker compose up -d`).
+# 1. Generate a token:  docker run --rm ghcr.io/robogrikis/casadash token
+#    and put it in .env next to this file as
+#    CASADASH_AGENT_TOKEN=<token>
+# 2. Open http://<this-host>:3000, set the admin password, and in
+#    Settings → Docker add:  URL http://casadash-agent:9380 + the same token.
+# Docker hosts on other machines: see contrib/agent-compose.yml.
+services:
+  casadash:
+    image: ghcr.io/robogrikis/casadash:latest
+    build: .                       # or build locally from this repo
+    container_name: casadash
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      CASADASH_PROC: /host/proc    # host stats show the LXC, not the container
+      # CASADASH_SECURE_COOKIE: "1"  # set when served over HTTPS (e.g. behind NPM)
+    volumes:
+      - ./data:/data
+      - /proc:/host/proc:ro
+
+  # Token-protected gateway to this host's Docker: list containers and
+  # start/stop/restart them, nothing else. No ports: only casadash reaches it.
+  casadash-agent:
+    image: ghcr.io/robogrikis/casadash:latest
+    command: ["agent"]
+    container_name: casadash-agent
+    restart: unless-stopped
+    user: "0:0"                    # needs access to the Docker socket
+    environment:
+      CASADASH_AGENT_TOKEN: ${CASADASH_AGENT_TOKEN:?set CASADASH_AGENT_TOKEN in .env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

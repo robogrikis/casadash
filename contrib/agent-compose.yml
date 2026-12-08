@@ -1,0 +1,24 @@
+# CasaDash agent for a Docker host on another machine (e.g. another LXC or VM running Docker).
+# It lets CasaDash list this host's containers and start/stop/restart them, and
+# nothing else (no create, exec, images, volumes...). Every request needs the token.
+#
+# 1. In CasaDash: Settings → Docker → Add Docker host → Generate (copy the token), Save.
+# 2. Here: new compose stack with this file; put the token in .env as
+#    CASADASH_AGENT_TOKEN=<token>
+# 3. In CasaDash set Agent URL to http://<this-host-ip>:9380 and click Test.
+#
+# Only let the CasaDash machine reach port 9380 (firewall), and use one token per host.
+# Without Docker images: `bash install.sh --agent` installs it as a systemd service.
+services:
+  casadash-agent:
+    image: ghcr.io/robogrikis/casadash:latest
+    command: ["agent"]
+    container_name: casadash-agent
+    restart: unless-stopped
+    user: "0:0"                    # needs access to the Docker socket
+    ports:
+      - "9380:9380"
+    environment:
+      CASADASH_AGENT_TOKEN: ${CASADASH_AGENT_TOKEN:?set CASADASH_AGENT_TOKEN in .env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
