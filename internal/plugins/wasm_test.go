@@ -176,7 +176,7 @@ func TestCodeManifestValidation(t *testing.T) {
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"../x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"},"fetch":{"url":"https://a","format":"json"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"},"widget":{"type":"list"}}`,
-		`{"api":1,"id":"x","name":"X","version":"1.0.0","ui":"ui.html","fetch":{"url":"https://a","format":"json"},"widget":{"type":"stats","stats":[{"label":"a","value":"b"}]}}`,
+		`{"api":1,"id":"x","name":"X","version":"1.0.0","actions":[{"id":"a","label":"A","request":{"method":"POST","url":"https://a"}}],"code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","ui":"../ui.html","code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","actions":[{"id":"a","label":"A"},{"id":"a","label":"B"}],"code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
 	} {

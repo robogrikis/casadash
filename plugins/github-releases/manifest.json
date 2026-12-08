@@ -6,7 +6,7 @@
   "description": "Recent releases of a GitHub project, so you notice updates for the apps you self-host.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
-  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/github-releases",
+  "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/github-releases",
   "icon": "si-github",
   "settings": [
     { "key": "repo", "label": "Repository", "type": "text", "required": true, "placeholder": "owner/name", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", "help": "For example jellyfin/jellyfin" },

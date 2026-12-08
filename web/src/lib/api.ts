@@ -204,10 +204,35 @@ export interface PluginManifest {
 export interface PluginView {
   manifest: PluginManifest
   readme: string
+  /** "native", or the manifest URL it was installed from */
   source: string
+  kind?: PluginKind
+  /** native, or from the official repository (casadash-plugins) */
+  verified?: boolean
   missing?: boolean
-  /** built into CasaDash (native): always installed, can't be removed */
+  /** compiled into CasaDash: installs without a download, updates come with CasaDash */
   native?: boolean
+}
+
+export type PluginKind = 'light' | 'sandboxed' | 'native'
+
+export interface CatalogEntry {
+  id: string
+  name: string
+  version: string
+  description: string
+  icon?: string
+  homepage?: string
+  kind?: PluginKind
+  manifest: string
+}
+
+export interface RepoCatalog {
+  url: string
+  name: string
+  verified: boolean
+  error?: string
+  plugins: CatalogEntry[]
 }
 
 export interface PluginWidget {
@@ -223,6 +248,8 @@ export interface PluginList {
   installed: PluginView[]
   available: PluginView[]
   widgets: PluginWidget[]
+  /** extra plugin repositories (catalog links) the admin added */
+  repos: string[]
 }
 
 export interface PluginAction {

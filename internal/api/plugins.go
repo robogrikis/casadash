@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/robogrikis/casadash/internal/plugins"
@@ -25,13 +26,21 @@ type pluginState struct {
 	// PrivacySet: widgets have their own Private flag (CasaDash 0.7); before,
 	// one switch (settings.widgets.public) hid all widgets from visitors.
 	PrivacySet bool `json:"privacySet,omitempty"`
+	// Repos are plugin repositories the admin added (catalog URLs), next
+	// to the official one. Their plugins are not verified.
+	Repos []string `json:"repos,omitempty"`
 }
 
+// sourceNative marks an installed plugin that is compiled into CasaDash.
+const sourceNative = "native"
+
 type installedPlugin struct {
-	ID     string `json:"id"`
-	Source string `json:"source"` // "bundled" or the manifest URL
-	// For URL installs the package is stored; bundled ones always use the
-	// version shipped with this CasaDash.
+	ID string `json:"id"`
+	// Source is "native", or the manifest URL the plugin was installed from.
+	// ("bundled" in CasaDash 0.7 and older: see upgradePlugins.)
+	Source string `json:"source"`
+	// For URL installs the package is stored; native ones always use the
+	// version compiled into this CasaDash.
 	Manifest    *plugins.Manifest `json:"manifest,omitempty"`
 	Readme      string            `json:"readme,omitempty"`
 	UI          string            `json:"ui,omitempty"`
@@ -56,36 +65,61 @@ func (s *Server) loadPlugins(ctx context.Context) pluginState {
 	if ps.Widgets == nil {
 		ps.Widgets = []pluginWidget{}
 	}
-	// native plugins are always installed; one installed earlier from a URL
-	// (as WebAssembly) is replaced by the built-in one, widgets kept
-	for _, p := range s.catalog {
-		if !p.Native {
+	s.upgradePlugins(&ps)
+	return ps
+}
+
+// upgradePlugins brings plugin state saved by older CasaDash versions up to
+// date (migrate saves it):
+//   - Light plugins that shipped inside CasaDash up to 0.7 ("bundled") moved
+//     to the plugin repository in 0.8. They keep working with the copy that
+//     shipped, stored as if installed from the repository (no download).
+//   - A plugin compiled into this CasaDash replaces the same plugin
+//     installed from the repository as WebAssembly; widgets are kept.
+//   - Up to 0.7, native plugins were always installed. One that has widgets
+//     stays installed.
+func (s *Server) upgradePlugins(ps *pluginState) {
+	for i := range ps.Installed {
+		ip := &ps.Installed[i]
+		if s.native(ip.ID) != nil {
+			if ip.Source != sourceNative {
+				*ip = installedPlugin{ID: ip.ID, Source: sourceNative, InstalledAt: ip.InstalledAt}
+			}
 			continue
 		}
-		found := false
-		for i := range ps.Installed {
-			if ps.Installed[i].ID == p.Manifest.ID {
-				found = true
-				if ps.Installed[i].Source != "bundled" {
-					ps.Installed[i] = installedPlugin{ID: p.Manifest.ID, Source: "bundled", InstalledAt: ps.Installed[i].InstalledAt}
-				}
+		if ip.Source == "bundled" {
+			if l := s.legacyPkg(ip.ID); l != nil {
+				*ip = installedPlugin{ID: ip.ID, Source: s.officialManifest(ip.ID), Manifest: l.Manifest, Readme: l.Readme, InstalledAt: ip.InstalledAt}
 			}
 		}
-		if !found {
-			ps.Installed = append(ps.Installed, installedPlugin{ID: p.Manifest.ID, Source: "bundled"})
+	}
+	for _, wd := range ps.Widgets {
+		if _, ok := ps.find(wd.Plugin); !ok && s.native(wd.Plugin) != nil {
+			ps.Installed = append(ps.Installed, installedPlugin{ID: wd.Plugin, Source: sourceNative})
 		}
 	}
-	return ps
 }
 
 func (s *Server) savePlugins(ctx context.Context, ps pluginState) error {
 	return s.store.SetJSON(ctx, "plugins", ps)
 }
 
-func (s *Server) bundled(id string) *plugins.Package {
-	for i := range s.catalog {
-		if s.catalog[i].Manifest.ID == id {
-			return &s.catalog[i]
+// native returns the plugin compiled into CasaDash with that id, if any.
+func (s *Server) native(id string) *plugins.Package {
+	for i := range s.natives {
+		if s.natives[i].Manifest.ID == id {
+			return &s.natives[i]
+		}
+	}
+	return nil
+}
+
+// legacyPkg returns the copy of a Light plugin that shipped inside CasaDash
+// up to 0.7 (see plugins/), used to upgrade old installs and for the starter.
+func (s *Server) legacyPkg(id string) *plugins.Package {
+	for i := range s.legacy {
+		if s.legacy[i].Manifest.ID == id {
+			return &s.legacy[i]
 		}
 	}
 	return nil
@@ -93,8 +127,8 @@ func (s *Server) bundled(id string) *plugins.Package {
 
 // pkg resolves an installed plugin to its package.
 func (s *Server) pkg(ip installedPlugin) *plugins.Package {
-	if ip.Source == "bundled" {
-		return s.bundled(ip.ID)
+	if ip.Source == sourceNative {
+		return s.native(ip.ID)
 	}
 	if ip.Manifest == nil {
 		return nil
@@ -163,8 +197,10 @@ type pluginView struct {
 	Manifest *plugins.Manifest `json:"manifest"`
 	Readme   string            `json:"readme"`
 	Source   string            `json:"source"`
-	Native   bool              `json:"native,omitempty"`  // built into CasaDash: always installed
-	Missing  bool              `json:"missing,omitempty"` // bundled plugin no longer shipped
+	Kind     string            `json:"kind"`              // light, sandboxed or native
+	Verified bool              `json:"verified"`          // native or from the official repository
+	Native   bool              `json:"native,omitempty"`  // compiled into CasaDash
+	Missing  bool              `json:"missing,omitempty"` // its package is gone
 }
 
 func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
@@ -174,15 +210,17 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	for _, ip := range ps.Installed {
 		have[ip.ID] = true
 		if p := s.pkg(ip); p != nil {
-			installed = append(installed, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: ip.Source, Native: p.Native})
+			installed = append(installed, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: ip.Source,
+				Kind: pluginKind(p.Manifest), Verified: s.verified(ip.Source), Native: p.Native})
 		} else {
 			installed = append(installed, pluginView{Manifest: &plugins.Manifest{ID: ip.ID, Name: ip.ID}, Source: ip.Source, Missing: true})
 		}
 	}
+	// native plugins install without a download
 	available := []pluginView{}
-	for _, p := range s.catalog {
+	for _, p := range s.natives {
 		if !have[p.Manifest.ID] {
-			available = append(available, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: "bundled"})
+			available = append(available, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: sourceNative, Kind: "native", Verified: true, Native: true})
 		}
 	}
 	widgets := make([]pluginWidget, 0, len(ps.Widgets))
@@ -190,7 +228,11 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 		wd.Settings = masked(s.manifestFor(ps, wd.Plugin), wd.Settings)
 		widgets = append(widgets, wd)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"installed": installed, "available": available, "widgets": widgets})
+	repos := ps.Repos
+	if repos == nil {
+		repos = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"installed": installed, "available": available, "widgets": widgets, "repos": repos})
 }
 
 func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
@@ -202,22 +244,19 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 	var ip installedPlugin
 	switch {
 	case body.ID != "" && body.URL == "":
-		if s.bundled(body.ID) == nil {
-			httpErr(w, http.StatusNotFound, "no bundled plugin "+body.ID)
+		if s.native(body.ID) == nil {
+			httpErr(w, http.StatusNotFound, "no plugin "+body.ID+" is built into this CasaDash")
 			return
 		}
-		ip = installedPlugin{ID: body.ID, Source: "bundled"}
+		ip = installedPlugin{ID: body.ID, Source: sourceNative}
 	case body.URL != "":
 		m, readme, ui, code, err := fetchPluginPackage(r.Context(), body.URL)
 		if err != nil {
 			httpErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if b := s.bundled(m.ID); b != nil && b.Native {
-			httpErr(w, http.StatusConflict, fmt.Sprintf("%s is built into this CasaDash; no need to install it", b.Manifest.Name))
-			return
-		} else if b != nil {
-			httpErr(w, http.StatusConflict, fmt.Sprintf("%q is the id of a bundled plugin; choose another id", m.ID))
+		if b := s.native(m.ID); b != nil {
+			httpErr(w, http.StatusConflict, fmt.Sprintf("%s is built into this CasaDash: install it from the list, no download needed", b.Manifest.Name))
 			return
 		}
 		if code != nil {
@@ -228,7 +267,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		ip = installedPlugin{ID: m.ID, Source: body.URL, Manifest: m, Readme: readme, UI: ui}
 	default:
-		httpErr(w, http.StatusBadRequest, "give a bundled plugin id or a manifest URL")
+		httpErr(w, http.StatusBadRequest, "give a built-in plugin id or a manifest URL")
 		return
 	}
 	ip.InstalledAt = time.Now().UTC()
@@ -249,7 +288,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	s.plugEng.Forget("")
 	s.pruneCode(ps)
-	writeJSON(w, http.StatusOK, map[string]any{"id": ip.ID, "updated": replaced})
+	writeJSON(w, http.StatusOK, map[string]any{"id": ip.ID, "updated": replaced, "verified": s.verified(ip.Source)})
 }
 
 // fetchPluginPackage downloads manifest.json from a URL, README.md next to
@@ -359,10 +398,6 @@ func (s *Server) pruneCode(ps pluginState) {
 
 func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if b := s.bundled(id); b != nil && b.Native {
-		httpErr(w, http.StatusBadRequest, b.Manifest.Name+" is built into CasaDash and can't be removed; delete its widgets instead")
-		return
-	}
 	ps := s.loadPlugins(r.Context())
 	keep := ps.Installed[:0]
 	found := false
@@ -674,6 +709,10 @@ func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
 		if m == nil {
 			break
 		}
+		if !s.actionLimit.allow(wd.ID, time.Now()) {
+			httpErr(w, http.StatusTooManyRequests, fmt.Sprintf("at most %d actions a minute per widget; try again shortly", actionsPerMinute))
+			return
+		}
 		res, err := s.plugEng.RunAction(r.Context(), m, wd.Settings, body.Action)
 		s.plugEng.Forget(wd.ID) // show the new state on the next refresh
 		if err != nil {
@@ -705,7 +744,7 @@ func clip(s string, n int) string {
 
 // stripSecrets removes secret settings (for backups).
 func (s *Server) stripSecrets(ps pluginState) pluginState {
-	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets)), PrivacySet: ps.PrivacySet}
+	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets)), PrivacySet: ps.PrivacySet, Repos: ps.Repos}
 	for i, wd := range ps.Widgets {
 		m := s.manifestFor(ps, wd.Plugin)
 		clean := map[string]any{}
@@ -718,4 +757,34 @@ func (s *Server) stripSecrets(ps pluginState) pluginState {
 		out.Widgets[i] = wd
 	}
 	return out
+}
+
+// actionsPerMinute caps how often one widget's actions run, so a stuck
+// button or a script can't hammer the service behind it.
+const actionsPerMinute = 10
+
+type rateLimit struct {
+	mu   sync.Mutex
+	runs map[string][]time.Time
+}
+
+// allow records a run for key and reports whether it is within the limit.
+func (l *rateLimit) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.runs == nil {
+		l.runs = map[string][]time.Time{}
+	}
+	recent := l.runs[key][:0]
+	for _, t := range l.runs[key] {
+		if now.Sub(t) < time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= actionsPerMinute {
+		l.runs[key] = recent
+		return false
+	}
+	l.runs[key] = append(recent, now)
+	return true
 }

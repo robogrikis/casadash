@@ -13,4 +13,4 @@ SABnzbd expects the key in the address, so CasaDash puts it there when it asks; 
 
 ## How it works
 
-A no-code plugin: `fetch` asks the API at the address you entered, with the key in a header (in the address for SABnzbd), and `widget` picks the numbers or items to show. The plugin can only contact the address from its settings. See [docs/plugins.md](../../docs/plugins.md).
+A Light plugin (no code): `fetch` asks the API at the address you entered, with the key in a header (in the address for SABnzbd), and `widget` picks the numbers or items to show. The plugin can only contact the address from its settings. See [CasaDash's docs/plugins.md](https://github.com/robogrikis/casadash/blob/main/docs/plugins.md).

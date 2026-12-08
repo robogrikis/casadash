@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type PluginList, type PluginManifest, type PluginView, type PluginWidget, type Settings, type WidgetResult } from '../lib/api'
+  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginManifest, type PluginView, type PluginWidget, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
   import { markdown } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
@@ -26,13 +26,13 @@
       store.toast((e as Error).message, 'err')
     }
   }
-  // plugins from the casadash-plugins repository (fetched by the server)
-  type CatalogEntry = { id: string; name: string; version: string; description: string; icon?: string; homepage?: string; manifest: string }
-  let catalog = $state<CatalogEntry[] | null>(null)
+  // plugin repositories: the official one first, then the admin's own
+  let repos = $state<RepoCatalog[] | null>(null)
   let catalogErr = $state('')
+  let newRepo = $state('')
   async function loadCatalog() {
     try {
-      catalog = (await api.get<{ plugins: CatalogEntry[] }>('/api/plugins/catalog')).plugins
+      repos = (await api.get<{ repos: RepoCatalog[] }>('/api/plugins/catalog')).repos
       catalogErr = ''
     } catch (e) {
       catalogErr = (e as Error).message
@@ -42,16 +42,60 @@
     load()
     loadCatalog()
   })
+  const REVIEW = 'https://github.com/robogrikis/casadash/blob/main/docs/plugin-review.md'
+  const OFFICIAL = 'https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/'
+  const officialRoot = $derived(repos?.[0]?.url.replace(/[^/]*$/, '') ?? OFFICIAL)
+  const isVerified = (url: string) => url.startsWith(officialRoot)
+
+  const kinds: Record<PluginKind, { name: string; hint: string }> = {
+    light: { name: 'Light', hint: 'No code: settings and a template. The safest and lightest kind.' },
+    sandboxed: { name: 'Sandboxed', hint: 'Code in a sandbox: safe even from strangers, but each one uses some memory, which adds up with many.' },
+    native: { name: 'Native', hint: "Compiled into CasaDash: the fastest. Runs with CasaDash's own access, so it is only as safe as its review." },
+  }
+
   const installedFrom = (id: string) => data?.installed.find((p) => p.manifest.id === id)
-  let repoAvailable = $derived((catalog ?? []).filter((c) => !installedFrom(c.id) && !data?.available.some((a) => a.manifest.id === c.id)))
+  const repoAvailable = (r: RepoCatalog) => r.plugins.filter((c) => !installedFrom(c.id))
+  const repoOf = (src: string) => repos?.find((r) => src.startsWith(r.url.replace(/[^/]*$/, '')))
   function updateFor(p: PluginView) {
-    const c = catalog?.find((c) => c.id === p.manifest.id && c.manifest === p.source)
-    return c && c.version !== p.manifest.version ? c : null
+    for (const r of repos ?? []) {
+      const c = r.plugins.find((c) => c.id === p.manifest.id && c.manifest === p.source)
+      if (c) return c.version !== p.manifest.version ? c : null
+    }
+    return null
+  }
+  function sourceText(p: PluginView) {
+    if (p.native) return 'built into CasaDash · updates come with CasaDash'
+    const r = repoOf(p.source)
+    return r ? `from ${r.name}` : 'from a link'
+  }
+  /** Ask before installing anything the CasaDash project hasn't checked. */
+  function okUnverified(name: string, url: string) {
+    if (isVerified(url)) return true
+    return confirm(
+      `${name} is not verified: nobody from CasaDash has checked it. It may break, stop working or misbehave, ` +
+        `and it can contact the hosts it lists and the addresses you give it.\n\n` +
+        `Before you install it, read "How to check a plugin" (linked under Plugin repositories).\n\nInstall anyway?`,
+    )
   }
   async function installEntry(c: CatalogEntry, update = false) {
+    if (!update && !okUnverified(c.name, c.manifest)) return
     const r = await act(() => api.post<{ id: string; updated: boolean }>('/api/plugins', { url: c.manifest }))
     if (r) store.toast(update ? `Updated ${c.name} to ${c.version}` : `Installed ${c.name}`)
   }
+  async function saveRepos(list: string[]) {
+    const r = await act(() => api.put<{ repos: string[] }>('/api/plugins/repos', { repos: list }))
+    if (r) {
+      newRepo = ''
+      await loadCatalog()
+    }
+  }
+  function addRepo() {
+    const u = newRepo.trim()
+    if (!u || !data) return
+    if (!confirm('Plugins from this repository are not verified: nobody from CasaDash has checked them. Add it?')) return
+    saveRepos([...data.repos, u])
+  }
+  const removeRepo = (u: string) => data && saveRepos(data.repos.filter((x) => x !== u))
 
   async function act<T>(fn: () => Promise<T>, msg?: string) {
     busy = true
@@ -63,6 +107,7 @@
 
   const install = (id: string) => act(() => api.post('/api/plugins', { id }), 'Plugin installed')
   async function installFromUrl() {
+    if (!okUnverified('This plugin', installUrl.trim())) return
     const r = await act(() => api.post<{ id: string; updated: boolean }>('/api/plugins', { url: installUrl.trim() }))
     if (r) {
       store.toast(r.updated ? `Updated ${r.id}` : `Installed ${r.id}`)
@@ -197,11 +242,12 @@
   {/if}
 {:else}
   <p class="muted small">
-    Plugins add widgets to your dashboard. Each plugin can have several widgets, for example one per RSS feed.
-    <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
+    Plugins add widgets to your dashboard. Each plugin can have several widgets, for example one per RSS feed. They come from the
+    <a href="https://github.com/robogrikis/casadash-plugins" target="_blank" rel="noreferrer">casadash-plugins</a> repository, and you can
+    add other repositories. <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
   </p>
 
-  <h4>Built in</h4>
+  <h4>Part of CasaDash</h4>
   <div class="card">
     <div class="bi">
       <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
@@ -210,7 +256,7 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
-    <small class="muted">Saved with the Save button below. Pulse is a plugin now: add its widget under Installed.</small>
+    <small class="muted">Saved with the Save button below. Everything else, Pulse and Pi-hole included, comes as a plugin: see Get plugins.</small>
   </div>
 
   {#if !data}
@@ -225,8 +271,9 @@
           <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
           <div class="pt">
             <strong>{m.name}</strong>
-            {#if p.native}<span class="badge" title="Compiled into CasaDash and reviewed with it: runs at full speed, without the sandbox">Built in</span>{/if}
-            <span class="muted small">{m.version} · {p.native ? 'ships with CasaDash' : p.source === 'bundled' ? 'bundled' : 'from URL'}{m.code && !p.native ? ' · runs code in a sandbox' : ''}</span>
+            {#if p.kind}<span class="badge {p.kind}" title={kinds[p.kind].hint}>{kinds[p.kind].name}</span>{/if}
+            {#if !p.missing && !p.verified}<span class="badge warn" title="Nobody from CasaDash has checked this plugin">Not verified</span>{/if}
+            <span class="muted small">{m.version} · {sourceText(p)}</span>
             {#if m.description}<div class="muted small">{m.description}</div>{/if}
             {#if updateFor(p)}
               {@const up = updateFor(p)!}
@@ -234,7 +281,7 @@
             {/if}
           </div>
         </div>
-        {#if p.missing}<p class="err-text small">This plugin is no longer shipped with CasaDash. Remove it.</p>{/if}
+        {#if p.missing}<p class="err-text small">This plugin's files are missing. Remove it, then install it again.</p>{/if}
         {#each widgetsOf(m.id) as w (w.id)}
           <div class="wrow">
             <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
@@ -250,71 +297,99 @@
           {#if !p.missing}<button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add widget</button>{/if}
           <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
           <span class="spacer"></span>
-          {#if !p.native}<button class="btn small danger" onclick={() => uninstall(p)}><Icon name="trash" /> Remove</button>{/if}
+          <button class="btn small danger" onclick={() => uninstall(p)}><Icon name="trash" /> Remove</button>
         </div>
         {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
       </div>
     {/each}
 
-    {#if data.available.length}
-      <h4>Available</h4>
-      {#each data.available as p (p.manifest.id)}
-        {@const m = p.manifest}
+    <h4>Get plugins</h4>
+    <ul class="kinds small">
+      {#each Object.values(kinds) as k (k.name)}<li><span class="badge {k.name.toLowerCase()}">{k.name}</span> {k.hint}</li>{/each}
+    </ul>
+    {#if catalogErr}
+      <p class="muted small">Could not load the plugin lists ({catalogErr}). <button class="link" onclick={loadCatalog}>Try again</button></p>
+    {/if}
+    {#each repos ?? [{ url: '', name: 'casadash-plugins', verified: true, plugins: [] }] as r, ri (r.url || ri)}
+      <div class="repo">
+        <strong>{r.name}</strong>
+        {#if r.verified}<span class="badge ok" title="Plugins here are checked by the CasaDash project">Verified</span>{:else}<span class="badge warn" title="Nobody from CasaDash has checked these plugins">Not verified</span>{/if}
+      </div>
+      {#if r.error}<p class="muted small">Could not load this list ({r.error}). Built-in plugins still install. <button class="link" onclick={loadCatalog}>Try again</button></p>{/if}
+      {#if ri === 0}
+        {#each data.available as p (p.manifest.id)}
+          {@const m = p.manifest}
+          <div class="card">
+            <div class="ph">
+              <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
+              <div class="pt">
+                <strong>{m.name}</strong> <span class="badge native" title={kinds.native.hint}>Native</span>
+                <span class="muted small">{m.version} · updates come with CasaDash</span>
+                {#if m.description}<div class="muted small">{m.description}</div>{/if}
+                <div class="muted small">Can contact: {hosts(m)} · installs without a download</div>
+              </div>
+            </div>
+            <div class="row">
+              <button class="btn small primary" disabled={busy} onclick={() => install(m.id)}><Icon name="download" /> Install</button>
+              <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
+            </div>
+            {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
+          </div>
+        {/each}
+      {/if}
+      {#each repoAvailable(r) as c (c.id)}
         <div class="card">
           <div class="ph">
-            <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
+            <span class="pi"><AppIcon icon={c.icon ?? ''} name={c.name} size={28} /></span>
             <div class="pt">
-              <strong>{m.name}</strong> <span class="muted small">{m.version}</span>
-              {#if m.description}<div class="muted small">{m.description}</div>{/if}
-              <div class="muted small">Can contact: {hosts(m)}{m.code ? ' · runs code in a sandbox' : ''}</div>
+              <strong>{c.name}</strong>
+              {#if c.kind}<span class="badge {c.kind}" title={kinds[c.kind].hint}>{kinds[c.kind].name}</span>{/if}
+              <span class="muted small">{c.version}</span>
+              {#if c.description}<div class="muted small">{c.description}</div>{/if}
             </div>
           </div>
           <div class="row">
-            <button class="btn small primary" disabled={busy} onclick={() => install(m.id)}><Icon name="download" /> Install</button>
-            <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
+            <button class="btn small primary" disabled={busy} onclick={() => installEntry(c)}><Icon name="download" /> Install</button>
+            {#if c.homepage}<a class="btn small" href={c.homepage} target="_blank" rel="noopener noreferrer">README</a>{/if}
           </div>
-          {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
         </div>
       {/each}
-    {/if}
-
-    <h4>From the plugins repository</h4>
-    {#if catalogErr}
-      <p class="muted small">Could not load the list ({catalogErr}). <button class="link" onclick={loadCatalog}>Try again</button></p>
-    {:else if !catalog}
-      <p class="muted small">Loading…</p>
-    {:else if !repoAvailable.length}
-      <p class="muted small">All plugins from the repository are installed.</p>
-    {/if}
-    {#each repoAvailable as c (c.id)}
-      <div class="card">
-        <div class="ph">
-          <span class="pi"><AppIcon icon={c.icon ?? ''} name={c.name} size={28} /></span>
-          <div class="pt">
-            <strong>{c.name}</strong> <span class="muted small">{c.version} · runs code in a sandbox</span>
-            {#if c.description}<div class="muted small">{c.description}</div>{/if}
-          </div>
-        </div>
-        <div class="row">
-          <button class="btn small primary" disabled={busy} onclick={() => installEntry(c)}><Icon name="download" /> Install</button>
-          {#if c.homepage}<a class="btn small" href={c.homepage} target="_blank" rel="noopener noreferrer">README</a>{/if}
-        </div>
-      </div>
+      {#if repos && !r.error && !repoAvailable(r).length && !(ri === 0 && data.available.length)}
+        <p class="muted small">Everything from {r.name} is installed.</p>
+      {/if}
     {/each}
     <small class="muted"
-      >Code plugins from <a href="https://github.com/robogrikis/casadash-plugins" target="_blank" rel="noreferrer">casadash-plugins</a>. CasaDash reads this list from GitHub when you open this tab.</small
+      >CasaDash reads these lists when you open this tab. The official one is
+      <a href="https://github.com/robogrikis/casadash-plugins" target="_blank" rel="noreferrer">casadash-plugins</a>; installing from it needs
+      internet, except Native plugins, which are already inside CasaDash.</small
     >
 
-    <h4>Install from a URL</h4>
+    <h4>Plugin repositories</h4>
+    <p class="muted small">
+      Add the catalog link of someone else's plugin repository to list its plugins here. Their plugins are <strong>not verified</strong>:
+      they may break or misbehave, so read <a href={REVIEW} target="_blank" rel="noreferrer">how to check a plugin</a> before you install
+      one. Other repositories can offer Light and Sandboxed plugins only; Native plugins come only with CasaDash itself.
+    </p>
+    {#each data.repos as u (u)}
+      <div class="wrow">
+        <span class="wt" title={u}>{u}</span>
+        <button class="icon-btn" title="Remove this repository" disabled={busy} onclick={() => removeRepo(u)}><Icon name="trash" /></button>
+      </div>
+    {/each}
+    <div class="row nowrap">
+      <input type="url" bind:value={newRepo} placeholder="https://…/catalog.json" />
+      <button class="btn" disabled={!newRepo.trim() || busy} onclick={addRepo}>Add</button>
+    </div>
+
+    <h4>Install from a link</h4>
     <div class="row nowrap">
       <input type="url" bind:value={installUrl} placeholder="https://…/manifest.json" />
       <button class="btn" disabled={!installUrl.trim() || busy} onclick={installFromUrl}>Install</button>
     </div>
     <small class="muted">
-      Only install plugins you trust. A plugin runs on the CasaDash server and can only contact the hosts it declares, plus addresses
-      you type into its settings; it never sees your other secrets. Code plugins run in a sandbox with no files, limited memory and
-      time, and the same network rules; their download is checked against the checksum in their manifest. Installing a plugin with
-      the same id again updates it.
+      A plugin runs on the CasaDash server and can only contact the hosts it declares, plus addresses you type into its settings; it
+      never sees your other secrets. Sandboxed plugins run with no files, limited memory and time, and the same network rules; their
+      download is checked against the checksum in their manifest. Installing a plugin with the same id again updates it.
     </small>
   {/if}
 {/if}
@@ -382,9 +457,39 @@
     border-radius: 999px;
     font-size: 11px;
     line-height: 18px;
-    background: var(--accent);
-    color: #fff;
+    background: var(--input);
+    border: 1px solid var(--glass-border);
     vertical-align: 1px;
+    white-space: nowrap;
+  }
+  .badge.native {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .badge.ok {
+    color: #2e9e5b;
+    border-color: currentColor;
+  }
+  .badge.warn {
+    color: #d08a1a;
+    border-color: currentColor;
+  }
+  .kinds {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 12px;
+  }
+  .kinds li {
+    margin: 4px 0;
+  }
+  .kinds .badge {
+    margin-left: 0;
+    min-width: 64px;
+    text-align: center;
+  }
+  .repo {
+    margin: 12px 0 8px;
   }
   .update {
     margin-top: 6px;

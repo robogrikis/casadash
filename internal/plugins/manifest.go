@@ -35,10 +35,11 @@ type Manifest struct {
 	Native bool    `json:"-"`
 	Widget *Widget `json:"widget,omitempty"`
 	// UI is an HTML file next to manifest.json that draws the widget in a
-	// sandboxed iframe (code plugins only).
+	// sandboxed iframe. Light plugins get the fetched JSON as its data.
 	UI string `json:"ui,omitempty"`
-	// Actions are buttons the admin can press, e.g. "Pause blocking"
-	// (code plugins only). They run the code with Input.action set.
+	// Actions are buttons the admin can press, e.g. "Pause blocking". Code
+	// plugins run their code with Input.action set; Light plugins send the
+	// action's request.
 	Actions     []Action    `json:"actions,omitempty"`
 	Permissions Permissions `json:"permissions,omitempty"`
 }
@@ -54,6 +55,17 @@ type Action struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Confirm string `json:"confirm,omitempty"` // question shown before it runs
+	// Request is what a Light plugin's action sends (Light plugins only).
+	Request *ActionRequest `json:"request,omitempty"`
+}
+
+// ActionRequest is one HTTP request built from the plugin's settings (never
+// from fetched data), sent to a host the plugin may contact.
+type ActionRequest struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
 }
 
 type Field struct {
@@ -174,11 +186,8 @@ func (m *Manifest) Validate() error {
 			bad("permissions.hosts: %q is not a host name", h)
 		}
 	}
-	if m.UI != "" && (m.Code == nil || !uiRe.MatchString(m.UI)) {
-		bad("ui must be an .html file name next to manifest.json, and needs code")
-	}
-	if len(m.Actions) > 0 && m.Code == nil {
-		bad("actions need code")
+	if m.UI != "" && !uiRe.MatchString(m.UI) {
+		bad("ui must be an .html file name next to manifest.json")
 	}
 	if len(m.Actions) > 8 {
 		bad("at most 8 actions")
@@ -191,6 +200,29 @@ func (m *Manifest) Validate() error {
 		actionSeen[a.ID] = true
 		if strings.TrimSpace(a.Label) == "" || len(a.Label) > 40 || len(a.Confirm) > 200 {
 			bad("actions[%d]: label is required (max 40), confirm max 200", i)
+		}
+		switch {
+		case m.Code != nil && a.Request != nil:
+			bad("actions[%d]: request is for Light plugins; code plugins handle actions in their code", i)
+		case m.Code == nil && a.Request == nil:
+			bad("actions[%d]: a Light plugin's action needs a request", i)
+		case a.Request != nil:
+			switch a.Request.Method {
+			case "GET", "POST", "PUT", "PATCH", "DELETE":
+			default:
+				bad("actions[%d]: request.method must be GET, POST, PUT, PATCH or DELETE", i)
+			}
+			if strings.TrimSpace(a.Request.URL) == "" {
+				bad("actions[%d]: request.url is required", i)
+			}
+			if len(a.Request.Body) > 4096 {
+				bad("actions[%d]: request.body is longer than 4 KB", i)
+			}
+			for k := range a.Request.Headers {
+				if !headerOK(k) {
+					bad("actions[%d]: request.headers: %q not allowed", i, k)
+				}
+			}
 		}
 	}
 	switch {
@@ -227,7 +259,7 @@ func (m *Manifest) Validate() error {
 			bad("fetch.every: %v", err)
 		}
 		for k := range m.Fetch.Headers {
-			if strings.EqualFold(k, "host") || strings.ContainsAny(k, " :\r\n") {
+			if !headerOK(k) {
 				bad("fetch.headers: %q not allowed", k)
 			}
 		}
@@ -248,6 +280,10 @@ func (m *Manifest) Validate() error {
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+func headerOK(k string) bool {
+	return k != "" && !strings.EqualFold(k, "host") && !strings.ContainsAny(k, " :\r\n")
 }
 
 // Every is the cache time for fetched data (default 5m, minimum 30s).

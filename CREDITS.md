@@ -11,6 +11,7 @@ If you fork CasaDash, please keep this file and add to it when you bring in new 
 | [CasaOS](https://github.com/IceWhaleTech/CasaOS) by IceWhale | Apache-2.0 | The look and feel of its dashboard (wallpaper, glass tiles, widget column) inspired CasaDash. No CasaOS code is used. |
 | [homepage](https://github.com/gethomepage/homepage) (gethomepage.dev) | GPL-3.0 | CasaDash can import homepage's `services.yaml` / `bookmarks.yaml` and understands its `homepage.*` Docker labels. Only the file format is read; no homepage code is used. |
 | [Pulse](https://github.com/rcourtman/Pulse) by rcourtman | MIT | The Pulse plugin reads Pulse's REST API. No Pulse code is used. |
+| [Homarr](https://github.com/homarr-labs/homarr) by homarr-labs | Apache-2.0 | Two plugin ideas came from reading its docs: a per-minute limit on widget actions, and declarative widgets with their own layout and actions (CasaDash's Light plugins). No Homarr code is used. |
 
 ## Bundled in the binary
 

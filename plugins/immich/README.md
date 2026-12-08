@@ -13,4 +13,4 @@ The numbers cover all users and refresh every 15 minutes.
 
 ## How it works
 
-A no-code plugin: `fetch` asks the API at the address you entered, with the key in a header, and `widget` picks the numbers or items to show. The plugin can only contact the address from its settings. See [docs/plugins.md](../../docs/plugins.md).
+A Light plugin (no code): `fetch` asks the API at the address you entered, with the key in a header, and `widget` picks the numbers or items to show. The plugin can only contact the address from its settings. See [CasaDash's docs/plugins.md](https://github.com/robogrikis/casadash/blob/main/docs/plugins.md).

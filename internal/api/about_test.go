@@ -38,6 +38,9 @@ func TestAboutChecksReleaseRarely(t *testing.T) {
 	defer gh.Close()
 	s := testServer(t)
 	s.version = "v0.7.0"
+	if code, out := call(t, s.handlePluginInstall, "POST", "/", map[string]string{"id": "pulse"}); code != 200 {
+		t.Fatalf("install pulse: %d %v", code, out)
+	}
 	s.releaseURL = gh.URL
 	for range 3 {
 		code, out := call(t, s.handleAbout, "GET", "/api/about", nil)

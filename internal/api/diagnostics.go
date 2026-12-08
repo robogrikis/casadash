@@ -162,7 +162,7 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 	for _, p := range ps.Installed {
 		red.Address(p.Source)
 	}
-	for _, p := range s.catalog {
+	for _, p := range append(s.natives[:len(s.natives):len(s.natives)], s.legacy...) {
 		if p.Manifest != nil {
 			for _, h := range p.Manifest.Permissions.Hosts {
 				red.Keep(h)
@@ -249,15 +249,15 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 
 	// plugins and widgets
 	for _, p := range ps.Installed {
-		dp := diagPlugin{ID: p.ID, Source: "url", Missing: p.Manifest == nil}
-		if p.Source == "bundled" {
-			dp.Source = "bundled"
+		dp := diagPlugin{ID: p.ID, Source: "other repository or link", Missing: p.Manifest == nil}
+		switch {
+		case p.Source == sourceNative:
+			dp.Source = "built in"
+		case s.verified(p.Source):
+			dp.Source = "official repository"
 		}
 		if m := s.manifestFor(ps, p.ID); m != nil {
 			dp.Version, dp.Kind, dp.Missing = m.Version, pluginKind(m), false
-			if m.Native {
-				dp.Source = "built in"
-			}
 		}
 		rep.Plugins = append(rep.Plugins, dp)
 	}
@@ -309,9 +309,9 @@ func pluginKind(m *plugins.Manifest) string {
 	case m.Native:
 		return "native"
 	case m.Code != nil:
-		return "code"
+		return "sandboxed"
 	}
-	return "no-code"
+	return "light"
 }
 
 // diagSetting shows a setting without revealing what the user typed:

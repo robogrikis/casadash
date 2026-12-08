@@ -6,7 +6,7 @@
   "description": "Episodes Sonarr is downloading right now.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
-  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/sonarr",
+  "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/sonarr",
   "icon": "sonarr",
   "settings": [
     {

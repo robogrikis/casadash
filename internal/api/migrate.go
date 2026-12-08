@@ -4,11 +4,23 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"time"
 )
 
 // migrate upgrades data saved by older versions. It runs at every start and
 // after a backup is imported, so each step must be safe to repeat.
 func (s *Server) migrate(ctx context.Context) error {
+	// a fresh install: nothing saved yet and no admin password
+	var none pluginState
+	saved, err := s.store.GetJSON(ctx, "plugins", &none)
+	if err != nil {
+		return err
+	}
+	if !saved && s.starter && !s.authConfigured(ctx) {
+		if err := s.addStarter(ctx); err != nil {
+			log.Printf("starter widget not added: %v", err)
+		}
+	}
 	// plugins installed from a URL that are now built in: loadPlugins
 	// switches them over; save that and drop their downloaded code
 	ps := s.loadPlugins(ctx)
@@ -61,9 +73,13 @@ func (s *Server) migrateBuiltinPulse(ctx context.Context) error {
 	ref := ""
 	if st.Widgets.Pulse && st.Pulse != nil && st.Pulse.URL != "" {
 		ps := s.loadPlugins(ctx)
-		m := s.manifestFor(ps, "pulse")
-		if m == nil {
+		n := s.native("pulse")
+		if n == nil {
 			return fmt.Errorf("the Pulse plugin is missing")
+		}
+		m := n.Manifest
+		if _, ok := ps.find("pulse"); !ok {
+			ps.Installed = append(ps.Installed, installedPlugin{ID: "pulse", Source: sourceNative, InstalledAt: time.Now().UTC()})
 		}
 		clean, err := m.CleanSettings(map[string]any{"url": st.Pulse.URL, "token": st.Pulse.Token, "insecure": st.Pulse.Insecure})
 		if err != nil {
@@ -89,4 +105,28 @@ func (s *Server) migrateBuiltinPulse(ctx context.Context) error {
 	}
 	st.Pulse, st.Widgets.Pulse = nil, false
 	return s.store.SetJSON(ctx, "settings", st)
+}
+
+// starterFeed is CasaDash's own release notes, shown on a fresh install so
+// the dashboard isn't empty and shows how plugins work. It asks GitHub for
+// the feed every 15 minutes; deleting the widget stops that.
+const starterFeed = repoURL + "/releases.atom"
+
+// addStarter installs the RSS plugin (the copy that ships with CasaDash, so
+// no download) with one widget showing CasaDash's release notes.
+func (s *Server) addStarter(ctx context.Context) error {
+	l := s.legacyPkg("rss")
+	if l == nil {
+		return fmt.Errorf("the RSS plugin is missing")
+	}
+	clean, err := l.Manifest.CleanSettings(map[string]any{"url": starterFeed, "count": 5})
+	if err != nil {
+		return err
+	}
+	ps := pluginState{
+		Installed:  []installedPlugin{{ID: "rss", Source: s.officialManifest("rss"), Manifest: l.Manifest, Readme: l.Readme, InstalledAt: time.Now().UTC()}},
+		Widgets:    []pluginWidget{{ID: newWidgetID(), Plugin: "rss", Title: "CasaDash releases", Enabled: true, Settings: clean}},
+		PrivacySet: true,
+	}
+	return s.savePlugins(ctx, ps)
 }

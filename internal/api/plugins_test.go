@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/robogrikis/casadash/internal/health"
 	"github.com/robogrikis/casadash/internal/store"
+	bundled "github.com/robogrikis/casadash/plugins"
 )
 
 func testServer(t *testing.T) *Server {
@@ -51,25 +53,62 @@ func call(t *testing.T, h http.HandlerFunc, method, target string, body any, pat
 const feedXML = `<?xml version="1.0"?><rss version="2.0"><channel><title>Test feed</title>
 <item><title>Hello</title><link>https://example.com/hello</link></item></channel></rss>`
 
+// fakeRepo serves the Light plugins that used to ship with CasaDash as a
+// plugin repository (catalog.json and <id>/manifest.json + README.md).
+func fakeRepo(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/dist/")
+		if p == "catalog.json" {
+			_, _ = w.Write([]byte(`{"api":1,"name":"test repo","plugins":[
+				{"id":"rss","name":"RSS feed","version":"1.0.0","kind":"light","manifest":"rss/manifest.json"},
+				{"id":"pulse","name":"Pulse","version":"1.2.0","kind":"native","manifest":"pulse/manifest.json"}]}`))
+			return
+		}
+		b, err := fs.ReadFile(bundled.FS, p)
+		if err != nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// installLight installs a Light plugin from a fake official repository.
+func installLight(t *testing.T, s *Server, ids ...string) {
+	t.Helper()
+	if !strings.HasPrefix(s.catalogURL, "http://127.") {
+		s.catalogURL = fakeRepo(t).URL + "/dist/catalog.json"
+	}
+	for _, id := range ids {
+		code, out := call(t, s.handlePluginInstall, "POST", "/", map[string]string{"url": s.officialManifest(id)})
+		if code != 200 || out["verified"] != true {
+			t.Fatalf("install %s: %d %v", id, code, out)
+		}
+	}
+}
+
 func TestPluginLifecycle(t *testing.T) {
 	s := testServer(t)
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(feedXML)) }))
 	defer feed.Close()
 
-	// catalog lists the bundled plugins as available
+	// nothing is installed on its own; the built-in (native) plugins are offered
 	_, list := call(t, s.handlePluginsList, "GET", "/api/plugins", nil)
-	if n := len(list["available"].([]any)); n < 2 {
-		t.Fatalf("available: %v", list["available"])
+	if n := len(list["installed"].([]any)); n != 0 {
+		t.Fatalf("installed without asking: %v", list["installed"])
 	}
-	if code, _ := call(t, s.handlePluginInstall, "POST", "/", map[string]string{"id": "nope"}); code != 404 {
-		t.Errorf("unknown bundled plugin: %d", code)
-	}
-	for _, id := range []string{"rss", "github-releases"} {
-		if code, out := call(t, s.handlePluginInstall, "POST", "/", map[string]string{"id": id}); code != 200 {
-			t.Fatalf("install %s: %d %v", id, code, out)
+	for _, v := range list["available"].([]any) {
+		if p := v.(map[string]any); p["kind"] != "native" {
+			t.Errorf("only native plugins install without a download: %v", p)
 		}
 	}
-
+	if code, _ := call(t, s.handlePluginInstall, "POST", "/", map[string]string{"id": "rss"}); code != 404 {
+		t.Errorf("Light plugin installed by id (it comes from the repository now): %d", code)
+	}
+	installLight(t, s, "rss", "github-releases")
 	// widgets: settings validated, secrets masked and kept
 	if code, _ := call(t, s.handleWidgetCreate, "POST", "/", map[string]any{"plugin": "rss", "settings": map[string]any{"url": "ftp://x"}}); code != 400 {
 		t.Errorf("bad url accepted: %d", code)
@@ -136,7 +175,7 @@ func TestPluginLifecycle(t *testing.T) {
 		t.Fatal("uninstall failed")
 	}
 	ps = s.loadPlugins(context.Background())
-	if len(ps.Installed) != 2 || len(ps.Widgets) != 1 || ps.Widgets[0].Plugin != "rss" { // rss + built-in pulse
+	if len(ps.Installed) != 1 || len(ps.Widgets) != 1 || ps.Widgets[0].Plugin != "rss" {
 		t.Errorf("after uninstall: %+v", ps)
 	}
 }

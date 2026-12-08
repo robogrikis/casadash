@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/robogrikis/casadash-plugins/plugins/pihole"
 	"github.com/robogrikis/casadash-plugins/plugins/pulse"
 	"github.com/robogrikis/casadash-plugins/sdk"
 	"github.com/robogrikis/casadash-plugins/sdk/ui"
@@ -24,6 +25,7 @@ type native struct {
 
 var natives = []native{
 	{pulse.Files, sdk.Native(pulse.Run)},
+	{pihole.Files, sdk.Native(pihole.Run)},
 }
 
 // Load returns the native plugins' packages and run functions by id.

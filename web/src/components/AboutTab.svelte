@@ -27,7 +27,7 @@
     const m = Math.round((Date.now() - new Date(s).getTime()) / 60000)
     return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`
   }
-  const kinds: Record<string, string> = { native: 'built in', code: 'sandboxed code', 'no-code': 'no-code' }
+  const kinds: Record<string, string> = { native: 'Native', sandboxed: 'Sandboxed', light: 'Light' }
 </script>
 
 {#if err}
@@ -74,7 +74,7 @@
       <li><span>{p.name}</span><span class="muted small">{p.version} · {kinds[p.kind] ?? p.kind}</span></li>
     {/each}
   </ul>
-  <p class="muted small">Updates for plugins from the plugin repository show in the Plugins tab.</p>
+  <p class="muted small">Native plugins update with CasaDash; updates for the others show in the Plugins tab.</p>
 
   <h4>Links</h4>
   <ul class="links">

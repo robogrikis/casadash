@@ -6,7 +6,7 @@
   "description": "SABnzbd download speed, what is left and time remaining.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
-  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/sabnzbd",
+  "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/sabnzbd",
   "icon": "sabnzbd",
   "settings": [
     {

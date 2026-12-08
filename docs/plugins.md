@@ -1,6 +1,6 @@
 # CasaDash plugins: design
 
-Status: **phases 1 to 5 done.** The plugin format will change while CasaDash is 0.x. Manifests carry an `api` version so CasaDash can tell what a plugin was written for.
+Status: **phases 1 to 7 done.** The plugin format will change while CasaDash is 0.x. Manifests carry an `api` version so CasaDash can tell what a plugin was written for.
 
 ## Why plugins
 
@@ -15,24 +15,27 @@ Status: **phases 1 to 5 done.** The plugin format will change while CasaDash is 
 | **Plugin** | A package: `manifest.json`, `README.md`, optional icon, optional code. Describes *what* it can show and *what settings* it needs. |
 | **Widget** | One configured use of a plugin, with its own settings and title. A plugin can have many widgets, e.g. three RSS feeds. |
 | **Built-in widget** | Part of CasaDash itself (host stats, Docker). Can be switched off, not removed. |
-| **Native plugin** | A code plugin compiled into the CasaDash binary (Pulse). Always installed, can't be removed; you add its widgets like any other. |
-| **Bundled plugin** | Ships with CasaDash as a ready-to-install package (RSS, GitHub releases, Jellyfin, Radarr, ...). Install, use, remove like any other. |
-| **Catalog** | A list of installable plugins: the bundled ones, plus the `catalog.json` that the `casadash-plugins` repository publishes (shown in Settings → Plugins). |
+| **Repository** | A place that publishes plugins with a `catalog.json`. The official one is [casadash-plugins](https://github.com/robogrikis/casadash-plugins); you can add others in Settings → Plugins. |
+| **Verified** | The plugin was checked by the CasaDash project: Native plugins and everything from casadash-plugins. Plugins from other repositories or links are *not verified*. |
+| **Catalog** | The list of plugins a repository offers, shown in Settings → Plugins. |
 
 ## Kinds of plugins
 
-1. **No-code (declarative):** the manifest says what to fetch, how often, and how to show it. Covers most integrations: feeds, status APIs, counters. *Phase 1.*
-2. **Code (WebAssembly):** a `.wasm` module for plugins that need logic, run in a sandbox by [wazero](https://wazero.io) (pure Go, so CasaDash stays one binary). Any language that compiles to WASM. *Phase 3.*
-3. **Custom UI and actions:** a code plugin may add its own HTML, run in a sandboxed iframe that cannot read the CasaDash session, and buttons that run an action ("pause for 5 minutes") after the admin confirms. *Phase 4.*
-4. **Native:** a code plugin compiled into CasaDash itself, so it runs at full speed without the WebAssembly sandbox. Only for plugins we review and ship with CasaDash; nothing downloaded ever runs natively. *Phase 5.*
+Every plugin is one of three kinds. Settings → Plugins shows the kind on each plugin with a one-line explanation.
+
+1. **Light:** no code. The manifest says what to fetch, how often, and how to show it, optionally with its own layout (`ui.html`) and buttons that send one declared request. Covers most integrations: feeds, status APIs, counters. The safest and lightest kind.
+2. **Sandboxed:** a WebAssembly module for plugins that need logic (a login first, several requests), run in a sandbox by [wazero](https://wazero.io) (pure Go, so CasaDash stays one binary). Any language that compiles to WASM. Safe even from strangers, but each one uses some memory (the sandbox runtime, and up to 256 MB while it runs), which adds up with many plugins on a small LXC.
+3. **Native:** a Go plugin compiled into CasaDash itself, so it runs at full speed without the sandbox. Only for plugins reviewed into casadash-plugins and built into a CasaDash release; nothing downloaded ever runs natively. Its updates come with CasaDash updates.
+
+Light and Sandboxed plugins can come from anyone. Native plugins come only with CasaDash: to get one, have it reviewed into casadash-plugins, or build your own CasaDash with it.
 
 ### Which kind, and how much you have to trust it
 
-| Kind | Who can make one | Speed | What protects you |
+| Kind | Who can make one | Speed and memory | What protects you |
 |---|---|---|---|
-| No-code | anyone, a JSON file | fast | it can only fetch from allowed hosts and display; there is no code |
-| Code (sandboxed) | anyone, downloaded from a URL | slower: Go in WebAssembly runs roughly 20 to 30 times slower than native, and data is copied in and out | the sandbox: no files, no network of its own, only allowed hosts, capped memory and time |
-| Native | only CasaDash's maintainers, in a CasaDash release | as fast as CasaDash itself | review: the code is read before it is added, and it ships inside the binary you already trust |
+| Light | anyone, a JSON file | fast, very little memory | it has no code: it can only fetch from allowed hosts, show the result, and send the requests it declares when you press a button |
+| Sandboxed | anyone, downloaded | slower: Go in WebAssembly runs roughly 20 to 30 times slower than native, and data is copied in and out; uses more memory | the sandbox: no files, no network of its own, only allowed hosts, capped memory and time |
+| Native | reviewed into casadash-plugins, then built into a CasaDash release | as fast as CasaDash itself | review only: it runs with CasaDash's own access, so it is only as safe as its review |
 
 For example the Pulse plugin parses a few MB from a large homelab. In the sandbox that took about 14 seconds on a 1-core LXC; native it takes a few hundredths of a second.
 
@@ -83,7 +86,7 @@ Before you install a plugin from someone else, read [Checking a plugin before yo
 
 A header whose placeholders are all empty is not sent, so an optional token can stay blank.
 
-## Code plugins (phase 3)
+## Sandboxed plugins (phase 3)
 
 When an API needs more than one request (a login first, like Pi-hole v6), or the answer needs real logic (like Pulse), a plugin can bring code: a WebAssembly module that CasaDash runs in a sandbox with [wazero](https://wazero.io). Any language that compiles to WASM works; the [casadash-plugins](https://github.com/robogrikis/casadash-plugins) repository has a Go SDK, a template and real plugins (Pulse, Pi-hole).
 
@@ -135,7 +138,7 @@ When a run fails, CasaDash shows the error and tries again after 30 seconds, the
 
 ## Custom UI and actions (phase 4)
 
-A code plugin can add two optional manifest fields:
+Any plugin can add two optional manifest fields:
 
 ```json
 {
@@ -159,7 +162,7 @@ So the UI runs in an opaque origin: no cookies, no storage, no network, no acces
 
 | Direction | Message | Meaning |
 |---|---|---|
-| CasaDash → UI | `{type: "casadash:update", result, data, theme, actions}` | after load and every refresh (30 s). `data` is the plugin's `data` output, scrubbed of secrets; `theme` has the dashboard colours |
+| CasaDash → UI | `{type: "casadash:update", result, data, theme, actions}` | after load and every refresh (30 s). `data` is the plugin's `data` output (Light plugins: the fetched response, at most 1 MB), scrubbed of secrets; `theme` has the dashboard colours |
 | UI → CasaDash | `{type: "casadash:ready"}` | ask for the latest update |
 | | `{type: "casadash:height", height}` | resize the frame (40 to 1500 px) |
 | | `{type: "casadash:open", url}` | open an `http(s)` link in a new tab |
@@ -167,25 +170,41 @@ So the UI runs in an opaque origin: no cookies, no storage, no network, no acces
 
 The casadash-plugins repository has a small helper, `sdk/ui/casadash.js`, that does the messaging, applies the theme as CSS variables and reports the height; its build inlines it into `ui.html`. Keep the page background transparent and don't set `color-scheme` in `ui.html`: the frame expects the default (light), and a mismatch makes browsers paint the frame white. Take colours from the theme variables instead.
 
-**`actions`** (up to 8) appear as buttons under a widget without its own UI, or are triggered from the UI. Only a logged-in admin can run them, always after a confirm dialog (with the `confirm` text, if given). CasaDash calls the module with `input.action` set, never caches that result, and refreshes the widget afterwards. Visitors never see the buttons.
+**`actions`** (up to 8) appear as buttons under a widget without its own UI, or are triggered from the UI. Only a logged-in admin can run them, always after a confirm dialog (with the `confirm` text, if given), and at most 10 times a minute per widget. Sandboxed and Native plugins are called with `input.action` set; CasaDash never caches that result and refreshes the widget afterwards. Visitors never see the buttons.
 
-Both fields are for code plugins only.
+A Light plugin's action declares the one request it sends:
+
+```json
+"actions": [{
+  "id": "pause", "label": "Pause 5 min", "confirm": "Pause for 5 minutes?",
+  "request": {
+    "method": "POST",
+    "url": "{{url | trimslash}}/api/pause",
+    "headers": { "X-Api-Key": "{{key}}" },
+    "body": "{\"minutes\": 5, \"note\": \"{{note | json}}\"}"
+  }
+}]
+```
+
+`method` is GET, POST, PUT, PATCH or DELETE. `url`, `headers` and `body` (at most 4 KB; `Content-Type` defaults to `application/json`) are filled from the widget's settings only, never from fetched data. The URL must be a host the plugin may contact, like its fetch, and redirects to other hosts are refused. Use the `json` filter for a value inside a JSON string and `query` for a value in a URL query. CasaDash only reports whether the request worked; the answer is not shown.
 
 ## Native plugins (phase 5)
 
-A plugin written with the casadash-plugins Go SDK can be built two ways from the same source: as WebAssembly (installed from a URL, sandboxed) and compiled into CasaDash. Native plugins are listed in `internal/builtin/builtin.go`:
+A plugin written with the casadash-plugins Go SDK can be built two ways from the same source: as WebAssembly (sandboxed, for CasaDash 0.7 and older) and compiled into CasaDash. Native plugins are listed in `internal/builtin/builtin.go`:
 
 ```go
 var natives = []native{
 	{pulse.Files, sdk.Native(pulse.Run)},
+	{pihole.Files, sdk.Native(pihole.Run)},
 }
 ```
 
-- The plugin is a normal Go package (`plugins/<id>` in casadash-plugins) that exports `Run(sdk.Input) (sdk.Output, error)` and embeds its `manifest.json`, `README.md` and `ui.html` as `Files`. Its WebAssembly entry point is a small `plugins/<id>/wasm/main.go`.
+- The plugin is a normal Go package (`plugins/<id>` in casadash-plugins) that exports `Run(sdk.Input) (sdk.Output, error)` and embeds its `manifest.json`, `README.md` (and `ui.html`, if it has one) as `Files`. Its WebAssembly entry point is a small `plugins/<id>/wasm/main.go`.
 - It must use `in.Fetch`, `in.GetJSON` and `in.Log`, not the package functions: native runs can overlap, and these go through CasaDash for that one run.
 - CasaDash gives it the same input and checks its output exactly like a sandboxed plugin's: fetches only reach allowed hosts (same limits, at most 16 per run), secrets are scrubbed from output and logs, links must be http(s), output and UI data are size-capped, and a run stops waiting after 30 seconds.
 - What the sandbox adds and native plugins don't have: a hard memory cap, and the guarantee that the code can't touch files or the network directly. That is why only reviewed code becomes native.
-- A native plugin is always installed and can't be removed or replaced by a download with the same id. If the same plugin was installed earlier from a URL, CasaDash switches it to the native one on start and keeps its widgets.
+- A native plugin is listed under casadash-plugins in Settings → Plugins and installed and removed like any other, but without a download (it works offline). It does nothing until installed. It can't be replaced by a download with the same id. If the same plugin was installed earlier from the repository as WebAssembly, CasaDash switches it to the native one on start and keeps its widgets.
+- Its version is the one compiled into your CasaDash, so its updates come with CasaDash updates.
 - To make a plugin native: review its code (see [plugin-review.md](plugin-review.md)), make it an importable package as above, add it to `internal/builtin`, and bump casadash-plugins in `go.mod`.
 
 The old built-in Pulse widget (CasaDash 0.5 and older) is moved to a widget of the native Pulse plugin on the first start: same address, token and self-signed setting, same place on the grid.
@@ -203,28 +222,49 @@ Plugins come from strangers. The rules (native plugins follow 1 to 5 and 7 as we
 2. **Secrets stay on the server.** `secret` settings are masked in the admin API (like the Pulse token), never sent to visitors, and left out of backups. A plugin can only place a secret into its fetch request.
 3. **Plugins only reach allowed hosts.** The rendered fetch URL must point to a host from the plugin's `permissions.hosts` or to the host the user typed into one of its `url` settings. Anything else is refused, so a plugin can't send your API key somewhere else.
 4. **Output is data, not markup.** Text is shown as text. Links must be `http(s)`. Responses are limited in size (2 MB) and time (10 s).
-5. **Only the admin installs and configures plugins.** Visitors see widgets only if *Show stats to visitors* is on, as with the other widgets.
-6. **Code plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Only one run per widget happens at a time (everyone viewing the dashboard shares it), at most half the CPU cores' worth of code plugins run at once, and their memory is handed back to the system after each run, so a small LXC stays usable. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.
-7. **Actions change things, so only the admin runs them, and only after confirming.** A plugin can only offer the actions it declares; a UI asking for anything else is ignored.
+5. **Only the admin installs and configures plugins.** Visitors see a widget only if it isn't private and is shown on a page that is visible without login. Installing from a repository other than casadash-plugins, or from a link, asks first and warns that the plugin is not verified.
+6. **Sandboxed plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Only one run per widget happens at a time (everyone viewing the dashboard shares it), at most half the CPU cores' worth of code plugins run at once, and their memory is handed back to the system after each run, so a small LXC stays usable. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.
+7. **Actions change things, so only the admin runs them, and only after confirming.** A plugin can only offer the actions it declares; a UI asking for anything else is ignored. Each widget's actions run at most 10 times a minute, so a stuck button or script can't hammer your app. A Light plugin's action request is built from settings only and follows rule 3.
 
 ## Packaging and distribution
 
 ```
-casadash-plugins/            separate repository
+casadash-plugins/            separate repository: every plugin lives here
   sdk/                       Go SDK (sdk.Handle, in.Fetch, in.GetJSON, sdk.Native, test helpers)
   sdk/ui/                    casadash.js, the helper for a plugin's ui.html, and Inline()
   plugins/
-    pulse/     manifest.json  README.md  ui.html  pulse.go  parse.go   (package pulse, built in natively)
-      wasm/    main.go                                                 (the WebAssembly entry point)
-    pihole/    manifest.json  README.md  main.go
+    rss/       manifest.json  README.md                                (Light)
+    jellyfin/  ...                                                     (Light: also github-releases, immich, overseerr, radarr, sabnzbd, sonarr)
+    pulse/     manifest.json  README.md  ui.html  pulse.go  parse.go   (Native: package pulse)
+      wasm/    main.go                                                 (its WebAssembly build, for older CasaDash)
+    pihole/    manifest.json  README.md  pihole.go                     (Native: package pihole)
+      wasm/    main.go
   templates/
-    go-wasm/                 starting point to copy
+    go-wasm/                 starting point for a Sandboxed plugin
   tools/dist/                builds dist/<id>/{manifest.json, README.md, <id>.wasm, ui.html} and dist/catalog.json
 ```
 
-The no-code plugins are bundled inside CasaDash (`plugins/` in this repository). Code plugins live in casadash-plugins; its CI builds them and publishes `dist/` to the `dist` branch, so a plugin's install URL is `https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/<id>/manifest.json`. Each plugin's `README.md` is shown in CasaDash before you install it, and from its *?* button afterwards. A plugin can also be installed from the URL of its `manifest.json` (the README and `ui.html` are fetched from the same folder).
+Its CI publishes `dist/` to the `dist` branch, so a plugin's install link is `https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/<id>/manifest.json`. Each plugin's `README.md` is shown in CasaDash before you install it, and from its *README* button afterwards. A plugin can also be installed from the link of its `manifest.json` (the README and `ui.html` are fetched from the same folder).
 
-Settings → Plugins lists the plugins in `catalog.json` (CasaDash fetches it from GitHub when you open the tab, cached for 10 minutes) with an *Install* or *Update to x* button. Plugins that ship with CasaDash (bundled or native) are left out of that list.
+CasaDash itself ships with no plugin installed. On a fresh install it adds one RSS widget with CasaDash's own release notes (from GitHub, every 15 minutes; delete the widget to stop it). `plugins/` in this repository keeps copies of the Light plugins that shipped inside CasaDash up to 0.7, only so that existing installs keep working without a download, and for that first RSS widget.
+
+Settings → Plugins lists, per repository, the plugins in its `catalog.json` (fetched when you open the tab, cached for 10 minutes) with an *Install* or *Update to x* button. Native plugins are listed under casadash-plugins without a download.
+
+A repository's `catalog.json`:
+
+```json
+{
+  "api": 1,
+  "name": "My plugins",
+  "plugins": [
+    { "id": "weather", "name": "Weather", "version": "1.0.0", "kind": "light",
+      "description": "...", "icon": "mdi-weather-partly-cloudy", "homepage": "https://...",
+      "manifest": "weather/manifest.json" }
+  ]
+}
+```
+
+`manifest` is relative to the catalog. `kind` is `light` or `sandboxed`; entries that claim `native` are ignored for repositories other than casadash-plugins (native code can't be downloaded). To publish your own repository, put your plugins' folders and a `catalog.json` on any web server (a GitHub branch works, like casadash-plugins does); `go run ./tools/dist` in a copy of casadash-plugins builds both. Users add the catalog's link in **Settings → Plugins → Plugin repositories**; your plugins are then shown as *not verified*.
 
 ## Phases
 
@@ -234,6 +274,7 @@ Settings → Plugins lists the plugins in `catalog.json` (CasaDash fetches it fr
 4. **Custom UI and actions** (done): `ui.html` in a sandboxed iframe, declared actions that the admin confirms, and the casadash-plugins catalog inside Settings → Plugins. Pulse 1.1 has its own UI with tabs (VMs & LXC, Docker, Storage) like the built-in widget; Pi-hole 1.1 can pause and resume blocking.
 5. **Native plugins** (done): trusted plugins compiled into CasaDash from the same source as their WebAssembly build. Pulse is the first; it replaces the old built-in Pulse widget, whose settings move over automatically. A guide for checking a plugin before you trust it: [plugin-review.md](plugin-review.md).
 6. **Diagnostics** (done): *Settings → Import / Backup → Download diagnostics* shows each widget's runs, average and longest run time, output size, errors and next retry, with addresses and secrets replaced by placeholders. **Later:** hooks for the AI/MCP ideas in the roadmap.
+7. **Repositories and three kinds** (done, 0.8): every plugin lives in casadash-plugins and CasaDash ships with none installed; Light, Sandboxed and Native kinds shown in the plugin list; Pi-hole becomes Native; your own plugin repositories, marked *not verified*; Light plugins get their own layout and action buttons; actions are limited to 10 a minute per widget; a fresh install starts with CasaDash's release notes.
 
 ## Not planned
 

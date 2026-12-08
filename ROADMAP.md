@@ -29,6 +29,7 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] **Phase 3, code plugins:** sandboxed WebAssembly (wazero), Go SDK and template in [casadash-plugins](https://github.com/robogrikis/casadash-plugins), Pulse and Pi-hole v6 as code plugins.
 - [x] **Phase 4, custom UI and actions:** plugin UI in sandboxed iframes, plugin actions the admin confirms (Pi-hole: pause/resume), browse the casadash-plugins catalog inside CasaDash.
 - [x] **Phase 5, native plugins:** trusted plugins compiled into CasaDash from the same source as their WebAssembly build; Pulse is the first and replaces the old built-in widget (settings move over automatically). A [guide for checking a plugin](docs/plugin-review.md), with a prompt for AI review.
+- [x] **Plugin repositories and three kinds (v0.8):** all plugins live in casadash-plugins and CasaDash ships with none installed (a fresh install shows CasaDash's release notes); Light, Sandboxed and Native kinds explained in the plugin list; Pi-hole becomes Native; add your own plugin repositories (marked *not verified*); Light plugins get their own layout and action buttons; actions limited to 10 a minute per widget.
 - [x] About page with versions, links and a gentle update check (v0.7).
 - [x] Diagnostics export (Settings → Import / Backup): run times, sizes and errors per plugin, system and memory info, health checks and recent log lines, with names, addresses and secrets left out, to attach to a bug report.
 

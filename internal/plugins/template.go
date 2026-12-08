@@ -1,8 +1,10 @@
 package plugins
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -74,6 +76,11 @@ func filter(v any, name string, now time.Time) string {
 		return strings.ToLower(str(v))
 	case "upper":
 		return strings.ToUpper(str(v))
+	case "json": // inside a JSON string in an action body
+		b, _ := json.Marshal(str(v))
+		return string(b[1 : len(b)-1])
+	case "query": // a value in a URL query
+		return url.QueryEscape(str(v))
 	case "trimslash": // base URLs: "http://host:port/" + "/api" without "//"
 		return strings.TrimRight(str(v), "/")
 	case "number":

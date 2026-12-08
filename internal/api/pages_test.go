@@ -17,7 +17,8 @@ func TestVisitorSeesOnlyPublic(t *testing.T) {
 	ctx := context.Background()
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(feedXML)) }))
 	defer feed.Close()
-	if code, _ := call(t, s.handlePluginInstall, "POST", "/", map[string]string{"id": "rss"}); code != 200 {
+	installLight(t, s, "rss")
+	if false {
 		t.Fatal("install rss")
 	}
 	widget := func(title string, private bool) string {

@@ -25,4 +25,4 @@ The whole plugin is `manifest.json`:
 
 The plugin can only contact the host you typed into the URL field.
 
-See [docs/plugins.md](../../docs/plugins.md) for the full manifest format.
+See [CasaDash's docs/plugins.md](https://github.com/robogrikis/casadash/blob/main/docs/plugins.md) for the full manifest format.

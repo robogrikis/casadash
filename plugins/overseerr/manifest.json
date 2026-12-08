@@ -6,7 +6,7 @@
   "description": "Media requests in Overseerr or Jellyseerr: pending, processing, available.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
-  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/overseerr",
+  "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/overseerr",
   "icon": "overseerr",
   "settings": [
     {

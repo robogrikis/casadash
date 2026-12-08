@@ -15,8 +15,8 @@ A fast homelab dashboard you set up **entirely from the browser**.
 - **Live status.** Every app gets a background health check and a green or red dot.
 - **Customise.** Wallpaper (preset, upload or URL, including looping video wallpapers, with a guide in Settings for checking and re-encoding any video), blur and dim, accent colour, dark or light glass, tile size, greeting and search. A clock with your choice of time zone, 12/24-hour time, seconds, and date format (presets or a custom pattern).
 - **Host widget.** CPU, RAM, disk and network of the Docker host or LXC.
-- **Pulse.** Everything your [Pulse](https://github.com/rcourtman/Pulse) instance monitors (Proxmox nodes, VMs and LXCs, Docker hosts and containers, storage, PBS) plus its active alerts, read with a read-only API token. Built in as a native plugin: add it in **Settings → Plugins**.
-- **Plugins.** Add widgets from plugins in **Settings → Plugins**. Ready to install: Jellyfin, Radarr and Sonarr queues, Overseerr/Jellyseerr requests, Immich, SABnzbd, RSS/Atom feeds and GitHub releases. Anyone can write a plugin as a small JSON file, no code needed, or as sandboxed WebAssembly code when an app needs a login or more logic: [casadash-plugins](https://github.com/robogrikis/casadash-plugins) has a Pi-hole v6 plugin and a Go SDK, and you can install from it straight from Settings → Plugins. Code plugins can bring their own widget UI (in a locked-down frame) and buttons such as *Pause Pi-hole for 5 minutes*, which only the admin can press. Trusted plugins (Pulse) are compiled into CasaDash and run at full speed. See [docs/plugins.md](docs/plugins.md), and [how to check a plugin before you trust it](docs/plugin-review.md).
+- **Pulse and Pi-hole.** Everything your [Pulse](https://github.com/rcourtman/Pulse) instance monitors (Proxmox nodes, VMs and LXCs, Docker hosts and containers, storage, PBS) plus its active alerts, read with a read-only API token; and Pi-hole v6 stats with pause/resume buttons. Both are Native plugins, compiled into CasaDash: install them in **Settings → Plugins**, no download needed.
+- **Plugins.** CasaDash ships with none switched on; add what you need in **Settings → Plugins**. They come from the [casadash-plugins](https://github.com/robogrikis/casadash-plugins) repository: Jellyfin, Radarr and Sonarr queues, Overseerr/Jellyseerr requests, Immich, SABnzbd, RSS/Atom feeds, GitHub releases, Pulse and Pi-hole. There are three kinds, and the list says which is which: **Light** (no code, just settings and a template; the safest and lightest), **Sandboxed** (code in a WebAssembly sandbox; safe even from strangers, but each uses some memory) and **Native** (compiled into CasaDash; the fastest, updates come with CasaDash, only as safe as its review). You can add other people's plugin repositories too; their plugins are marked *not verified*. Plugins can bring their own widget layout and buttons such as *Pause Pi-hole for 5 minutes*, which only the admin can press. See [docs/plugins.md](docs/plugins.md), and [how to check a plugin before you trust it](docs/plugin-review.md).
 - **Widgets anywhere.** Widgets live in the sidebar, or put them into a group next to your apps (edit mode → *Add widget*) and resize them like tiles.
 - **Docker panel.** Containers grouped by compose stack, with start, stop and restart, on one or several Docker hosts. Optional links to the web UI that manages each host or stack (Dockge, Portainer, ...). Running containers that aren't on the dashboard are suggested as new apps, and `homepage.*` labels are understood.
 - **Homepage import.** Load `services.yaml` and `bookmarks.yaml` in one click. JSON backup and restore.
@@ -31,7 +31,7 @@ A fast homelab dashboard you set up **entirely from the browser**.
 2. Open `http://<lxc-ip>:3000` and set the admin password. Visitors can still view the dashboard without it.
 3. Go to **Settings → Import / Backup** and pick your homepage `services.yaml` and `bookmarks.yaml`.
 4. Go to **Settings → Docker**, add `http://casadash-agent:9380` with the token from `.env`. Optionally set a **Manager URL**, e.g. `https://dockge.lan/compose/{stack}` for Dockge. For Docker on other machines see [Docker hosts](#docker-hosts-the-casadash-agent).
-5. Go to **Settings → Plugins → Pulse → Add widget** and enter the Pulse address (`http://<pulse>:7655`) and an API token that has only the `monitoring:read` scope.
+5. Go to **Settings → Plugins**, install **Pulse**, then **Add widget** and enter the Pulse address (`http://<pulse>:7655`) and an API token that has only the `monitoring:read` scope.
 
 ## Docker hosts: the CasaDash agent
 
@@ -121,7 +121,7 @@ go run ./cmd/casadash -data ./data/dev          # http://localhost:3000
 go test ./...
 ```
 
-Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,importer,plugins,builtin,agent}` (Go), `plugins/` (bundled plugins), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
+Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,importer,plugins,builtin,agent}` (Go), `plugins/` (copies of the Light plugins that shipped inside CasaDash up to 0.7, for upgrades), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
 
 ## Security notes
 
@@ -130,6 +130,7 @@ Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,impo
 - Docker agent tokens and plugin passwords or API keys stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.
 - You choose what visitors who aren't logged in can see: pages are private until you tick *Visible without login*, and any app or widget can be made private. The server enforces this; private things are never sent to a visitor's browser. Host stats have their own switch (**Settings → Widgets → Visitors**).
 - The update check on the About page asks GitHub for the latest release number only when an admin opens that page, and sends nothing about your dashboard.
+- A fresh install shows one widget: CasaDash's release notes, an RSS feed read from GitHub every 15 minutes. Delete the widget (Settings → Plugins) if you don't want that request. The plugin list asks GitHub (or the repositories you added) for the catalog only when you open it.
 
 ## Disclaimer
 

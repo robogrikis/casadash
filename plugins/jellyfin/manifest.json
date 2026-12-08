@@ -6,7 +6,7 @@
   "description": "How many movies, shows, episodes and songs your Jellyfin library has.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
-  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/jellyfin",
+  "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/jellyfin",
   "icon": "jellyfin",
   "settings": [
     {

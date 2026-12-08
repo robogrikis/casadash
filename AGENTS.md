@@ -15,9 +15,9 @@ A homelab dashboard configured entirely from the browser. One Go binary with an 
 | `internal/store` | SQLite (modernc, no CGO) |
 | `internal/agent` | Docker agent: strict allow-list reverse proxy |
 | `internal/docker` | Docker Engine API client and tile suggestions |
-| `internal/builtin` | native plugins: casadash-plugins packages compiled into CasaDash (Pulse) |
+| `internal/builtin` | native plugins: casadash-plugins packages compiled into CasaDash (Pulse, Pi-hole) |
 | `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates), the WebAssembly sandbox for code plugins (`wasm.go`) |
-| `plugins/` | bundled plugins (`<id>/manifest.json` + `README.md`), embedded in the binary |
+| `plugins/` | copies of the Light plugins that shipped inside CasaDash up to 0.7, embedded only to upgrade old installs and for the fresh-install RSS widget. The plugins themselves live in casadash-plugins |
 | `docs/plugins.md` | plugin design and manifest spec; `docs/plugin-review.md`: how users check a plugin |
 | `internal/diag` | diagnostics report helpers: recent log lines, redaction of addresses and secrets |
 | `internal/health`, `hoststats`, `importer` | health pings, `/proc` stats, homepage YAML import |
@@ -52,13 +52,14 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 **Security model**
 - Every state-changing request needs a login and the `X-CasaDash: 1` header (CSRF guard). Keep it that way for new endpoints.
 - Visitors (not logged in) get only what `viewFor` in `internal/api/pages.go` allows: public pages, apps that aren't private, and widgets that aren't private and are shown on a public page. Every public endpoint that returns dashboard data (state, health, widget data and UI, host stats) must filter through it; keep `TestVisitorSeesOnlyPublic` passing. New pages start private.
-- The only outgoing request CasaDash makes on its own initiative besides health checks and plugins is the release check on the About page (admin only, when opened, at most every 12 hours). Don't add telemetry or other phone-home calls.
+- The only outgoing requests CasaDash makes on its own initiative besides health checks and plugins are the release check on the About page (admin only, when opened, at most every 12 hours) and the plugin catalogs (admin only, when the plugin list is opened, cached 10 minutes). The fresh-install RSS widget is an ordinary plugin widget the user can delete. Don't add telemetry or other phone-home calls.
 - Uploads are type-sniffed from their content, never trusted by name. Videos are accepted only as wallpapers.
 - Plugins run on the server only. A plugin may contact only its `permissions.hosts` and hosts the user typed into its `url` settings (also after redirects); secret settings are masked, never sent to browsers, and stripped from backups; rendered links must be http(s). Keep these guarantees, with tests, when changing `internal/plugins` or `internal/api/plugins.go`.
 - Code plugins (WebAssembly) run in wazero with no file system, environment or network of their own, capped memory and time, at most 16 fetches per run, secret values scrubbed from output and logs, and a SHA-256 check of the downloaded module. Don't add host functions casually: each one is new reach for untrusted code. The ABI is documented in `docs/plugins.md`; change it only with a new ABI version.
 - Native plugins (`internal/builtin`) run without the sandbox, so only add one after reading its code, and only from casadash-plugins at a pinned version in `go.mod`. They must use `in.Fetch`/`in.GetJSON`/`in.Log` so their requests and logs still go through CasaDash's host rules and secret scrubbing. Never let anything downloaded run natively: `Manifest.Native` is never read from JSON.
 - A plugin's own UI (`ui.html`) is served with a strict CSP (`sandbox allow-scripts`, no network, no external files) and shown in an `<iframe sandbox="allow-scripts">`. The parent page accepts only the `casadash:*` messages in `docs/plugins.md`: links must be http(s), actions must be declared in the manifest. Never add `allow-same-origin` or loosen the CSP. Plugin actions are admin-only, need the CSRF header, and the UI always asks for confirmation first.
-- New bundled plugins go in `plugins/<id>/` with a README that explains setup in plain words. Update the spec in `docs/plugins.md` when the manifest format changes.
+- New plugins go in the casadash-plugins repository (`plugins/<id>/`), with a README that explains setup in plain words; CasaDash ships with none installed. Only native ones touch this repository (`internal/builtin`, pinned in `go.mod`). Plugins from other repositories or links are "not verified" and the UI must ask before installing them; never let another repository offer native code. Update the spec in `docs/plugins.md` when the manifest or catalog format changes.
+- Light plugin actions send only their declared `request`, built from settings (never fetched data), to allowed hosts. Widget actions are rate-limited per widget (`actionsPerMinute`); keep the limit and its test.
 - The Docker agent allows exactly: `GET /_ping`, `GET /containers/json`, `POST /containers/{id}/start|stop|restart`. Don't widen it casually: anything that can create, exec, mount or delete is root on the host. Any change needs tests proving that denied calls never reach Docker.
 - The systemd units are sandboxed. Don't loosen them without a reason written in a comment.
 - Scripts that run as root must stay readable, show what they will do, and ask before destructive steps.

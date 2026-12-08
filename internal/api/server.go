@@ -54,12 +54,16 @@ type Server struct {
 
 	icons iconCache
 
-	catalog []plugins.Package // bundled plugins
-	plugEng *plugins.Engine
-	codeDir string // .wasm files of installed code plugins, by checksum
+	natives     []plugins.Package // compiled into CasaDash
+	legacy      []plugins.Package // Light plugins that shipped inside CasaDash up to 0.7
+	starter     bool              // fresh install: add the release notes feed
+	plugEng     *plugins.Engine
+	actionLimit rateLimit // widget actions per minute
+	codeDir     string    // .wasm files of installed code plugins, by checksum
 
-	catalogURL    string
-	pluginCatalog catalogCache
+	catalogURL string
+	catalogMu  sync.Mutex
+	catalogs   map[string]*catalogCache // by catalog URL
 
 	// for the diagnostics report
 	version string
@@ -83,6 +87,9 @@ type Options struct {
 	SecureCookie bool
 	Version      string
 	Logs         LogSource // optional
+	// Starter: on a fresh install, add one RSS widget with CasaDash's
+	// release notes (the command sets it; tests leave it off).
+	Starter bool
 }
 
 func New(o Options) (*Server, error) {
@@ -94,7 +101,7 @@ func New(o Options) (*Server, error) {
 	if err := os.MkdirAll(code, 0o755); err != nil {
 		return nil, err
 	}
-	catalog, err := plugins.LoadCatalog(bundled.FS)
+	legacy, err := plugins.LoadCatalog(bundled.FS)
 	if err != nil {
 		return nil, fmt.Errorf("bundled plugins: %w", err)
 	}
@@ -102,11 +109,10 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalog = append(catalog, natives...)
 	s := &Server{
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
-		secure: o.SecureCookie, docker: map[string]*docker.Client{},
-		catalog: catalog, codeDir: code, catalogURL: pluginCatalogURL,
+		secure: o.SecureCookie, docker: map[string]*docker.Client{}, catalogs: map[string]*catalogCache{},
+		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
 		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
@@ -147,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	a("PUT /api/tiles/{id}/size", s.handleTileSize)
 	a("POST /api/widgets/plugin/{id}/action", s.handleWidgetAction)
 	a("GET /api/plugins/catalog", s.handlePluginCatalog)
+	a("PUT /api/plugins/repos", s.handlePluginRepos)
 	a("PUT /api/order", s.handleOrder)
 	a("POST /api/upload", s.handleUpload)
 	a("POST /api/import/homepage", s.handleImportHomepage)

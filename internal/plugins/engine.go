@@ -258,17 +258,7 @@ func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) 
 	} else if req.Header.Get("Accept") == "" {
 		req.Header.Set("Accept", "application/json")
 	}
-	client := *e.client
-	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many redirects")
-		}
-		if !allowed[strings.ToLower(r.URL.Host)] && !allowed[strings.ToLower(r.URL.Hostname())] {
-			return fmt.Errorf("redirect to %s is not allowed for this plugin", r.URL.Host)
-		}
-		return nil
-	}
-	resp, err := client.Do(req)
+	resp, err := e.restricted(allowed).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch failed: %w", unwrapURLErr(err))
 	}
@@ -293,7 +283,47 @@ func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) 
 	} else if err := json.Unmarshal(body, &data); err != nil {
 		return nil, errors.New("response is not JSON")
 	}
-	return renderWidget(m, settings, data, resp.Request.URL, now), nil
+	res := renderWidget(m, settings, data, resp.Request.URL, now)
+	if m.UI != "" {
+		if res.Data, err = uiData(m, settings, data); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// restricted is the HTTP client for one plugin run: redirects may only go
+// to hosts the plugin may contact.
+func (e *Engine) restricted(allowed map[string]bool) *http.Client {
+	client := *e.client
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if !allowed[strings.ToLower(r.URL.Host)] && !allowed[strings.ToLower(r.URL.Hostname())] {
+			return fmt.Errorf("redirect to %s is not allowed for this plugin", r.URL.Host)
+		}
+		return nil
+	}
+	return &client
+}
+
+// uiData is the fetched response for a Light plugin's own UI, with secret
+// setting values scrubbed out.
+func uiData(m *Manifest, settings map[string]any, data any) (json.RawMessage, error) {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return nil, err
+	}
+	b, err = json.Marshal(newScrubber(m, settings).walk(v))
+	if err != nil || len(b) > maxData {
+		return nil, errors.New("data for the plugin's UI is larger than 1 MB")
+	}
+	return b, nil
 }
 
 // headerValue renders a header template; a header whose placeholders are all
@@ -315,22 +345,7 @@ func headerValue(tmpl string, settings map[string]any, now time.Time) (string, b
 
 // target renders and checks the fetch URL.
 func (e *Engine) target(m *Manifest, settings map[string]any, now time.Time) (*url.URL, error) {
-	raw := render(m.Fetch.URL, settings, now, nil)
-	if strings.ContainsAny(raw, " \t\r\n") {
-		return nil, errors.New("fetch URL contains spaces (check the settings)")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("fetch URL must be http(s) (check the settings)")
-	}
-	if u.User != nil {
-		return nil, errors.New("credentials in URLs are not allowed; use a secret setting")
-	}
-	allowed := allowedHosts(m, settings)
-	if !allowed[strings.ToLower(u.Host)] && !allowed[strings.ToLower(u.Hostname())] {
-		return nil, fmt.Errorf("this plugin may not contact %s", u.Host)
-	}
-	return u, nil
+	return checkTarget(render(m.Fetch.URL, settings, now, nil), allowedHosts(m, settings))
 }
 
 // allowedHosts: the manifest's permissions plus hosts the user typed into url settings.

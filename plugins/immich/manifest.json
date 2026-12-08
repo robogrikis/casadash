@@ -6,7 +6,7 @@
   "description": "Photos, videos and storage used in Immich.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
-  "homepage": "https://github.com/robogrikis/casadash/tree/main/plugins/immich",
+  "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/immich",
   "icon": "immich",
   "settings": [
     {

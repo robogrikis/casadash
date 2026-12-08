@@ -156,11 +156,15 @@ func CheckCode(m *Manifest, b []byte) error {
 
 // RunAction runs one of the plugin's declared actions (never cached).
 func (e *Engine) RunAction(ctx context.Context, m *Manifest, settings map[string]any, action string) (*Result, error) {
-	if m.Code == nil {
-		return nil, errors.New("this plugin has no actions")
-	}
-	if _, ok := m.Action(action); !ok {
+	a, ok := m.Action(action)
+	if !ok {
 		return nil, fmt.Errorf("unknown action %q", action)
+	}
+	if m.Code == nil {
+		if a.Request == nil {
+			return nil, errors.New("this plugin has no actions")
+		}
+		return e.runRequest(ctx, m, settings, a.Request)
 	}
 	if m.Native {
 		return e.runNative(ctx, m, settings, action)
