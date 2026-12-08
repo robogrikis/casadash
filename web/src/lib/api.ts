@@ -13,10 +13,24 @@ export interface Tile {
   size?: string
   /** set when this grid item shows a widget: "host" or "plugin:<id>" */
   widget?: string
+  /** shown only to the logged-in admin */
+  private?: boolean
+}
+
+/** A dashboard page; the first one is the home page. */
+export interface Page {
+  id: number
+  name: string
+  position: number
+  /** visible to visitors who are not logged in */
+  public: boolean
+  /** show the side column of widgets */
+  sidebar: boolean
 }
 
 export interface Group {
   id: number
+  pageId: number
   name: string
   position: number
   tiles: Tile[]
@@ -57,9 +71,14 @@ export interface DockerEndpoint {
 }
 
 export interface AppState {
+  pages: Page[]
   groups: Group[]
   settings: Settings
   widgets: WidgetSummary[]
+  /** widgets placed in a group (on any page), so not in the side column */
+  placed: string[]
+  /** the host stats widget may be shown to this visitor */
+  hostVisible: boolean
   authed: boolean
   needsSetup: boolean
   dockerEndpoints: { id: string; name: string }[]
@@ -196,6 +215,7 @@ export interface PluginWidget {
   plugin: string
   title: string
   enabled: boolean
+  private?: boolean
   settings: Record<string, unknown>
 }
 
@@ -222,6 +242,27 @@ export interface WidgetSummary {
   ui?: boolean
   /** only sent to logged-in admins */
   actions?: PluginAction[]
+  private?: boolean
+}
+
+export interface AboutInfo {
+  version: string
+  go: string
+  os: string
+  started: string
+  latest: { version: string; url: string; published: string } | null
+  checked: string
+  checkError: string
+  newer: boolean
+  repo: string
+  releases: string
+  pluginsRepo: string
+  issues: string
+  docs: string
+  review: string
+  credits: string
+  license: string
+  plugins: { id: string; name: string; version: string; kind: string }[]
 }
 
 export interface WidgetResult {

@@ -68,7 +68,36 @@ type Engine struct {
 	mu       sync.Mutex
 	cache    map[string]cached
 	inflight map[string]*flight
+	stats    map[string]*RunStats
 	wasm     wasmRuntime
+}
+
+// RunStats describes the runs of one widget since CasaDash started, for
+// the diagnostics report.
+type RunStats struct {
+	Runs        int       `json:"runs"`
+	Errors      int       `json:"errors"`
+	FailsInRow  int       `json:"failsInRow"`
+	LastRun     time.Time `json:"lastRun"`
+	LastMs      int64     `json:"lastMs"`
+	AvgMs       int64     `json:"avgMs"`
+	MaxMs       int64     `json:"maxMs"`
+	LastError   string    `json:"lastError,omitempty"`
+	OutputBytes int       `json:"outputBytes"` // size of the last result
+	NextRun     time.Time `json:"nextRun"`
+
+	totalMs int64
+}
+
+// Stats returns a copy of the run statistics, by widget (cache key).
+func (e *Engine) Stats() map[string]RunStats {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(map[string]RunStats, len(e.stats))
+	for k, v := range e.stats {
+		out[k] = *v
+	}
+	return out
 }
 
 type cached struct {
@@ -94,7 +123,7 @@ const (
 
 func NewEngine(userAgent string) *Engine {
 	return &Engine{UserAgent: userAgent, Now: time.Now, client: &http.Client{Timeout: fetchTimeout},
-		cache: map[string]cached{}, inflight: map[string]*flight{}}
+		cache: map[string]cached{}, inflight: map[string]*flight{}, stats: map[string]*RunStats{}}
 }
 
 // Get returns the widget result, from cache while it is fresh. Only one run
@@ -125,7 +154,9 @@ func (e *Engine) Get(ctx context.Context, cacheKey string, m *Manifest, settings
 	e.mu.Unlock()
 
 	// finish the run even if this caller goes away: others wait for it
+	start := time.Now()
 	res, err := e.Run(context.WithoutCancel(ctx), m, settings)
+	took := time.Since(start)
 	ttl, _ := m.Every()
 	fails := 0
 	if err != nil {
@@ -139,13 +170,40 @@ func (e *Engine) Get(ctx context.Context, cacheKey string, m *Manifest, settings
 			ttl = errRetryMax
 		}
 	}
+	size := 0
+	if b, err := json.Marshal(res); err == nil {
+		size = len(b)
+	}
 	e.mu.Lock()
 	e.cache[key] = cached{res: res, at: e.Now(), ttl: ttl, fails: fails}
+	e.record(cacheKey, took, res.Error, size, fails, e.Now().Add(ttl))
 	delete(e.inflight, key)
 	e.mu.Unlock()
 	f.res = res
 	close(f.done)
 	return res
+}
+
+func (e *Engine) record(widget string, took time.Duration, errText string, size, fails int, next time.Time) {
+	st := e.stats[widget]
+	if st == nil {
+		st = &RunStats{}
+		e.stats[widget] = st
+	}
+	ms := took.Milliseconds()
+	st.Runs++
+	st.totalMs += ms
+	st.AvgMs = st.totalMs / int64(st.Runs)
+	st.MaxMs = max(st.MaxMs, ms)
+	st.LastMs = ms
+	st.LastRun = e.Now()
+	st.OutputBytes = size
+	st.FailsInRow = fails
+	st.NextRun = next
+	if errText != "" {
+		st.Errors++
+		st.LastError = errText
+	}
 }
 
 // Forget drops the cached results of one widget, or all with "".

@@ -22,6 +22,9 @@ import (
 type pluginState struct {
 	Installed []installedPlugin `json:"installed"`
 	Widgets   []pluginWidget    `json:"widgets"`
+	// PrivacySet: widgets have their own Private flag (CasaDash 0.7); before,
+	// one switch (settings.widgets.public) hid all widgets from visitors.
+	PrivacySet bool `json:"privacySet,omitempty"`
 }
 
 type installedPlugin struct {
@@ -40,6 +43,7 @@ type pluginWidget struct {
 	Plugin   string         `json:"plugin"`
 	Title    string         `json:"title"`
 	Enabled  bool           `json:"enabled"`
+	Private  bool           `json:"private,omitempty"` // shown only to the logged-in admin
 	Settings map[string]any `json:"settings"`
 }
 
@@ -396,6 +400,7 @@ type widgetBody struct {
 	Plugin   string         `json:"plugin"`
 	Title    string         `json:"title"`
 	Enabled  *bool          `json:"enabled"`
+	Private  *bool          `json:"private"`
 	Settings map[string]any `json:"settings"`
 }
 
@@ -423,6 +428,9 @@ func (s *Server) handleWidgetCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wd := pluginWidget{ID: newWidgetID(), Plugin: m.ID, Title: clip(body.Title, 60), Enabled: true, Settings: clean}
+	if body.Private != nil {
+		wd.Private = *body.Private
+	}
 	ps.Widgets = append(ps.Widgets, wd)
 	if err := s.savePlugins(r.Context(), ps); err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
@@ -461,6 +469,9 @@ func (s *Server) handleWidgetUpdate(w http.ResponseWriter, r *http.Request) {
 		wd.Title = clip(body.Title, 60)
 		if body.Enabled != nil {
 			wd.Enabled = *body.Enabled
+		}
+		if body.Private != nil {
+			wd.Private = *body.Private
 		}
 		if err := s.savePlugins(r.Context(), ps); err != nil {
 			httpErr(w, http.StatusInternalServerError, err.Error())
@@ -580,23 +591,20 @@ type widgetSummary struct {
 	// UI: the plugin draws its own widget (sandboxed iframe).
 	UI      bool             `json:"ui,omitempty"`
 	Actions []plugins.Action `json:"actions,omitempty"`
+	Private bool             `json:"private,omitempty"`
 }
 
-func (s *Server) visibleWidgets(ctx context.Context, st Settings, authed bool) []widgetSummary {
+func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSummary {
 	out := []widgetSummary{}
-	if !st.Widgets.Public && !authed {
-		return out
-	}
-	ps := s.loadPlugins(ctx)
 	for _, wd := range ps.Widgets {
-		if !wd.Enabled {
+		if !wd.Enabled || !v.widget("plugin:"+wd.ID) {
 			continue
 		}
 		m := s.manifestFor(ps, wd.Plugin)
 		if m == nil || m.Widget == nil {
 			continue
 		}
-		ws := widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type}
+		ws := widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type, Private: wd.Private}
 		if p := s.pluginPkg(ps, wd.Plugin); p != nil && p.UI != "" {
 			ws.UI = true
 		}
@@ -610,13 +618,13 @@ func (s *Server) visibleWidgets(ctx context.Context, st Settings, authed bool) [
 
 // visibleWidget finds an enabled widget the caller may see.
 func (s *Server) visibleWidget(r *http.Request) (pluginWidget, *plugins.Package, bool) {
-	st := s.loadSettings(r.Context())
-	if !st.Widgets.Public && !s.isAuthed(r) {
+	id := r.PathValue("id")
+	if !s.visitorView(r).widget("plugin:" + id) {
 		return pluginWidget{}, nil, false
 	}
 	ps := s.loadPlugins(r.Context())
 	for _, wd := range ps.Widgets {
-		if wd.ID == r.PathValue("id") && wd.Enabled {
+		if wd.ID == id && wd.Enabled {
 			if p := s.pluginPkg(ps, wd.Plugin); p != nil {
 				return wd, p, true
 			}
@@ -679,25 +687,12 @@ func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
-	st := s.loadSettings(r.Context())
-	if !st.Widgets.Public && !s.isAuthed(r) {
+	wd, p, ok := s.visibleWidget(r)
+	if !ok || p.Manifest == nil {
 		httpErr(w, http.StatusNotFound, "widget not found")
 		return
 	}
-	ps := s.loadPlugins(r.Context())
-	id := r.PathValue("id")
-	for _, wd := range ps.Widgets {
-		if wd.ID != id || !wd.Enabled {
-			continue
-		}
-		m := s.manifestFor(ps, wd.Plugin)
-		if m == nil {
-			break
-		}
-		writeJSON(w, http.StatusOK, s.plugEng.Get(r.Context(), wd.ID, m, wd.Settings))
-		return
-	}
-	httpErr(w, http.StatusNotFound, "widget not found")
+	writeJSON(w, http.StatusOK, s.plugEng.Get(r.Context(), wd.ID, p.Manifest, wd.Settings))
 }
 
 func clip(s string, n int) string {
@@ -710,7 +705,7 @@ func clip(s string, n int) string {
 
 // stripSecrets removes secret settings (for backups).
 func (s *Server) stripSecrets(ps pluginState) pluginState {
-	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets))}
+	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets)), PrivacySet: ps.PrivacySet}
 	for i, wd := range ps.Widgets {
 		m := s.manifestFor(ps, wd.Plugin)
 		clean := map[string]any{}

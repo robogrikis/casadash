@@ -19,6 +19,7 @@ A homelab dashboard configured entirely from the browser. One Go binary with an 
 | `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates), the WebAssembly sandbox for code plugins (`wasm.go`) |
 | `plugins/` | bundled plugins (`<id>/manifest.json` + `README.md`), embedded in the binary |
 | `docs/plugins.md` | plugin design and manifest spec; `docs/plugin-review.md`: how users check a plugin |
+| `internal/diag` | diagnostics report helpers: recent log lines, redaction of addresses and secrets |
 | `internal/health`, `hoststats`, `importer` | health pings, `/proc` stats, homepage YAML import |
 | `internal/webui/dist` | built UI, embedded (only `.gitkeep` is committed) |
 | `web/` | Svelte 5 (runes) + Vite + TypeScript |
@@ -45,11 +46,13 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 - Never put real hostnames, public IPs, tokens or personal details in code, tests, fixtures, docs or commit messages. Use placeholders such as `192.168.1.x`, `example.com` and `0123456789abcdef-test`.
 
 **Secrets**
-- Tokens (Docker agent, plugin secret settings) stay on the server. The admin API returns them masked (`tokenMask`), `normalize()` keeps the stored value when the mask comes back, `public()` strips them, and backups leave them out. Follow the same pattern for any new secret, and add a test.
+- Tokens (Docker agent, plugin secret settings) stay on the server. The admin API returns them masked (`tokenMask`), `normalize()` keeps the stored value when the mask comes back, `public()` strips them, and backups leave them out. Follow the same pattern for any new secret, and add a test. The diagnostics report (`internal/api/diagnostics.go`) must also stay free of them: register new secrets and user-typed addresses with its redactor, and keep `TestDiagnosticsHidesPrivateData` passing.
 - Never pass secrets on a command line (they show in `ps`). Use environment files with mode 0600 or stdin.
 
 **Security model**
 - Every state-changing request needs a login and the `X-CasaDash: 1` header (CSRF guard). Keep it that way for new endpoints.
+- Visitors (not logged in) get only what `viewFor` in `internal/api/pages.go` allows: public pages, apps that aren't private, and widgets that aren't private and are shown on a public page. Every public endpoint that returns dashboard data (state, health, widget data and UI, host stats) must filter through it; keep `TestVisitorSeesOnlyPublic` passing. New pages start private.
+- The only outgoing request CasaDash makes on its own initiative besides health checks and plugins is the release check on the About page (admin only, when opened, at most every 12 hours). Don't add telemetry or other phone-home calls.
 - Uploads are type-sniffed from their content, never trusted by name. Videos are accepted only as wallpapers.
 - Plugins run on the server only. A plugin may contact only its `permissions.hosts` and hosts the user typed into its `url` settings (also after redirects); secret settings are masked, never sent to browsers, and stripped from backups; rendered links must be http(s). Keep these guarantees, with tests, when changing `internal/plugins` or `internal/api/plugins.go`.
 - Code plugins (WebAssembly) run in wazero with no file system, environment or network of their own, capped memory and time, at most 16 fetches per run, secret values scrubbed from output and logs, and a SHA-256 check of the downloaded module. Don't add host functions casually: each one is new reach for untrusted code. The ABI is documented in `docs/plugins.md`; change it only with a new ABI version.

@@ -44,7 +44,7 @@ func TestBuiltinPulseMigration(t *testing.T) {
 	if err := s.store.SetJSON(ctx, "settings", st); err != nil {
 		t.Fatal(err)
 	}
-	g, _ := s.store.CreateGroup(ctx, "Infra")
+	g, _ := s.store.CreateGroup(ctx, 1, "Infra")
 	if _, err := s.store.CreateTile(ctx, store.Tile{GroupID: g.ID, Widget: "pulse", Size: "2x2"}); err != nil {
 		t.Fatal(err)
 	}

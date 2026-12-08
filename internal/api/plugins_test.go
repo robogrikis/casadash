@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/robogrikis/casadash/internal/health"
 	"github.com/robogrikis/casadash/internal/store"
 )
 
@@ -21,7 +23,8 @@ func testServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	s, err := New(Options{Store: st, DataDir: dir, Version: "test"})
+	pinger := health.New(func(context.Context) ([]health.Target, error) { return nil, nil }, time.Minute)
+	s, err := New(Options{Store: st, Pinger: pinger, DataDir: dir, Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,18 +106,22 @@ func TestPluginLifecycle(t *testing.T) {
 	if code != 200 || data["title"] != "Test feed" || len(data["items"].([]any)) != 1 {
 		t.Errorf("widget data: %d %v", code, data)
 	}
-	if w := s.visibleWidgets(context.Background(), s.loadSettings(context.Background()), false); len(w) != 2 {
-		t.Errorf("visible widgets: %v", w)
+	visible := func() int {
+		_, st := call(t, s.handleState, "GET", "/", nil)
+		return len(st["widgets"].([]any))
 	}
-	// visitors see nothing when stats are private
-	st := s.loadSettings(context.Background())
-	st.Widgets.Public = false
-	_ = s.store.SetJSON(context.Background(), "settings", st)
+	if n := visible(); n != 2 { // in the side column of the public Home page
+		t.Errorf("visible widgets: %d", n)
+	}
+	// a private widget is hidden from visitors
+	if code, _ := call(t, s.handleWidgetUpdate, "PUT", "/", map[string]any{"title": "Feed", "private": true}, "id", rssID); code != 200 {
+		t.Fatalf("make private: %d", code)
+	}
 	if code, _ := call(t, s.handleWidgetData, "GET", "/", nil, "id", rssID); code != 404 {
 		t.Errorf("private widget served to visitor: %d", code)
 	}
-	if w := s.visibleWidgets(context.Background(), st, false); len(w) != 0 {
-		t.Errorf("private widgets listed: %v", w)
+	if n := visible(); n != 1 {
+		t.Errorf("private widget listed: %d", n)
 	}
 
 	// backup has no secrets

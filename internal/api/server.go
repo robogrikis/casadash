@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,19 @@ type Server struct {
 
 	catalogURL    string
 	pluginCatalog catalogCache
+
+	// for the diagnostics report
+	version string
+	dataDir string
+	started time.Time
+	logs    LogSource
+
+	releaseURL string // GitHub API for the latest release (About page)
+	releases   releaseCache
 }
+
+// LogSource gives the most recent log lines (see diag.Ring).
+type LogSource interface{ Lines() []string }
 
 type Options struct {
 	Store        *store.Store
@@ -69,6 +82,7 @@ type Options struct {
 	Web          fs.FS
 	SecureCookie bool
 	Version      string
+	Logs         LogSource // optional
 }
 
 func New(o Options) (*Server, error) {
@@ -93,6 +107,7 @@ func New(o Options) (*Server, error) {
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{},
 		catalog: catalog, codeDir: code, catalogURL: pluginCatalogURL,
+		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -135,7 +150,14 @@ func (s *Server) Handler() http.Handler {
 	a("PUT /api/order", s.handleOrder)
 	a("POST /api/upload", s.handleUpload)
 	a("POST /api/import/homepage", s.handleImportHomepage)
+	a("POST /api/pages", s.handleCreatePage)
+	a("PUT /api/pages/order", s.handlePageOrder)
+	a("PUT /api/pages/{id}", s.handleUpdatePage)
+	a("DELETE /api/pages/{id}", s.handleDeletePage)
+	a("POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
 	a("GET /api/export", s.handleExport)
+	a("GET /api/diagnostics", s.handleDiagnostics)
+	a("GET /api/about", s.handleAbout)
 	a("POST /api/import/backup", s.handleImportBackup)
 	a("GET /api/docker", s.handleDockerList)
 	a("POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
@@ -326,19 +348,60 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 // ---------- state & settings ----------
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
-	groups, err := s.store.Layout(r.Context())
+	ctx := r.Context()
+	groups, err := s.store.Layout(ctx)
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	st := s.loadSettings(r.Context())
+	pages, err := s.store.Pages(ctx)
+	if err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	st := s.loadSettings(ctx)
 	authed := s.isAuthed(r)
+	ps := s.loadPlugins(ctx)
+	v := s.viewFor(ctx, authed, st, ps, pages, groups)
+
+	// visitors get only what they may see
+	visPages := []store.Page{}
+	for _, p := range pages {
+		if v.page(p.ID) {
+			visPages = append(visPages, p)
+		}
+	}
+	visGroups := []store.Group{}
+	for _, g := range groups {
+		if !v.page(g.PageID) {
+			continue
+		}
+		tiles := []store.Tile{}
+		for _, t := range g.Tiles {
+			if v.tile(t.ID) {
+				tiles = append(tiles, t)
+			}
+		}
+		g.Tiles = tiles
+		visGroups = append(visGroups, g)
+	}
+	widgets := s.visibleWidgets(ps, v, authed)
+	placed := []string{}
+	for ref := range v.placed {
+		if v.widget(ref) {
+			placed = append(placed, ref)
+		}
+	}
+	sort.Strings(placed)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"groups":     groups,
-		"settings":   st.public(),
-		"widgets":    s.visibleWidgets(r.Context(), st, authed),
-		"authed":     authed,
-		"needsSetup": !s.authConfigured(r.Context()),
+		"pages":       visPages,
+		"groups":      visGroups,
+		"settings":    st.public(),
+		"widgets":     widgets,
+		"placed":      placed, // widgets in a group, so not in the side column
+		"hostVisible": st.Widgets.Host && v.widget("host"),
+		"authed":      authed,
+		"needsSetup":  !s.authConfigured(r.Context()),
 		"dockerEndpoints": func() []map[string]string {
 			out := []map[string]string{}
 			for _, d := range st.Docker {
@@ -351,9 +414,12 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	res := s.pinger.Results()
+	vis := s.visitorView(r)
 	out := make(map[string]health.Result, len(res))
 	for id, v := range res {
-		out[strconv.FormatInt(id, 10)] = v
+		if vis.tile(id) {
+			out[strconv.FormatInt(id, 10)] = v
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -383,12 +449,20 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 // ---------- groups & tiles ----------
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Name string }
+	var body struct {
+		Name   string `json:"name"`
+		PageID int64  `json:"pageId"`
+	}
 	if err := readJSON(r, &body); err != nil || strings.TrimSpace(body.Name) == "" {
 		httpErr(w, http.StatusBadRequest, "name required")
 		return
 	}
-	g, err := s.store.CreateGroup(r.Context(), strings.TrimSpace(body.Name))
+	pageID, ok := s.pageOrHome(r.Context(), body.PageID)
+	if !ok {
+		httpErr(w, http.StatusBadRequest, "page not found")
+		return
+	}
+	g, err := s.store.CreateGroup(r.Context(), pageID, strings.TrimSpace(body.Name))
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -678,6 +752,7 @@ func (s *Server) handleImportHomepage(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Services  string `json:"services"`
 		Bookmarks string `json:"bookmarks"`
+		PageID    int64  `json:"pageId"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
@@ -700,7 +775,12 @@ func (s *Server) handleImportHomepage(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = append(groups, g...)
 	}
-	added, err := s.store.AppendGroups(r.Context(), groups)
+	pageID, ok := s.pageOrHome(r.Context(), body.PageID)
+	if !ok {
+		httpErr(w, http.StatusBadRequest, "page not found")
+		return
+	}
+	added, err := s.store.AppendGroups(r.Context(), pageID, groups)
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -712,6 +792,7 @@ func (s *Server) handleImportHomepage(w http.ResponseWriter, r *http.Request) {
 type backup struct {
 	Version  int           `json:"version"`
 	Exported time.Time     `json:"exported"`
+	Pages    []store.Page  `json:"pages,omitempty"` // CasaDash 0.7 and newer
 	Groups   []store.Group `json:"groups"`
 	Settings Settings      `json:"settings"`
 	Plugins  *pluginState  `json:"plugins,omitempty"` // without secrets
@@ -730,7 +811,12 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="casadash-%s.json"`, time.Now().Format("2006-01-02")))
 	ps := s.stripSecrets(s.loadPlugins(r.Context()))
-	writeJSON(w, http.StatusOK, backup{Version: 1, Exported: time.Now(), Groups: groups, Settings: st, Plugins: &ps})
+	pages, err := s.store.Pages(r.Context())
+	if err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, backup{Version: 1, Exported: time.Now(), Pages: pages, Groups: groups, Settings: st, Plugins: &ps})
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
@@ -748,7 +834,12 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := s.store.ReplaceLayout(r.Context(), b.Groups); err != nil {
+	for i := range b.Pages {
+		if b.Pages[i].Name = clip(b.Pages[i].Name, 40); b.Pages[i].Name == "" {
+			b.Pages[i].Name = "Page"
+		}
+	}
+	if err := s.store.ReplaceLayout(r.Context(), b.Pages, b.Groups); err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

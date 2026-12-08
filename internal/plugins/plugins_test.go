@@ -379,6 +379,13 @@ func TestGetBacksOffOnErrors(t *testing.T) {
 		}
 		clock = clock.Add(time.Second)
 	}
+	st, ok := e.Stats()["w1"]
+	if !ok || st.Runs != 6 || st.Errors != 6 || st.FailsInRow != 6 || st.LastError == "" || st.OutputBytes == 0 {
+		t.Fatalf("stats: %+v", st)
+	}
+	if !st.NextRun.Equal(st.LastRun.Add(5 * time.Minute)) {
+		t.Fatalf("next run %v, last %v", st.NextRun, st.LastRun)
+	}
 }
 
 func TestTooSlowError(t *testing.T) {

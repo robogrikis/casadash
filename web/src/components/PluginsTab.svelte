@@ -15,7 +15,7 @@
   let busy = $state(false)
 
   // inline widget editor
-  let edit = $state<{ id: string; plugin: PluginManifest; title: string; values: Record<string, unknown> } | null>(null)
+  let edit = $state<{ id: string; plugin: PluginManifest; title: string; visible: boolean; values: Record<string, unknown> } | null>(null)
   let preview = $state<WidgetResult | null>(null)
   let previewErr = $state('')
 
@@ -88,7 +88,7 @@
   function newWidget(m: PluginManifest) {
     const values: Record<string, unknown> = {}
     for (const f of m.settings ?? []) values[f.key] = f.default ?? (f.type === 'bool' ? false : '')
-    edit = { id: '', plugin: m, title: '', values }
+    edit = { id: '', plugin: m, title: '', visible: true, values }
     preview = null
     previewErr = ''
   }
@@ -97,7 +97,7 @@
     if (!m) return
     const values: Record<string, unknown> = {}
     for (const f of m.settings ?? []) values[f.key] = w.settings[f.key] ?? (f.type === 'bool' ? false : '')
-    edit = { id: w.id, plugin: m, title: w.title, values }
+    edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values }
     preview = null
     previewErr = ''
   }
@@ -109,7 +109,7 @@
       if (v === '' || v === null || v === undefined) continue
       settings[f.key] = f.type === 'number' ? Number(v) : v
     }
-    return { plugin: edit.plugin.id, title: edit.title.trim(), settings }
+    return { plugin: edit.plugin.id, title: edit.title.trim(), private: !edit.visible, settings }
   }
   async function test() {
     if (!edit) return
@@ -152,6 +152,9 @@
   <button class="btn small" onclick={() => (edit = null)}>← Back to plugins</button>
   <h4>{edit.id ? 'Edit' : 'New'} {m.name} widget</h4>
   <label class="field"><span>Title (optional)</span><input type="text" maxlength="60" bind:value={edit.title} placeholder="Defaults to what the plugin provides" /></label>
+  <label class="check" title="When off, only you (logged in) see this widget">
+    <input type="checkbox" bind:checked={edit.visible} /> Visible without login <span class="muted small">(on pages that are visible without login)</span>
+  </label>
   {#each m.settings ?? [] as f (f.key)}
     {#if f.type === 'bool'}
       <label class="check"><input type="checkbox" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
@@ -236,6 +239,7 @@
           <div class="wrow">
             <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
             <span class="wt">{w.title || (w.settings.url as string) || (w.settings.repo as string) || m.name}</span>
+            {#if w.private}<span class="muted" title="Only you (logged in) see this widget"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
             <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
             <button class="icon-btn" title="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>

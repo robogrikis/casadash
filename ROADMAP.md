@@ -29,7 +29,8 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] **Phase 3, code plugins:** sandboxed WebAssembly (wazero), Go SDK and template in [casadash-plugins](https://github.com/robogrikis/casadash-plugins), Pulse and Pi-hole v6 as code plugins.
 - [x] **Phase 4, custom UI and actions:** plugin UI in sandboxed iframes, plugin actions the admin confirms (Pi-hole: pause/resume), browse the casadash-plugins catalog inside CasaDash.
 - [x] **Phase 5, native plugins:** trusted plugins compiled into CasaDash from the same source as their WebAssembly build; Pulse is the first and replaces the old built-in widget (settings move over automatically). A [guide for checking a plugin](docs/plugin-review.md), with a prompt for AI review.
-- [ ] Diagnostics export: run times, sizes and errors per plugin, system info, secrets and addresses left out, to attach to a bug report.
+- [x] About page with versions, links and a gentle update check (v0.7).
+- [x] Diagnostics export (Settings → Import / Backup): run times, sizes and errors per plugin, system and memory info, health checks and recent log lines, with names, addresses and secrets left out, to attach to a bug report.
 
 ### 2. AI and MCP
 
@@ -41,7 +42,8 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 
 - API tokens for automation (needed by the MCP server)
 - SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
-- several pages or dashboards, and per-group layouts (list or compact)
+- [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
+- per-group layouts (list or compact)
 - uptime history and response-time sparklines on tiles
 - down/up notifications (ntfy, Gotify, Discord)
 - direct Proxmox API support as an alternative to Pulse

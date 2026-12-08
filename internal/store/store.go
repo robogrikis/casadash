@@ -16,8 +16,19 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+// Page is one dashboard page: its own groups and apps. The first page is
+// the home page; there is always at least one.
+type Page struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Position int    `json:"position"`
+	Public   bool   `json:"public"`  // visible to visitors who are not logged in
+	Sidebar  bool   `json:"sidebar"` // show the side column of widgets
+}
+
 type Group struct {
 	ID       int64  `json:"id"`
+	PageID   int64  `json:"pageId"`
 	Name     string `json:"name"`
 	Position int    `json:"position"`
 	Tiles    []Tile `json:"tiles"`
@@ -39,6 +50,8 @@ type Tile struct {
 	// Widget, when set, makes this grid item a widget instead of an app:
 	// "host", "pulse" or "plugin:<widget id>".
 	Widget string `json:"widget,omitempty"`
+	// Private tiles are shown only to the logged-in admin.
+	Private bool `json:"private,omitempty"`
 }
 
 type Store struct {
@@ -64,6 +77,13 @@ CREATE TABLE IF NOT EXISTS tiles (
 	position INTEGER NOT NULL DEFAULT 0,
 	new_tab INTEGER NOT NULL DEFAULT 1,
 	ping INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS pages (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	position INTEGER NOT NULL DEFAULT 0,
+	public INTEGER NOT NULL DEFAULT 0,
+	sidebar INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS kv (
 	key TEXT PRIMARY KEY,
@@ -94,44 +114,178 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// migrate adds columns that newer versions need to databases made by older ones.
+// migrate adds what newer versions need to databases made by older ones.
 func migrate(db *sql.DB) error {
-	have := map[string]bool{}
-	rows, err := db.Query(`SELECT name FROM pragma_table_info('tiles')`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
+	for _, c := range []struct{ table, col, decl string }{
+		{"tiles", "size", "TEXT NOT NULL DEFAULT ''"},
+		{"tiles", "widget", "TEXT NOT NULL DEFAULT ''"},
+		{"tiles", "private", "INTEGER NOT NULL DEFAULT 0"},
+		{"groups", "page_id", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, c.table, c.col).Scan(&n); err != nil {
 			return err
 		}
-		have[n] = true
-	}
-	rows.Close()
-	for _, c := range []string{"size", "widget"} {
-		if !have[c] {
-			if _, err := db.Exec(`ALTER TABLE tiles ADD COLUMN ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				return fmt.Errorf("add column %s: %w", c, err)
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.col + ` ` + c.decl); err != nil {
+				return fmt.Errorf("add column %s.%s: %w", c.table, c.col, err)
 			}
 		}
 	}
-	return nil
+	// Dashboards from before pages: everything goes on a public Home page,
+	// so visitors see what they saw before.
+	var pages int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pages`).Scan(&pages); err != nil {
+		return err
+	}
+	if pages == 0 {
+		if _, err := db.Exec(`INSERT INTO pages(name, position, public, sidebar) VALUES('Home', 0, 1, 1)`); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec(`UPDATE groups SET page_id=(SELECT id FROM pages ORDER BY position, id LIMIT 1)
+		WHERE page_id NOT IN (SELECT id FROM pages)`)
+	return err
+}
+
+// ---- pages ----
+
+func (s *Store) Pages(ctx context.Context) ([]Page, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar FROM pages ORDER BY position, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Page{}
+	for rows.Next() {
+		var p Page
+		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// HomePage is the first page.
+func (s *Store) HomePage(ctx context.Context) (Page, error) {
+	var p Page
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, position, public, sidebar FROM pages ORDER BY position, id LIMIT 1`).
+		Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+func (s *Store) CreatePage(ctx context.Context, p Page) (Page, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO pages(name, public, sidebar, position) VALUES(?,?,?, COALESCE((SELECT MAX(position)+1 FROM pages), 0))`,
+		p.Name, p.Public, p.Sidebar)
+	if err != nil {
+		return Page{}, err
+	}
+	p.ID, _ = res.LastInsertId()
+	err = s.db.QueryRowContext(ctx, `SELECT position FROM pages WHERE id=?`, p.ID).Scan(&p.Position)
+	return p, err
+}
+
+func (s *Store) UpdatePage(ctx context.Context, p Page) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=? WHERE id=?`, p.Name, p.Public, p.Sidebar, p.ID))
+}
+
+// ErrLastPage is returned when deleting the only page.
+var ErrLastPage = errors.New("the last page can't be deleted")
+
+// DeletePage removes a page with its groups and apps.
+func (s *Store) DeletePage(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&n); err != nil {
+		return err
+	}
+	if n <= 1 {
+		return ErrLastPage
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM groups WHERE page_id=?`, id); err != nil {
+		return err
+	}
+	if err := affected(tx.ExecContext(ctx, `DELETE FROM pages WHERE id=?`, id)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetPageOrder puts the pages in the given order; the first is the home page.
+func (s *Store) SetPageOrder(ctx context.Context, ids []int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE pages SET position=? WHERE id=?`, i, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// DuplicatePage copies a page with its groups and apps (widgets placed on it
+// show the same widget on both pages). The copy comes right after it.
+func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, public bool) (Page, error) {
+	groups, err := s.Layout(ctx)
+	if err != nil {
+		return Page{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Page{}, err
+	}
+	defer tx.Rollback()
+	var src Page
+	if err := tx.QueryRowContext(ctx, `SELECT position, sidebar FROM pages WHERE id=?`, id).Scan(&src.Position, &src.Sidebar); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Page{}, ErrNotFound
+		}
+		return Page{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE pages SET position=position+1 WHERE position>?`, src.Position); err != nil {
+		return Page{}, err
+	}
+	p := Page{Name: name, Position: src.Position + 1, Public: public, Sidebar: src.Sidebar}
+	res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar) VALUES(?,?,?,?)`, p.Name, p.Position, p.Public, p.Sidebar)
+	if err != nil {
+		return Page{}, err
+	}
+	p.ID, _ = res.LastInsertId()
+	var copyOf []Group
+	for _, g := range groups {
+		if g.PageID == id {
+			copyOf = append(copyOf, g)
+		}
+	}
+	if err := insertGroups(ctx, tx, p.ID, copyOf, 0); err != nil {
+		return Page{}, err
+	}
+	return p, tx.Commit()
 }
 
 // ---- groups & tiles ----
 
 func (s *Store) Layout(ctx context.Context) ([]Group, error) {
 	groups := []Group{}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position FROM groups ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, page_id, name, position FROM groups ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
 	idx := map[int64]int{}
 	for rows.Next() {
 		var g Group
-		if err := rows.Scan(&g.ID, &g.Name, &g.Position); err != nil {
+		if err := rows.Scan(&g.ID, &g.PageID, &g.Name, &g.Position); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -153,7 +307,7 @@ func (s *Store) Layout(ctx context.Context) ([]Group, error) {
 }
 
 func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget
+	rows, err := s.db.QueryContext(ctx, `SELECT id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget, private
 		FROM tiles ORDER BY position, id`)
 	if err != nil {
 		return nil, err
@@ -162,7 +316,7 @@ func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
 	var out []Tile
 	for rows.Next() {
 		var t Tile
-		if err := rows.Scan(&t.ID, &t.GroupID, &t.Name, &t.URL, &t.Icon, &t.Description, &t.StatusURL, &t.Position, &t.NewTab, &t.Ping, &t.Size, &t.Widget); err != nil {
+		if err := rows.Scan(&t.ID, &t.GroupID, &t.Name, &t.URL, &t.Icon, &t.Description, &t.StatusURL, &t.Position, &t.NewTab, &t.Ping, &t.Size, &t.Widget, &t.Private); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -170,13 +324,13 @@ func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) CreateGroup(ctx context.Context, name string) (Group, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO groups(name, position) VALUES(?, COALESCE((SELECT MAX(position)+1 FROM groups), 0))`, name)
+func (s *Store) CreateGroup(ctx context.Context, pageID int64, name string) (Group, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO groups(page_id, name, position) VALUES(?, ?, COALESCE((SELECT MAX(position)+1 FROM groups), 0))`, pageID, name)
 	if err != nil {
 		return Group{}, err
 	}
 	id, _ := res.LastInsertId()
-	g := Group{ID: id, Name: name, Tiles: []Tile{}}
+	g := Group{ID: id, PageID: pageID, Name: name, Tiles: []Tile{}}
 	err = s.db.QueryRowContext(ctx, `SELECT position FROM groups WHERE id=?`, id).Scan(&g.Position)
 	return g, err
 }
@@ -190,9 +344,9 @@ func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
 }
 
 func (s *Store) CreateTile(ctx context.Context, t Tile) (Tile, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, position)
-		VALUES(?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
-		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.GroupID)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, position)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
+		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.GroupID)
 	if err != nil {
 		return Tile{}, err
 	}
@@ -202,8 +356,8 @@ func (s *Store) CreateTile(ctx context.Context, t Tile) (Tile, error) {
 }
 
 func (s *Store) UpdateTile(ctx context.Context, t Tile) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET group_id=?, name=?, url=?, icon=?, description=?, status_url=?, new_tab=?, ping=?, size=?, widget=? WHERE id=?`,
-		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET group_id=?, name=?, url=?, icon=?, description=?, status_url=?, new_tab=?, ping=?, size=?, widget=?, private=? WHERE id=?`,
+		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.ID))
 }
 
 // SetTileSize changes only the size of a tile (used by drag-to-resize).
@@ -253,24 +407,59 @@ func (s *Store) SetOrder(ctx context.Context, order LayoutOrder) error {
 	return tx.Commit()
 }
 
-// ReplaceLayout wipes groups/tiles and inserts the given ones (used by JSON restore).
-func (s *Store) ReplaceLayout(ctx context.Context, groups []Group) error {
+// ReplaceLayout wipes pages, groups and tiles and inserts the given ones
+// (used by JSON restore). Groups refer to pages by the ids in pages; with no
+// pages (backups from before pages) everything goes on a public Home page.
+func (s *Store) ReplaceLayout(ctx context.Context, pages []Page, groups []Group) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tiles; DELETE FROM groups;`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tiles; DELETE FROM groups; DELETE FROM pages;`); err != nil {
 		return err
 	}
-	if err := insertGroups(ctx, tx, groups, 0); err != nil {
-		return err
+	if len(pages) == 0 {
+		pages = []Page{{Name: "Home", Public: true, Sidebar: true}}
+	}
+	ids := map[int64]int64{}
+	var first int64
+	for i, p := range pages {
+		res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar) VALUES(?,?,?,?)`, p.Name, i, p.Public, p.Sidebar)
+		if err != nil {
+			return err
+		}
+		id, _ := res.LastInsertId()
+		ids[p.ID] = id
+		if i == 0 {
+			first = id
+		}
+	}
+	byPage := map[int64][]Group{}
+	var order []int64
+	for _, g := range groups {
+		pid, ok := ids[g.PageID]
+		if !ok {
+			pid = first
+		}
+		if _, seen := byPage[pid]; !seen {
+			order = append(order, pid)
+		}
+		byPage[pid] = append(byPage[pid], g)
+	}
+	pos := 0
+	for _, pid := range order {
+		if err := insertGroups(ctx, tx, pid, byPage[pid], pos); err != nil {
+			return err
+		}
+		pos += len(byPage[pid])
 	}
 	return tx.Commit()
 }
 
-// AppendGroups adds groups after existing ones; a group whose name already exists gets its tiles merged in.
-func (s *Store) AppendGroups(ctx context.Context, groups []Group) (added int, err error) {
+// AppendGroups adds groups to a page after existing ones; a group on that
+// page whose name already exists gets its tiles merged in.
+func (s *Store) AppendGroups(ctx context.Context, pageID int64, groups []Group) (added int, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -278,9 +467,9 @@ func (s *Store) AppendGroups(ctx context.Context, groups []Group) (added int, er
 	defer tx.Rollback()
 	for _, g := range groups {
 		var gid int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM groups WHERE name=? COLLATE NOCASE`, g.Name).Scan(&gid)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM groups WHERE page_id=? AND name=? COLLATE NOCASE`, pageID, g.Name).Scan(&gid)
 		if errors.Is(err, sql.ErrNoRows) {
-			res, err := tx.ExecContext(ctx, `INSERT INTO groups(name, position) VALUES(?, COALESCE((SELECT MAX(position)+1 FROM groups), 0))`, g.Name)
+			res, err := tx.ExecContext(ctx, `INSERT INTO groups(page_id, name, position) VALUES(?, ?, COALESCE((SELECT MAX(position)+1 FROM groups), 0))`, pageID, g.Name)
 			if err != nil {
 				return 0, err
 			}
@@ -294,9 +483,9 @@ func (s *Store) AppendGroups(ctx context.Context, groups []Group) (added int, er
 			if exists > 0 {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, position)
-				VALUES(?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
-				gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, gid); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, private, position)
+				VALUES(?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
+				gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Private, gid); err != nil {
 				return 0, err
 			}
 			added++
@@ -305,16 +494,16 @@ func (s *Store) AppendGroups(ctx context.Context, groups []Group) (added int, er
 	return added, tx.Commit()
 }
 
-func insertGroups(ctx context.Context, tx *sql.Tx, groups []Group, start int) error {
+func insertGroups(ctx context.Context, tx *sql.Tx, pageID int64, groups []Group, start int) error {
 	for gi, g := range groups {
-		res, err := tx.ExecContext(ctx, `INSERT INTO groups(name, position) VALUES(?,?)`, g.Name, start+gi)
+		res, err := tx.ExecContext(ctx, `INSERT INTO groups(page_id, name, position) VALUES(?,?,?)`, pageID, g.Name, start+gi)
 		if err != nil {
 			return err
 		}
 		gid, _ := res.LastInsertId()
 		for ti, t := range g.Tiles {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, position)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, ti); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, position)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, ti); err != nil {
 				return err
 			}
 		}

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/robogrikis/casadash/internal/agent"
 	"github.com/robogrikis/casadash/internal/api"
+	"github.com/robogrikis/casadash/internal/diag"
 	"github.com/robogrikis/casadash/internal/health"
 	"github.com/robogrikis/casadash/internal/hoststats"
 	"github.com/robogrikis/casadash/internal/store"
@@ -63,6 +66,10 @@ func main() {
 		return
 	}
 
+	// keep recent log lines for the diagnostics report (slog's default handler writes through log)
+	logs := diag.NewRing(300)
+	log.SetOutput(io.MultiWriter(os.Stderr, logs))
+
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		slog.Error("data dir", "err", err)
 		os.Exit(1)
@@ -101,7 +108,7 @@ func main() {
 
 	srv, err := api.New(api.Options{
 		Store: st, Pinger: pinger, Host: hoststats.New(*procPath, *diskPath),
-		DataDir: *dataDir, Web: webui.FS(), SecureCookie: *secure, Version: version,
+		DataDir: *dataDir, Web: webui.FS(), SecureCookie: *secure, Version: version, Logs: logs,
 	})
 	if err != nil {
 		slog.Error("init", "err", err)

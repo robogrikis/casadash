@@ -4,6 +4,8 @@ class Store {
   state = $state<AppState | null>(null)
   health = $state<Record<string, HealthResult>>({})
   editing = $state(false)
+  /** the page being shown (id); 0 until the state has loaded */
+  pageId = $state(0)
   error = $state('')
   toasts = $state<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 

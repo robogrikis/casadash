@@ -6,12 +6,13 @@
   import { isVideo } from '../lib/wallpaper'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
+  import AboutTab from './AboutTab.svelte'
   import PluginsTab from './PluginsTab.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  let tab = $state<'look' | 'widgets' | 'plugins' | 'docker' | 'import' | 'account'>('look')
+  let tab = $state<'look' | 'widgets' | 'plugins' | 'docker' | 'import' | 'account' | 'about'>('look')
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
   let testMsg = $state<Record<string, string>>({})
@@ -158,7 +159,7 @@
     else bookmarks = t
   }
   async function importHomepage() {
-    const r = await store.run(() => api.post<{ groups: number; tiles: number }>('/api/import/homepage', { services, bookmarks }))
+    const r = await store.run(() => api.post<{ groups: number; tiles: number }>('/api/import/homepage', { services, bookmarks, pageId: store.pageId }))
     if (r) {
       store.toast(`Imported ${r.tiles} apps in ${r.groups} groups`)
       services = bookmarks = ''
@@ -205,7 +206,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account']] as [k, label] (k)}
+      {#each [['look', 'Appearance'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
@@ -348,8 +349,12 @@
       <h4>Pulse</h4>
       <p class="muted small">Pulse is a built-in plugin now: add a Pulse widget in <button class="link" onclick={() => (tab = 'plugins')}>Plugins</button>.</p>
 
-      <h4>Privacy</h4>
-      <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Show stats to visitors who are not logged in</label>
+      <h4>Visitors</h4>
+      <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Host stats visible without login</label>
+      <p class="muted small">
+        Visitors who aren't logged in see only pages marked <em>Visible without login</em> (in edit mode, under the page tabs). On those pages, apps and plugin widgets are
+        shown unless you untick <em>Visible without login</em> in their editor.
+      </p>
     {:else if tab === 'plugins'}
       <PluginsTab bind:s={s!} goto={(t) => (tab = t)} />
     {:else if tab === 'docker'}
@@ -402,7 +407,7 @@
       <button class="btn" onclick={() => s!.docker.push({ id: '', name: `Docker ${s!.docker.length + 1}`, url: 'http://', token: '', hostAddr: '', manageUrl: '' })}><Icon name="plus" /> Add Docker host</button>
     {:else if tab === 'import'}
       <h4>Import from homepage (gethomepage.dev)</h4>
-      <p class="muted small">Pick your <code>services.yaml</code> and/or <code>bookmarks.yaml</code>. Groups with the same name are merged and duplicates skipped.</p>
+      <p class="muted small">Pick your <code>services.yaml</code> and/or <code>bookmarks.yaml</code>. They are added to the page you have open{store.state?.pages && store.state.pages.length > 1 ? ` (${store.state.pages.find((x) => x.id === store.pageId)?.name ?? 'Home'})` : ''}; groups with the same name are merged and duplicates skipped.</p>
       <div class="two">
         <label class="btn filebtn"><Icon name="upload" /> services.yaml {services ? '✓' : ''}<input type="file" accept=".yaml,.yml" hidden onchange={(e) => readInto(e, 'services')} /></label>
         <label class="btn filebtn"><Icon name="upload" /> bookmarks.yaml {bookmarks ? '✓' : ''}<input type="file" accept=".yaml,.yml" hidden onchange={(e) => readInto(e, 'bookmarks')} /></label>
@@ -416,6 +421,12 @@
         <label class="btn"><Icon name="upload" /> Restore…<input type="file" accept=".json" hidden onchange={restore} /></label>
       </div>
       <p class="muted small">Backups don't include tokens, passwords or other secrets (Docker agents, plugin settings).</p>
+
+      <h4>Diagnostics</h4>
+      <div class="row">
+        <a class="btn" href="/api/diagnostics" download><Icon name="download" /> Download diagnostics</a>
+      </div>
+      <p class="muted small">A report to attach when something doesn't work: versions, memory, how long each plugin takes and its errors, health checks and recent log lines. Names of your apps are left out, and addresses, emails, passwords and keys are replaced by placeholders like <code>&lt;host-1&gt;</code>. Open it and check it before you share it.</p>
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
@@ -423,11 +434,13 @@
       <button class="btn" disabled={!pwCur || pwNew.length < 8} onclick={changePw}>Change password</button>
       <h4>Session</h4>
       <button class="btn danger" onclick={logout}>Log out</button>
+    {:else if tab === 'about'}
+      <AboutTab />
     {/if}
   {/if}
 
   {#snippet footer()}
-    {#if tab !== 'import' && tab !== 'account'}
+    {#if tab !== 'import' && tab !== 'account' && tab !== 'about'}
       <button class="btn" onclick={close}>Close</button>
       <button class="btn primary" onclick={save} disabled={saving || !s}><Icon name="check" /> Save</button>
     {:else}

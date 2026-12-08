@@ -16,7 +16,28 @@ func (s *Server) migrate(ctx context.Context) error {
 		return err
 	}
 	s.pruneCode(ps)
-	return s.migrateBuiltinPulse(ctx)
+	if err := s.migrateBuiltinPulse(ctx); err != nil {
+		return err
+	}
+	return s.migrateWidgetPrivacy(ctx)
+}
+
+// migrateWidgetPrivacy gives widgets their own "private" flag (CasaDash 0.7).
+// Before, one switch decided whether visitors saw any widget; where it was
+// off, every widget becomes private, so an update never shows visitors more.
+// The switch itself now only covers the host stats widget.
+func (s *Server) migrateWidgetPrivacy(ctx context.Context) error {
+	ps := s.loadPlugins(ctx)
+	if ps.PrivacySet {
+		return nil
+	}
+	if !s.loadSettings(ctx).Widgets.Public {
+		for i := range ps.Widgets {
+			ps.Widgets[i].Private = true
+		}
+	}
+	ps.PrivacySet = true
+	return s.savePlugins(ctx, ps)
 }
 
 // migrateBuiltinPulse moves the old built-in Pulse widget (CasaDash 0.5 and

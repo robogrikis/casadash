@@ -6,7 +6,12 @@
 
   let { tile, groupId, onclose }: { tile: Partial<Tile>; groupId?: number; onclose: () => void } = $props()
 
-  const groups = store.state?.groups ?? []
+  // groups of the page being shown first, then the others (named with their page)
+  const pages = store.state?.pages ?? []
+  const pageName = new Map(pages.map((p) => [p.id, p.name]))
+  const groups = [...(store.state?.groups ?? [])]
+    .sort((a, b) => Number(b.pageId === store.pageId) - Number(a.pageId === store.pageId))
+    .map((g) => ({ ...g, label: g.pageId === store.pageId || pages.length < 2 ? g.name : `${pageName.get(g.pageId)} · ${g.name}` }))
   // svelte-ignore state_referenced_locally
   let form = $state({
     name: tile.name ?? '',
@@ -16,6 +21,7 @@
     statusUrl: tile.statusUrl ?? '',
     newTab: tile.newTab ?? true,
     ping: tile.ping ?? true,
+    visible: !(tile.private ?? false),
     groupId: tile.groupId ?? groupId ?? groups[0]?.id ?? 0,
     size: tile.size || '1x1',
   })
@@ -45,14 +51,15 @@
     let gid = form.groupId
     if (!gid || newGroup.trim()) {
       const name = newGroup.trim() || 'Apps'
-      const g = await store.run(() => api.post<{ id: number }>('/api/groups', { name }))
+      const g = await store.run(() => api.post<{ id: number }>('/api/groups', { name, pageId: store.pageId }))
       if (!g) {
         saving = false
         return
       }
       gid = g.id
     }
-    const body = { ...form, groupId: gid }
+    const { visible, ...rest } = form
+    const body = { ...rest, groupId: gid, private: !visible }
     const ok = isNew
       ? await store.run(() => api.post('/api/tiles', body), `Added ${form.name}`)
       : await store.run(() => api.put(`/api/tiles/${tile.id}`, body), 'Saved')
@@ -89,7 +96,7 @@
       <label class="field">
         <span>Group</span>
         <select bind:value={form.groupId}>
-          {#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+          {#each groups as g (g.id)}<option value={g.id}>{g.label}</option>{/each}
           {#if !groups.length}<option value={0}>(new group)</option>{/if}
         </select>
       </label>
@@ -107,6 +114,9 @@
     </label>
     <label class="check"><input type="checkbox" bind:checked={form.newTab} /> Open in new tab</label>
     <label class="check"><input type="checkbox" bind:checked={form.ping} /> Show online status</label>
+    <label class="check" title="When off, only you (logged in) see this app">
+      <input type="checkbox" bind:checked={form.visible} /> Visible without login <span class="muted small">(on pages that are visible without login)</span>
+    </label>
     {#if form.ping}
       <label class="field">
         <span>Status check URL</span>

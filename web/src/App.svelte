@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { dndzone, type DndEvent } from 'svelte-dnd-action'
   import { flip } from 'svelte/animate'
-  import { api, type Group, type Tile } from './lib/api'
+  import { api, type Group, type Page, type Tile } from './lib/api'
   import { store } from './lib/store.svelte'
   import { formatDate, formatTime, hourIn } from './lib/time'
   import DockerPanel from './components/DockerPanel.svelte'
@@ -26,20 +26,42 @@
   let now = $state(new Date())
   let searchEl = $state<HTMLInputElement>()
 
-  // Keep a local, mutable copy of the groups for drag & drop.
-  $effect(() => {
-    const g = store.state?.groups
-    if (g && !dragging) layout = structuredClone($state.snapshot(g)) as Group[]
-  })
-
   let st = $derived(store.state)
   let ap = $derived(st?.settings.appearance)
-  let showHost = $derived(!!st?.settings.widgets.host && (st.settings.widgets.public || st.authed))
-  // Widgets placed in a group leave the sidebar.
-  let placed = $derived(new Set(layout.flatMap((g) => g.tiles.filter((t) => t.widget).map((t) => t.widget!))))
+
+  // ---- pages: each has its own link (#name); no link means the home page ----
+  let pages = $derived(st?.pages ?? [])
+  let hash = $state(decodeURIComponent(location.hash.slice(1)))
+  function slugOf(p: Page): string {
+    const base = p.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
+    const clash = pages.some((o) => o.id !== p.id && o.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') === base)
+    return base && !clash && !/^p\d+$/.test(base) ? base : `p${p.id}`
+  }
+  let page = $derived(pages.find((p) => slugOf(p) === hash) ?? pages[0])
+  $effect(() => {
+    store.pageId = page?.id ?? 0
+  })
+  function goto(p: Page | undefined) {
+    if (!p) return
+    location.hash = p.id === pages[0]?.id ? '' : slugOf(p)
+    if (p.id === pages[0]?.id) history.replaceState(null, '', location.pathname + location.search)
+    hash = p.id === pages[0]?.id ? '' : slugOf(p)
+  }
+
+  // Keep a local, mutable copy of this page's groups for drag & drop.
+  $effect(() => {
+    const g = store.state?.groups
+    const pid = page?.id
+    if (g && !dragging) layout = structuredClone($state.snapshot(g)).filter((x) => x.pageId === pid) as Group[]
+  })
+
+  let showHost = $derived(!!st?.settings.widgets.host && (st.authed || st.hostVisible))
+  // Widgets placed in a group (on any page) leave the side column.
+  let placed = $derived(new Set(st?.placed ?? []))
   let pluginWidgets = $derived((st?.widgets ?? []).filter((w) => !placed.has('plugin:' + w.id)))
   let sideHost = $derived(showHost && !placed.has('host'))
-  let hasSidebar = $derived(sideHost || pluginWidgets.length > 0)
+  let hasSidebar = $derived((page?.sidebar ?? true) && (sideHost || pluginWidgets.length > 0))
+  let privateWidgets = $derived(new Set((st?.widgets ?? []).filter((w) => w.private).map((w) => 'plugin:' + w.id)))
 
   function widgetVisible(ref: string) {
     if (ref === 'host') return showHost
@@ -62,14 +84,17 @@
   let filtered = $derived.by(() => {
     if (store.editing) return layout // indexes must match layout for drag & drop
     const q = query.trim().toLowerCase()
-    const base = layout.map((g) => ({ ...g, tiles: g.tiles.filter((t) => !t.widget || widgetVisible(t.widget)) }))
-    if (!q) return base
-    return base
+    if (!q) return layout.map((g) => ({ ...g, tiles: g.tiles.filter((t) => !t.widget || widgetVisible(t.widget)) }))
+    // search looks through every page; groups from other pages say which page
+    const pageName = new Map(pages.map((p) => [p.id, p.name]))
+    return (st?.groups ?? [])
       .map((g) => ({
         ...g,
+        name: g.pageId !== page?.id && pages.length > 1 ? `${pageName.get(g.pageId)} · ${g.name}` : g.name,
         tiles: g.tiles.filter((t) => !t.widget && [t.name, t.description, t.url].some((v) => v.toLowerCase().includes(q))),
       }))
       .filter((g) => g.tiles.length)
+      .sort((a, b) => Number(b.pageId === page?.id) - Number(a.pageId === page?.id))
   })
 
   // ---- grid geometry: columns follow the page width ----
@@ -133,6 +158,8 @@
   })
 
   onMount(() => {
+    const onHash = () => (hash = decodeURIComponent(location.hash.slice(1)))
+    window.addEventListener('hashchange', onHash)
     store.load().then(() => {
       if (store.state?.needsSetup) store.loginOpen = true
     })
@@ -141,6 +168,7 @@
     const c = setInterval(() => (now = new Date()), 1000)
     const r = setInterval(() => !store.editing && !dragging && store.load(), 60000)
     return () => {
+      window.removeEventListener('hashchange', onHash)
       clearInterval(h)
       clearInterval(c)
       clearInterval(r)
@@ -206,7 +234,60 @@
   }
   async function addGroup() {
     const name = prompt('Group name')
-    if (name?.trim()) await store.run(() => api.post('/api/groups', { name: name.trim() }))
+    if (name?.trim()) await store.run(() => api.post('/api/groups', { name: name.trim(), pageId: page?.id ?? 0 }))
+  }
+
+  // ---- page management (edit mode) ----
+  async function addPage() {
+    const name = prompt('Name of the new page')
+    if (!name?.trim()) return
+    const p = await store.run(() => api.post<Page>('/api/pages', { name: name.trim() }), `Page "${name.trim()}" added: only you can see it until you tick "Visible without login"`)
+    if (p) goto(p)
+  }
+  async function updatePage(p: Page, change: Partial<Page>) {
+    await store.run(() => api.put(`/api/pages/${p.id}`, { name: change.name ?? '', public: change.public, sidebar: change.sidebar }))
+  }
+  async function renamePage(p: Page, name: string) {
+    name = name.trim()
+    if (!name || name === p.name) return
+    await updatePage(p, { name })
+    hash = slugOf({ ...p, name })
+    location.hash = p.id === pages[0]?.id ? '' : hash
+  }
+  async function duplicatePage(p: Page) {
+    const copy = await store.run(() => api.post<Page>(`/api/pages/${p.id}/duplicate`, {}), `Copied "${p.name}"`)
+    if (copy) goto(copy)
+  }
+  async function deletePage(p: Page) {
+    const groups = (st?.groups ?? []).filter((g) => g.pageId === p.id)
+    const apps = groups.reduce((n, g) => n + g.tiles.filter((t) => !t.widget).length, 0)
+    if (!confirm(`Delete page "${p.name}"${groups.length ? ` with its ${groups.length} group(s) and ${apps} app(s)` : ''}? This can't be undone.`)) return
+    if (await store.run(() => api.del(`/api/pages/${p.id}`), 'Page deleted')) goto(pages.find((x) => x.id !== p.id))
+  }
+  async function movePage(i: number, d: number) {
+    const j = i + d
+    if (j < 0 || j >= pages.length) return
+    const ids = pages.map((p) => p.id)
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    await store.run(() => api.put('/api/pages/order', ids), j === 0 ? 'This is the home page now' : undefined)
+    goto(pages.find((p) => p.id === ids[j]))
+  }
+
+  // swipe left/right on a phone to change page
+  let touch: { x: number; y: number } | null = null
+  function onTouchStart(e: TouchEvent) {
+    // only on the apps area, so sideways-scrolling things (page tabs, widgets) keep working
+    const onApps = (e.target as HTMLElement | null)?.closest?.('.groups')
+    touch = store.editing || !onApps || e.touches.length !== 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }
+  }
+  function onTouchEnd(e: TouchEvent) {
+    if (!touch || pages.length < 2 || !page) return
+    const dx = e.changedTouches[0].clientX - touch.x
+    const dy = e.changedTouches[0].clientY - touch.y
+    touch = null
+    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) / 2) return
+    const i = pages.findIndex((p) => p.id === page!.id)
+    goto(pages[i + (dx < 0 ? 1 : -1)])
   }
   async function deleteTile(t: Tile) {
     if (!confirm(`Remove ${t.name}?`)) return
@@ -221,7 +302,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} bind:innerWidth={innerW} />
+<svelte:window onkeydown={onKey} bind:innerWidth={innerW} ontouchstart={onTouchStart} ontouchend={onTouchEnd} />
 
 <div class="bg" style="background:{wallpaperCss}; filter: blur({ap?.blur ?? 0}px); inset: {-(ap?.blur ?? 0) * 2}px">
   {#if isVideo(ap?.wallpaper)}
@@ -272,6 +353,29 @@
       </section>
     {/if}
 
+    {#if pages.length > 1 || store.editing}
+      <nav class="pagetabs" aria-label="Pages">
+        {#each pages as p (p.id)}
+          <a
+            href={p.id === pages[0].id ? '#' : '#' + slugOf(p)}
+            class="pagetab glass"
+            class:active={p.id === page?.id}
+            aria-current={p.id === page?.id ? 'page' : undefined}
+            onclick={(e) => {
+              e.preventDefault()
+              goto(p)
+            }}
+          >
+            {p.name}
+            {#if st.authed && !p.public}<span class="lock" title="Only you can see this page"><Icon name="lock" /></span>{/if}
+          </a>
+        {/each}
+        {#if store.editing}
+          <button class="pagetab glass add" onclick={addPage}><Icon name="plus" /> Page</button>
+        {/if}
+      </nav>
+    {/if}
+
     {#if store.editing}
       <div class="editbar glass">
         <Icon name="edit" />
@@ -281,6 +385,24 @@
         <button class="btn small" onclick={addGroup}><Icon name="plus" /> Group</button>
         <button class="btn small primary" onclick={toggleEdit}>Done</button>
       </div>
+      {#if page}
+        {@const pi = pages.findIndex((p) => p.id === page!.id)}
+        <div class="pagebar glass">
+          <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Page name" />
+          <label class="check" title="Visitors who aren't logged in can see this page (apps and widgets marked private stay hidden)">
+            <input type="checkbox" checked={page.public} onchange={(e) => updatePage(page!, { public: (e.target as HTMLInputElement).checked })} /> Visible without login
+          </label>
+          <label class="check" title="Show the column of widgets on this page">
+            <input type="checkbox" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
+          </label>
+          <span class="spacer"></span>
+          {#if pi === 0}<span class="muted small">Home page</span>{/if}
+          <button class="mini" title="Move left (the first page is the home page)" onclick={() => movePage(pi, -1)} disabled={pi === 0}>←</button>
+          <button class="mini" title="Move right" onclick={() => movePage(pi, 1)} disabled={pi === pages.length - 1}>→</button>
+          <button class="mini" title="Duplicate this page" onclick={() => duplicatePage(page!)}><Icon name="copy" /></button>
+          <button class="mini danger" title={pages.length === 1 ? 'The last page stays' : 'Delete this page'} onclick={() => deletePage(page!)} disabled={pages.length === 1}><Icon name="trash" /></button>
+        </div>
+      {/if}
     {/if}
 
     <main class:with-side={hasSidebar}>
@@ -292,14 +414,28 @@
       {/if}
 
       <div class="groups" bind:clientWidth={groupsW}>
-        {#if layout.length === 0}
+        {#if !page}
           <div class="empty glass">
-            <h2>Welcome to {st.settings.title}</h2>
-            <p class="muted">Your dashboard is empty. Add your first app or import your homepage config.</p>
-            <div class="row">
-              <button class="btn primary" onclick={() => store.requireAuth(() => (store.tileEditor = { tile: {} }))}><Icon name="plus" /> Add app</button>
-              <button class="btn" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="upload" /> Import from homepage</button>
-            </div>
+            <h2>{st.settings.title}</h2>
+            <p class="muted">Nothing here is shared with visitors. Log in to see the dashboard.</p>
+            <div class="row"><button class="btn primary" onclick={() => (store.loginOpen = true)}><Icon name="lock" /> Log in</button></div>
+          </div>
+        {:else if layout.length === 0 && !query}
+          <div class="empty glass">
+            {#if pages.length === 1 && (st.groups ?? []).length === 0}
+              <h2>Welcome to {st.settings.title}</h2>
+              <p class="muted">Your dashboard is empty. Add your first app or import your homepage config.</p>
+            {:else}
+              <h2>{page.name} is empty</h2>
+              <p class="muted">Add a group, then apps or widgets to it.</p>
+            {/if}
+            {#if st.authed}
+              <div class="row">
+                <button class="btn primary" onclick={() => store.requireAuth(() => (store.tileEditor = { tile: {} }))}><Icon name="plus" /> Add app</button>
+                <button class="btn" onclick={addGroup}><Icon name="plus" /> Add group</button>
+                <button class="btn" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="upload" /> Import from homepage</button>
+              </div>
+            {/if}
           </div>
         {/if}
 
@@ -327,6 +463,9 @@
                 {#each layout[gi].tiles as t, ti (t.id)}
                   {@const [w, h] = cellsOf(t)}
                   <div class="item" style={span(t)} animate:flip={{ duration: FLIP }}>
+                    {#if t.private || (t.widget && privateWidgets.has(t.widget))}
+                      <span class="lockbadge" title="Only you can see this"><Icon name="lock" /></span>
+                    {/if}
                     {#if t.widget}
                       <GridWidget ref={t.widget} visible={widgetVisible(t.widget)} onremove={() => unplaceWidget(t)} />
                     {:else}
@@ -499,6 +638,73 @@
     width: 16px;
     height: 16px;
   }
+  .pagetabs {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin: -12px auto 22px;
+  }
+  .pagetab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    font-size: 14px;
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+    border: 1px solid var(--glass-border);
+  }
+  .pagetab.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .pagetab.add {
+    border-style: dashed;
+    font: inherit;
+    font-size: 14px;
+  }
+  .pagetab :global(svg) {
+    width: 13px;
+    height: 13px;
+  }
+  .lock {
+    display: inline-flex;
+    opacity: 0.8;
+  }
+  .pagebar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 10px 14px;
+    margin: -8px 0 18px;
+    font-size: 14px;
+  }
+  .pname {
+    max-width: 220px;
+    font-weight: 650;
+  }
+  .lockbadge {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .lockbadge :global(svg) {
+    width: 12px;
+    height: 12px;
+  }
   main {
     display: grid;
     gap: 26px;
@@ -666,6 +872,14 @@
     }
     .page {
       padding: 14px 14px 40px;
+    }
+    .pagetabs {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: -14px -14px 18px;
+      padding: 0 14px;
     }
     .page {
       --tile: 100px;

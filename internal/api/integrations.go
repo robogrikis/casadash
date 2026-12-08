@@ -16,7 +16,7 @@ import (
 // ---------- host ----------
 
 func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
-	if st := s.loadSettings(r.Context()); !st.Widgets.Host || !(st.Widgets.Public || s.isAuthed(r)) {
+	if st := s.loadSettings(r.Context()); !st.Widgets.Host || !s.visitorView(r).widget("host") {
 		httpErr(w, http.StatusNotFound, "widget disabled")
 		return
 	}

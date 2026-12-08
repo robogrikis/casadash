@@ -10,6 +10,8 @@ A fast homelab dashboard you set up **entirely from the browser**.
 > **This project is AI-coded.** Read the [disclaimer](#disclaimer) before you run it, especially before exposing it to the internet.
 
 - **Apps from the GUI.** Add, edit, drag to reorder and move apps between groups. In edit mode, drag a tile's corner to make it wide (2×1), tall or large (2×2). Choose from 3,600+ icons in the [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) catalogue, use `mdi-*` / `si-*` icons (via [Iconify](https://iconify.design)) or `sh-*` icons ([selfh.st](https://selfh.st/icons/)), or upload your own.
+- **Pages.** Split the dashboard into pages (Home, Media, ...) shown as tabs under the search bar; swipe between them on a phone. In edit mode add, rename, reorder, duplicate (to start from a copy) or delete pages; the first page is the home page. Each page has its own link (`/#media`) and can hide the side column.
+- **What visitors see.** People who aren't logged in see only the pages you mark *Visible without login*, and on them only the apps and widgets you haven't made private. Give your family the address, and they see just the home page you prepared.
 - **Live status.** Every app gets a background health check and a green or red dot.
 - **Customise.** Wallpaper (preset, upload or URL, including looping video wallpapers, with a guide in Settings for checking and re-encoding any video), blur and dim, accent colour, dark or light glass, tile size, greeting and search. A clock with your choice of time zone, 12/24-hour time, seconds, and date format (presets or a custom pattern).
 - **Host widget.** CPU, RAM, disk and network of the Docker host or LXC.
@@ -18,6 +20,8 @@ A fast homelab dashboard you set up **entirely from the browser**.
 - **Widgets anywhere.** Widgets live in the sidebar, or put them into a group next to your apps (edit mode → *Add widget*) and resize them like tiles.
 - **Docker panel.** Containers grouped by compose stack, with start, stop and restart, on one or several Docker hosts. Optional links to the web UI that manages each host or stack (Dockge, Portainer, ...). Running containers that aren't on the dashboard are suggested as new apps, and `homepage.*` labels are understood.
 - **Homepage import.** Load `services.yaml` and `bookmarks.yaml` in one click. JSON backup and restore.
+- **Diagnostics.** One click downloads a report for bug reports: versions, memory, how long each plugin takes and why it failed, and recent log lines. Addresses, names and secrets are replaced by placeholders.
+- **About and updates.** **Settings → About** shows the versions, links to the project, and whether a newer CasaDash is out (checked only while that tab is open, at most twice a day).
 - **Small and simple.** One Go binary with an embedded Svelte UI and SQLite. No Node at runtime.
 
 ## Run it with Docker Compose
@@ -124,7 +128,8 @@ Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,impo
 - Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard.
 - Docker access goes through the token-protected CasaDash agent, which only allows listing, starting, stopping and restarting containers.
 - Docker agent tokens and plugin passwords or API keys stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.
-- You choose whether host stats and plugin widgets are visible without a login (**Settings → Widgets → Privacy**).
+- You choose what visitors who aren't logged in can see: pages are private until you tick *Visible without login*, and any app or widget can be made private. The server enforces this; private things are never sent to a visitor's browser. Host stats have their own switch (**Settings → Widgets → Visitors**).
+- The update check on the About page asks GitHub for the latest release number only when an admin opens that page, and sends nothing about your dashboard.
 
 ## Disclaimer
 
@@ -139,7 +144,7 @@ What that means for you:
 - **Back up.** Use **Settings → Import / Backup**, and take Proxmox snapshots before updating.
 - **No warranty.** You use it at your own risk.
 
-Bug reports and reviews are very welcome: please open an issue. For security problems, please use a [private security advisory](https://github.com/robogrikis/casadash/security/advisories/new) instead.
+Bug reports and reviews are very welcome: please open an issue, and attach the report from **Settings → Import / Backup → Download diagnostics** (it shows versions, memory, plugin run times and errors and recent log lines, with your names, addresses and secrets left out; check it before you post it). For security problems, please use a [private security advisory](https://github.com/robogrikis/casadash/security/advisories/new) instead.
 
 ## Contributing and forks
 
