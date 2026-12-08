@@ -73,6 +73,9 @@ type Server struct {
 
 	releaseURL string // GitHub API for the latest release (About page)
 	releases   releaseCache
+
+	weatherURL, geoURL string // Open-Meteo (tests point them elsewhere)
+	weather            weatherCache
 }
 
 // LogSource gives the most recent log lines (see diag.Ring).
@@ -113,7 +116,7 @@ func New(o Options) (*Server, error) {
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{}, catalogs: map[string]*catalogCache{},
 		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
-		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI,
+		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -134,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/auth/login", s.handleLogin)
 	m.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	m.HandleFunc("GET /api/widgets/host", s.handleHost)
+	m.HandleFunc("GET /api/weather", s.handleWeather)
 	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
 	m.HandleFunc("GET /api/widgets/plugin/{id}/ui", s.handleWidgetUI)
 	m.HandleFunc("GET /api/icons", s.handleIcons)
@@ -156,6 +160,10 @@ func (s *Server) Handler() http.Handler {
 	a("PUT /api/plugins/repos", s.handlePluginRepos)
 	a("PUT /api/order", s.handleOrder)
 	a("POST /api/upload", s.handleUpload)
+	a("GET /api/uploads", s.handleUploadList)
+	a("DELETE /api/uploads/{name}", s.handleUploadDelete)
+	a("POST /api/uploads/{name}/mute", s.handleUploadMute)
+	a("GET /api/weather/places", s.handleWeatherPlaces)
 	a("POST /api/import/homepage", s.handleImportHomepage)
 	a("POST /api/pages", s.handleCreatePage)
 	a("PUT /api/pages/order", s.handlePageOrder)
@@ -703,9 +711,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b := make([]byte, 12)
-	_, _ = rand.Read(b)
-	name := hex.EncodeToString(b) + ext
+	name := randomName() + ext
 	path := filepath.Join(s.uploadDir, name)
 	out, err := os.Create(path)
 	if err != nil {
@@ -732,7 +738,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if ext == ".mp4" || ext == ".mov" {
+		s.muteVideo(name) // so browsers don't list the wallpaper as playing media
+	}
 	writeJSON(w, http.StatusCreated, map[string]string{"url": "/uploads/" + name})
+}
+
+func randomName() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (s *Server) handleUploads(w http.ResponseWriter, r *http.Request) {

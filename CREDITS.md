@@ -53,6 +53,12 @@ The icon picker fetches icons from these sources when you use them. Their licens
 | [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers (`mdi-*`, via [Iconify](https://iconify.design)) | Apache-2.0 |
 | [Simple Icons](https://simpleicons.org) (`si-*`, via Iconify) | CC0-1.0 |
 
+## Services
+
+| Service | License | How it is used |
+|---|---|---|
+| [Open-Meteo](https://open-meteo.com) | data CC BY 4.0, code AGPL-3.0 | The optional weather next to the date. The CasaDash server asks its forecast and place-search APIs; the weather shows "Open-Meteo" as its source. |
+
 ## Built with AI
 
 Most of CasaDash was written by an AI coding assistant (Anthropic's Claude, in Claude Code), directed by the project owner. See the [disclaimer](README.md#disclaimer).

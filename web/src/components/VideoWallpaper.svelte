@@ -33,6 +33,16 @@
     else el.play().catch(() => {}) // autoplay blocked: stays on the first frame
   })
 
+  // Safari counts a video with a sound track as playing media even when
+  // muted; switching its tracks off keeps it out of Now Playing. (CasaDash
+  // also removes the sound track from MP4/MOV uploads.)
+  function quiet() {
+    if (!el) return
+    el.setAttribute('x-webkit-airplay', 'deny')
+    const tracks = (el as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> }).audioTracks
+    for (let i = 0; tracks && i < tracks.length; i++) tracks[i].enabled = false
+  }
+
   function error() {
     failed = true
     onerror?.("This browser can't play the video. HEVC/.mov often fails outside Safari: re-encode to H.264 .mp4 or .webm.")
@@ -41,7 +51,20 @@
 
 {#if !failed}
   <!-- svelte-ignore a11y_media_has_caption -->
-  <video bind:this={el} {src} muted loop playsinline preload="auto" disablepictureinpicture aria-hidden="true" tabindex="-1" onerror={error}></video>
+  <video
+    bind:this={el}
+    {src}
+    muted
+    loop
+    playsinline
+    preload="auto"
+    disablepictureinpicture
+    disableremoteplayback
+    aria-hidden="true"
+    tabindex="-1"
+    onloadedmetadata={quiet}
+    onerror={error}
+  ></video>
 {/if}
 
 <style>

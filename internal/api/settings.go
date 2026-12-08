@@ -13,6 +13,7 @@ type Settings struct {
 	Appearance Appearance `json:"appearance"`
 	Widgets    Widgets    `json:"widgets"`
 	Search     Search     `json:"search"`
+	Weather    Weather    `json:"weather"`
 	// Pulse is the old built-in Pulse widget, read only to move it to the
 	// Pulse plugin (see migrate.go).
 	Pulse  *PulseConfig     `json:"pulse,omitempty"`
@@ -35,6 +36,22 @@ type Appearance struct {
 	DateFormat   string `json:"dateFormat"`  // long | short | iso | dmy | mdy | custom | none
 	DateCustom   string `json:"dateCustom"`  // tokens: YYYY MM DD dddd ddd MMMM MMM D M
 	VideoPaused  bool   `json:"videoPaused"` // video wallpaper: show the first frame only
+	// Fallback is shown instead of a video wallpaper where it can't play, or
+	// on a device where video is switched off: image, /uploads/..., gradient.
+	Fallback     string `json:"fallback"`
+	Brand        bool   `json:"brand"`        // logo and title at the top left
+	Logo         string `json:"logo"`         // icon like a tile's; "" = CasaDash's
+	ShowGreeting bool   `json:"showGreeting"` // greeting under the clock
+}
+
+// Weather shows the current weather next to the date, from Open-Meteo
+// (free, open source, no account). Off until the admin picks a place.
+type Weather struct {
+	Enabled bool    `json:"enabled"`
+	Place   string  `json:"place"` // shown to the admin only
+	Lat     float64 `json:"lat"`
+	Lon     float64 `json:"lon"`
+	Units   string  `json:"units"` // celsius | fahrenheit
 }
 
 type Widgets struct {
@@ -84,7 +101,10 @@ func defaultSettings() Settings {
 			Descriptions: true,
 			Clock:        true,
 			DateFormat:   "long",
+			Brand:        true,
+			ShowGreeting: true,
 		},
+		Weather: Weather{Units: "celsius"},
 		Widgets: Widgets{Host: true, Docker: false, Public: true},
 		Search:  Search{Enabled: true, Provider: "https://duckduckgo.com/?q={q}"},
 		Docker:  []DockerEndpoint{},
@@ -123,9 +143,23 @@ func webURL(raw string) string {
 	return raw
 }
 
+func videoExt(u string) bool {
+	u = strings.ToLower(u)
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	for _, e := range []string{".mp4", ".webm", ".mov", ".m4v"} {
+		if strings.HasSuffix(u, e) {
+			return true
+		}
+	}
+	return false
+}
+
 // public is what anonymous visitors get: no secrets and no internal addresses.
 func (st Settings) public() Settings {
 	st.Pulse = nil
+	st.Weather.Place, st.Weather.Lat, st.Weather.Lon = "", 0, 0 // where you live
 	st.Docker = []DockerEndpoint{}
 	return st
 }
@@ -173,6 +207,22 @@ func (st *Settings) normalize(prev Settings) {
 	}
 	if len(ap.DateCustom) > 40 {
 		ap.DateCustom = ap.DateCustom[:40]
+	}
+	ap.Fallback = strings.TrimSpace(ap.Fallback)
+	if len(ap.Fallback) > 500 || videoExt(ap.Fallback) {
+		ap.Fallback = "" // the fallback is for when video doesn't play
+	}
+	ap.Logo = strings.TrimSpace(ap.Logo)
+	if len(ap.Logo) > 500 {
+		ap.Logo = ""
+	}
+	wt := &st.Weather
+	wt.Place = clip(wt.Place, 80)
+	if wt.Lat < -90 || wt.Lat > 90 || wt.Lon < -180 || wt.Lon > 180 || wt.Lat == 0 && wt.Lon == 0 {
+		wt.Lat, wt.Lon, wt.Enabled = 0, 0, false // no place picked yet
+	}
+	if wt.Units != "fahrenheit" {
+		wt.Units = "celsius"
 	}
 	if st.Appearance.Theme != "light" {
 		st.Appearance.Theme = "dark"

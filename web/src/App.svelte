@@ -17,6 +17,9 @@
   import TileEditor from './components/TileEditor.svelte'
   import VideoWallpaper from './components/VideoWallpaper.svelte'
   import { isVideo } from './lib/wallpaper'
+  import { device, weatherLook } from './lib/device.svelte'
+  import AppIcon from './components/AppIcon.svelte'
+  import type { WeatherNow } from './lib/api'
 
   const FLIP = 180
 
@@ -142,12 +145,55 @@
     return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
   })
 
-  let wallpaperCss = $derived.by(() => {
-    const w = ap?.wallpaper?.trim() ?? ''
-    if (!w || isVideo(w)) return 'radial-gradient(ellipse at 20% 0%, #2b3a67 0%, #141a2b 45%, #0b0e15 100%)'
+  const defaultBg = 'radial-gradient(ellipse at 20% 0%, #2b3a67 0%, #141a2b 45%, #0b0e15 100%)'
+  function bgCss(w: string): string {
+    w = w.trim()
+    if (!w || isVideo(w)) return defaultBg
     if (/^(linear|radial|conic)-gradient\(/.test(w)) return w
+    if (/^#[0-9a-f]{3,8}$/i.test(w)) return w
     return `center / cover no-repeat url("${encodeURI(w).replace(/"/g, '%22')}")`
+  }
+  // A video wallpaper plays unless this device switched video off or the
+  // browser can't play it; then the fallback (or the default) shows.
+  let videoFailed = $state(false)
+  $effect(() => {
+    void ap?.wallpaper
+    videoFailed = false
   })
+  let showVideo = $derived(isVideo(ap?.wallpaper) && device.videoOn && !videoFailed)
+  let wallpaperCss = $derived.by(() => {
+    const w = ap?.wallpaper ?? ''
+    return isVideo(w) ? bgCss(ap?.fallback ?? '') : bgCss(w)
+  })
+
+  // weather next to the date (from the server, which asks Open-Meteo)
+  let weather = $state<WeatherNow | null>(null)
+  async function loadWeather() {
+    if (!st?.settings.weather?.enabled) return void (weather = null)
+    try {
+      weather = await api.get<WeatherNow>('/api/weather')
+    } catch {
+      weather = null
+    }
+  }
+  $effect(() => {
+    void st?.settings.weather?.enabled
+    void st?.settings.weather?.lat
+    void st?.settings.weather?.units
+    loadWeather()
+    const t = setInterval(loadWeather, 10 * 60000)
+    return () => clearInterval(t)
+  })
+  let weatherText = $derived.by(() => {
+    if (!weather) return ''
+    const w = weatherLook(weather.code, weather.day)
+    return `${w.icon} ${Math.round(weather.temp)}°${w.text ? ' ' + w.text : ''}`
+  })
+  // greeting and date under the clock
+  let line = $derived(ap?.clock ? [ap.showGreeting !== false ? greeting : '', formatDate(now, ap)].filter(Boolean).join(' · ') : '')
+  let weatherTitle = $derived(
+    weather ? `${weather.place ? weather.place + ': ' : ''}today ${Math.round(weather.low)}° to ${Math.round(weather.high)}°${weather.units === 'fahrenheit' ? 'F' : 'C'} · Open-Meteo` : '',
+  )
 
   // Apply theme + accent to :root.
   $effect(() => {
@@ -305,8 +351,8 @@
 <svelte:window onkeydown={onKey} bind:innerWidth={innerW} ontouchstart={onTouchStart} ontouchend={onTouchEnd} />
 
 <div class="bg" style="background:{wallpaperCss}; filter: blur({ap?.blur ?? 0}px); inset: {-(ap?.blur ?? 0) * 2}px">
-  {#if isVideo(ap?.wallpaper)}
-    <VideoWallpaper src={ap!.wallpaper.trim()} paused={ap!.videoPaused} />
+  {#if showVideo}
+    <VideoWallpaper src={ap!.wallpaper.trim()} paused={ap!.videoPaused} onerror={() => (videoFailed = true)} />
   {/if}
 </div>
 <div class="dim" style="background: rgba(5,8,14,{(ap?.dim ?? 25) / 100})"></div>
@@ -320,10 +366,12 @@
 {:else if st}
   <div class="page" style="--row: {rowH}px; --gap: {GAP}px" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
     <header class="top">
-      <div class="brand">
-        <img src="/favicon.svg" alt="" />
-        <span>{st.settings.title}</span>
-      </div>
+      {#if ap?.brand !== false}
+        <div class="brand">
+          {#if ap?.logo}<AppIcon icon={ap.logo} name={st.settings.title} size={28} />{:else}<img src="/favicon.svg" alt="" />{/if}
+          {#if st.settings.title}<span>{st.settings.title}</span>{/if}
+        </div>
+      {/if}
       <div class="spacer"></div>
       {#if st.authed && st.settings.widgets.docker}
         <button class="icon-btn" title="Docker" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
@@ -337,12 +385,15 @@
       </button>
     </header>
 
-    {#if ap?.clock || st.settings.search.enabled}
+    {#if ap?.clock || st.settings.search.enabled || weatherText}
       <section class="hero">
         {#if ap?.clock}
-          {@const date = formatDate(now, ap)}
           <div class="time">{formatTime(now, ap)}</div>
-          <div class="greet">{greeting}{date ? ' · ' + date : ''}</div>
+        {/if}
+        {#if line || weatherText}
+          <div class="greet">
+            {line}{#if weatherText}{line ? ' · ' : ''}<span class="weather" title={weatherTitle}>{weatherText}</span>{/if}
+          </div>
         {/if}
         {#if st.settings.search.enabled}
           <form class="search glass" onsubmit={submitSearch}>
@@ -594,6 +645,10 @@
     letter-spacing: -2px;
     line-height: 1;
     font-variant-numeric: tabular-nums;
+  }
+  .weather {
+    white-space: nowrap;
+    cursor: default;
   }
   .greet {
     margin-top: 8px;

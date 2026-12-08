@@ -158,6 +158,11 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 		red.Secret(st.Pulse.Token)
 	}
 	red.Address(st.Appearance.Wallpaper)
+	red.Address(st.Appearance.Fallback)
+	red.Address(st.Appearance.Logo)
+	if len(st.Weather.Place) >= 3 {
+		red.Secret(st.Weather.Place) // where you live
+	}
 	red.Address(st.Search.Provider)
 	for _, p := range ps.Installed {
 		red.Address(p.Source)

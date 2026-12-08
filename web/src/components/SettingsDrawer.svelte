@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type Settings } from '../lib/api'
+  import { api, type Place, type Settings } from '../lib/api'
+  import { device } from '../lib/device.svelte'
+  import AppIcon from './AppIcon.svelte'
+  import MediaTab from './MediaTab.svelte'
   import { store } from '../lib/store.svelte'
   import { formatDate, formatTime, timeZones } from '../lib/time'
   import { isVideo } from '../lib/wallpaper'
@@ -12,9 +15,11 @@
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  let tab = $state<'look' | 'widgets' | 'plugins' | 'docker' | 'import' | 'account' | 'about'>('look')
+  let tab = $state<'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'account' | 'about'>('look')
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
+  let fbInput = $state<HTMLInputElement>()!
+  let logoInput = $state<HTMLInputElement>()!
   let testMsg = $state<Record<string, string>>({})
   const zones = timeZones()
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -82,14 +87,40 @@
     saving = false
   }
 
+  // weather: find a place by name (the server asks Open-Meteo)
+  let placeQ = $state('')
+  let places = $state<Place[]>([])
+  let placeMsg = $state('')
+  async function findPlace() {
+    placeMsg = 'Searching…'
+    try {
+      places = await api.get<Place[]>('/api/weather/places?q=' + encodeURIComponent(placeQ.trim()))
+      placeMsg = places.length ? '' : 'No place found. Try the nearest town.'
+    } catch (e) {
+      placeMsg = (e as Error).message
+    }
+  }
+  function pickPlace(p: Place) {
+    if (!s) return
+    s.weather = { ...s.weather, enabled: true, place: [p.name, p.region, p.country].filter(Boolean).join(', '), lat: p.lat, lon: p.lon }
+    places = []
+    placeQ = ''
+  }
+
   // Upload with progress (video wallpapers can be 100+ MB).
   let upPct = $state<number | null>(null)
   let videoErr = $state('')
-  function uploadWallpaper(e: Event) {
+  type Target = 'wallpaper' | 'fallback' | 'logo'
+  const uploadWallpaper = (e: Event) => uploadTo(e, 'wallpaper')
+  function uploadTo(e: Event, target: Target) {
     const input = e.target as HTMLInputElement
     const f = input.files?.[0]
     input.value = ''
     if (!f || !s) return
+    if (target !== 'wallpaper' && (f.type.startsWith('video/') || isVideo(f.name))) {
+      store.toast('Choose an image here', 'err')
+      return
+    }
     const video = f.type.startsWith('video/') || isVideo(f.name)
     const maxMB = video ? 300 : 10
     if (f.size > maxMB << 20) {
@@ -99,7 +130,7 @@
     const fd = new FormData()
     fd.append('file', f)
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/upload?kind=wallpaper')
+    xhr.open('POST', target === 'logo' ? '/api/upload' : '/api/upload?kind=wallpaper')
     xhr.setRequestHeader('X-CasaDash', '1')
     xhr.upload.onprogress = (ev) => ev.lengthComputable && (upPct = Math.round((ev.loaded / ev.total) * 100))
     xhr.onload = () => {
@@ -110,7 +141,7 @@
       } catch {}
       if (xhr.status === 201 && data.url && s) {
         videoErr = ''
-        s.appearance.wallpaper = data.url
+        s.appearance[target] = data.url
       } else store.toast(data.error || `Upload failed (${xhr.status})`, 'err')
     }
     xhr.onerror = () => {
@@ -206,14 +237,28 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
+      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
 
     {#if tab === 'look'}
-      <label class="field"><span>Dashboard title</span><input type="text" bind:value={s.title} /></label>
-      <label class="field"><span>Greeting</span><input type="text" bind:value={s.appearance.greeting} placeholder="Defaults to Good morning / afternoon / evening" /></label>
+      <h4 class="first">Top of the page</h4>
+      <label class="check"><input type="checkbox" bind:checked={s.appearance.brand} /> Show logo and title (top left)</label>
+      {#if s.appearance.brand}
+        <div class="two">
+          <label class="field"><span>Title</span><input type="text" bind:value={s.title} placeholder="Leave empty for the logo only" /></label>
+          <div class="field">
+            <span>Logo</span>
+            <div class="row nowrap">
+              <span class="logo">{#if s.appearance.logo}<AppIcon icon={s.appearance.logo} name={s.title} size={28} />{:else}<img src="/favicon.svg" alt="" />{/if}</span>
+              <input type="text" bind:value={s.appearance.logo} placeholder="CasaDash" title="Icon name like on tiles (e.g. home-assistant, mdi-home) or /uploads/…" />
+              <button class="icon-btn" title="Upload a logo" onclick={() => logoInput.click()}><Icon name="upload" /></button>
+              <input bind:this={logoInput} type="file" accept="image/*" hidden onchange={(e) => uploadTo(e, 'logo')} />
+            </div>
+          </div>
+        </div>
+      {/if}
 
       <div class="field">
         <span>Wallpaper</span>
@@ -260,7 +305,26 @@
         {/key}
         {#if videoErr}<p class="err small">{videoErr}</p>{/if}
         <label class="check"><input type="checkbox" bind:checked={s.appearance.videoPaused} /> Don't animate: show the video's first frame as a still</label>
-        <p class="muted small">Video pauses while the tab is hidden and when your system asks for reduced motion.</p>
+        <label class="check" title="Saved in this browser only, not for everyone">
+          <input type="checkbox" checked={device.videoOn} onchange={(e) => device.setVideo((e.target as HTMLInputElement).checked)} />
+          Play the video on <strong>this device</strong>
+        </label>
+        <p class="muted small">
+          Video pauses while the tab is hidden and when your system asks for reduced motion. Each phone or computer can switch it off for
+          itself (applies at once, no need to save); it then shows the wallpaper below, as do browsers that can't play the video.
+        </p>
+        <div class="field">
+          <span>Wallpaper when the video is off or can't play</span>
+          <div class="wps">
+            {#each wallpapers as w (w.name)}
+              <button class="wp" class:sel={s.appearance.fallback === w.css} style="background:{w.css}" title={w.name} onclick={() => (s!.appearance.fallback = w.css)}></button>
+            {/each}
+            <button class="wp upload" onclick={() => fbInput.click()} title="Upload an image" disabled={upPct !== null}><Icon name="upload" /></button>
+            <input bind:this={fbInput} type="file" accept="image/*" hidden onchange={(e) => uploadTo(e, 'fallback')} />
+          </div>
+          <input type="text" bind:value={s.appearance.fallback} placeholder="Image URL, /uploads/…, a CSS gradient or a colour (#1d2b44); empty = default" />
+          <small>Tip: a still from the video works well. Take a screenshot of it and upload that.</small>
+        </div>
       {/if}
       <label class="field"><span>Background blur: {s.appearance.blur}px</span><input type="range" min="0" max="40" bind:value={s.appearance.blur} /></label>
       <label class="field"><span>Background dim: {s.appearance.dim}%</span><input type="range" min="0" max="90" bind:value={s.appearance.dim} /></label>
@@ -285,8 +349,13 @@
         </label>
       </div>
       <label class="check"><input type="checkbox" bind:checked={s.appearance.descriptions} /> Show descriptions on tiles</label>
-      <label class="check"><input type="checkbox" bind:checked={s.appearance.clock} /> Show clock and greeting</label>
+      <h4>Clock, date and weather</h4>
+      <label class="check"><input type="checkbox" bind:checked={s.appearance.clock} /> Show clock and date</label>
       {#if s.appearance.clock}
+        <label class="check"><input type="checkbox" bind:checked={s.appearance.showGreeting} /> Show greeting</label>
+        {#if s.appearance.showGreeting}
+          <label class="field"><span>Greeting</span><input type="text" bind:value={s.appearance.greeting} placeholder="Defaults to Good morning / afternoon / evening" /></label>
+        {/if}
         <div class="two">
           <label class="field">
             <span>Time zone</span>
@@ -328,6 +397,35 @@
         {/if}
         <p class="muted small">Preview: <strong>{formatTime(preview, s.appearance)}</strong>{s.appearance.dateFormat !== 'none' ? ' · ' + formatDate(preview, s.appearance) : ''}</p>
       {/if}
+      <label class="check">
+        <input type="checkbox" checked={s.weather.enabled} disabled={!s.weather.place} onchange={(e) => (s!.weather.enabled = (e.target as HTMLInputElement).checked)} />
+        Show weather{s.weather.place ? ` for ${s.weather.place}` : ' (pick a place first)'}
+      </label>
+      <div class="field">
+        <span>{s.weather.place ? 'Change place' : 'Place for the weather'}</span>
+        <form class="row nowrap" onsubmit={(e) => (e.preventDefault(), findPlace())}>
+          <input type="search" bind:value={placeQ} placeholder="Town or city" />
+          <button class="btn" disabled={placeQ.trim().length < 2}>Find</button>
+        </form>
+        {#if placeMsg}<small>{placeMsg}</small>{/if}
+        {#each places as p (p.lat + ',' + p.lon)}
+          <button class="place" onclick={() => pickPlace(p)}>{p.name}<span class="muted small">{[p.region, p.country].filter(Boolean).join(', ')}</span></button>
+        {/each}
+      </div>
+      {#if s.weather.place}
+        <div class="two">
+          <label class="field">
+            <span>Temperature</span>
+            <select bind:value={s.weather.units}><option value="celsius">°C</option><option value="fahrenheit">°F</option></select>
+          </label>
+        </div>
+      {/if}
+      <p class="muted small">
+        From <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>, free and open source, no account needed. The CasaDash
+        server asks it every 15 minutes, sending only the place's coordinates. Visitors see the weather but not the place.
+      </p>
+
+      <h4>Search</h4>
       <label class="check"><input type="checkbox" bind:checked={s.search.enabled} /> Show search bar</label>
       {#if s.search.enabled}
         <label class="field">
@@ -341,6 +439,8 @@
           <small>Typing filters your apps; Enter searches the web (or opens the only matching app).</small>
         </label>
       {/if}
+    {:else if tab === 'media'}
+      <MediaTab bind:s />
     {:else if tab === 'widgets'}
       <h4>Docker host stats</h4>
       <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> Show CPU / RAM / disk / network of the machine CasaDash runs on</label>
@@ -450,6 +550,37 @@
 </Modal>
 
 <style>
+  h4.first {
+    margin-top: 4px;
+  }
+  .logo {
+    flex: none;
+    display: inline-flex;
+    width: 28px;
+    height: 28px;
+  }
+  .logo img {
+    width: 28px;
+    height: 28px;
+  }
+  .nowrap input {
+    flex: 1;
+    min-width: 0;
+  }
+  .place {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    margin-top: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--glass-border);
+    background: var(--input);
+    color: inherit;
+    cursor: pointer;
+  }
   .tabs {
     display: flex;
     flex-wrap: wrap;

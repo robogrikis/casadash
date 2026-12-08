@@ -44,6 +44,7 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - API tokens for automation (needed by the MCP server)
 - SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
+- [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)
 - per-group layouts (list or compact)
 - uptime history and response-time sparklines on tiles
 - down/up notifications (ntfy, Gotify, Discord)

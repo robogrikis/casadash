@@ -54,9 +54,17 @@ export interface Settings {
     dateFormat: 'long' | 'short' | 'iso' | 'dmy' | 'mdy' | 'custom' | 'none'
     dateCustom: string
     videoPaused: boolean
+    /** shown instead of a video wallpaper where it can't play or is switched off */
+    fallback: string
+    /** logo and title at the top left */
+    brand: boolean
+    /** icon like a tile's; '' = CasaDash's */
+    logo: string
+    showGreeting: boolean
   }
   widgets: { host: boolean; docker: boolean; public: boolean }
   search: { enabled: boolean; provider: string }
+  weather: WeatherSettings
   docker: DockerEndpoint[]
 }
 
@@ -304,4 +312,42 @@ export interface WidgetResult {
   data?: unknown
   fetched: string
   error?: string
+}
+
+export interface WeatherSettings {
+  enabled: boolean
+  /** place name, lat and lon are only sent to the logged-in admin */
+  place: string
+  lat: number
+  lon: number
+  units: 'celsius' | 'fahrenheit'
+}
+
+export interface WeatherNow {
+  temp: number
+  high: number
+  low: number
+  /** WMO weather code */
+  code: number
+  day: boolean
+  units: 'celsius' | 'fahrenheit'
+  place?: string
+}
+
+export interface Place {
+  name: string
+  region?: string
+  country?: string
+  lat: number
+  lon: number
+}
+
+export interface UploadFile {
+  name: string
+  url: string
+  kind: 'image' | 'video'
+  size: number
+  modified: string
+  usedBy: string[]
+  video?: { codec?: string; sound: boolean; fragmented?: boolean }
 }

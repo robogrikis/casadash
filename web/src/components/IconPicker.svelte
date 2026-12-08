@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../lib/api'
+  import { api, type UploadFile } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
@@ -46,11 +46,22 @@
     results = scored.slice(0, 48).map((s) => s[1])
   }
 
+  // images uploaded earlier (Settings → Media), to reuse
+  let uploads = $state<UploadFile[]>([])
+  async function loadUploads() {
+    try {
+      uploads = (await api.get<UploadFile[]>('/api/uploads')).filter((f) => f.kind === 'image')
+    } catch {
+      uploads = []
+    }
+  }
+
   function toggle() {
     open = !open
     if (open) {
       query = ''
       ensure().then(search)
+      loadUploads()
     }
   }
 
@@ -81,6 +92,25 @@
   </div>
   {#if open}
     <div class="drop">
+      {#if uploads.length && !query}
+        <div class="muted small">Your uploads</div>
+        <div class="grid">
+          {#each uploads.slice(0, 24) as f (f.name)}
+            <button
+              type="button"
+              class="cell"
+              class:sel={value === f.url}
+              title="Uploaded {new Date(f.modified).toLocaleDateString()}"
+              onclick={() => {
+                value = f.url
+                open = false
+              }}
+            >
+              <AppIcon icon={f.url} name="" size={34} />
+            </button>
+          {/each}
+        </div>
+      {/if}
       <input type="search" placeholder="Search {all?.length ?? ''} dashboard icons…" bind:value={query} oninput={search} />
       {#if loading}
         <p class="muted">Loading icons…</p>
