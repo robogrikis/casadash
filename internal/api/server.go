@@ -52,7 +52,9 @@ type Server struct {
 	mu     sync.Mutex
 	docker map[string]*docker.Client
 
-	icons iconCache
+	icons      iconCache
+	iconFiles  iconFiles
+	iconClient *http.Client // fetches icon files (tests replace it)
 
 	natives     []plugins.Package // compiled into CasaDash
 	legacy      []plugins.Package // Light plugins that shipped inside CasaDash up to 0.7
@@ -116,7 +118,7 @@ func New(o Options) (*Server, error) {
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{}, catalogs: map[string]*catalogCache{},
 		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
-		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI,
+		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI, iconClient: http.DefaultClient,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -133,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	// public
 	m.HandleFunc("GET /api/state", s.handleState)
 	m.HandleFunc("GET /api/health", s.handleHealth)
+	m.HandleFunc("GET /api/icon/{name}", s.handleIconFile)
 	m.HandleFunc("POST /api/auth/setup", s.handleSetup)
 	m.HandleFunc("POST /api/auth/login", s.handleLogin)
 	m.HandleFunc("POST /api/auth/logout", s.handleLogout)

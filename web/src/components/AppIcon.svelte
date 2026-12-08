@@ -1,10 +1,10 @@
 <script lang="ts">
   import { hue, iconUrl, initials, isGlyph } from '../lib/util'
 
-  let { icon, name, size = 48 }: { icon: string; name: string; size?: number } = $props()
+  let { icon, name, size = 48, direct = false }: { icon: string; name: string; size?: number; direct?: boolean } = $props()
   let failed = $state(false)
   let triedSvg = $state(false)
-  let src = $derived(iconUrl(icon, triedSvg ? 'svg' : 'png'))
+  let src = $derived(iconUrl(icon, triedSvg ? 'svg' : 'png', direct))
 
   $effect(() => {
     // reset when icon changes

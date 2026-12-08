@@ -8,7 +8,7 @@
   import { onMount } from 'svelte'
   import { api, type PluginAction, type WidgetResult, type WidgetSummary } from '../lib/api'
   import { store } from '../lib/store.svelte'
-  import { level } from '../lib/util'
+  import { every, friendlyError, level } from '../lib/util'
   import AppIcon from './AppIcon.svelte'
 
   let { w }: { w: WidgetSummary } = $props()
@@ -105,17 +105,18 @@
 
   onMount(() => {
     tick()
-    const t = setInterval(tick, 30_000)
+    const stop = every(tick, 30_000)
     window.addEventListener('message', onMessage)
     const show = setTimeout(() => (drawn = true), 8000) // never hide a plugin UI for good
     return () => {
-      clearInterval(t)
+      stop()
       clearTimeout(show)
       window.removeEventListener('message', onMessage)
     }
   })
 
-  let title = $derived(w.title || res?.title || w.plugin)
+  let title = $derived(w.title || res?.title || w.name || w.plugin)
+  let problem = $derived(err || res?.error || '')
 </script>
 
 <section class="glass widget plugin">
@@ -125,8 +126,8 @@
       {#if res?.link}<a href={res.link} target="_blank" rel="noopener noreferrer">{title}</a>{:else}{title}{/if}
     </h3>
   </header>
-  {#if err || res?.error}
-    <p class="err-text small">{err || res?.error}</p>
+  {#if problem}
+    <p class="err-text small" title={store.state?.authed ? problem : undefined}>{friendlyError(problem)}</p>
   {/if}
   {#if w.ui}
     <div class="frame">
@@ -256,6 +257,7 @@
     padding-top: 0;
   }
   li a {
+    min-height: 24px;
     text-decoration: none;
     display: -webkit-box;
     -webkit-line-clamp: 2;

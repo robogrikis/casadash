@@ -731,8 +731,17 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, "widget not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.plugEng.Get(r.Context(), wd.ID, p.Manifest, wd.Settings))
+	res := s.plugEng.Get(r.Context(), wd.ID, p.Manifest, wd.Settings)
+	if res.Error != "" && !s.isAuthed(r) {
+		// Errors name the addresses behind the widget; visitors don't need them.
+		out := *res
+		out.Error = visitorWidgetError
+		res = &out
+	}
+	writeJSON(w, http.StatusOK, res)
 }
+
+const visitorWidgetError = "unavailable"
 
 func clip(s string, n int) string {
 	s = strings.TrimSpace(s)

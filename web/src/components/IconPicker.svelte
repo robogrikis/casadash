@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type UploadFile } from '../lib/api'
+  import { dayText } from '../lib/util'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
@@ -83,7 +84,7 @@
 <div class="picker">
   <div class="row">
     <button type="button" class="preview" onclick={toggle} aria-label="Choose icon">
-      <AppIcon icon={value} name={name || '?'} size={44} />
+      <AppIcon icon={value} name={name || '?'} size={44} direct />
     </button>
     <input type="text" bind:value placeholder="jellyfin · mdi-floppy · si-github · https://…" />
     <button type="button" class="btn small" onclick={toggle}><Icon name="search" /> Browse</button>
@@ -100,7 +101,7 @@
               type="button"
               class="cell"
               class:sel={value === f.url}
-              title="Uploaded {new Date(f.modified).toLocaleDateString()}"
+              title="Uploaded {dayText(f.modified)}"
               onclick={() => {
                 value = f.url
                 open = false
@@ -127,7 +128,7 @@
                 open = false
               }}
             >
-              <AppIcon icon={r.n} name={r.n} size={34} />
+              <AppIcon icon={r.n} name={r.n} size={34} direct />
               <span>{r.n}</span>
             </button>
           {:else}

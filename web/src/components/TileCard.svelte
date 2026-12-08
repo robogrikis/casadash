@@ -192,6 +192,22 @@
       transform: rotate(0.6deg);
     }
   }
+  /* phones: the whole name on up to two lines instead of "Home-assi…" */
+  @media (max-width: 600px) {
+    .tile:not(.wide) {
+      padding-inline: 4px;
+    }
+    .name {
+      white-space: normal;
+      overflow-wrap: break-word;
+      hyphens: auto;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      -webkit-box-orient: vertical;
+      font-size: 12.5px;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     .editing {
       animation: none;

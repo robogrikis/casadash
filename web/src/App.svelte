@@ -5,6 +5,7 @@
   import { api, type Group, type Page, type Tile } from './lib/api'
   import { store } from './lib/store.svelte'
   import { formatDate, formatTime, hourIn } from './lib/time'
+  import { every } from './lib/util'
   import DockerPanel from './components/DockerPanel.svelte'
   import GridWidget from './components/GridWidget.svelte'
   import ResizeHandle from './components/ResizeHandle.svelte'
@@ -181,8 +182,7 @@
     void st?.settings.weather?.lat
     void st?.settings.weather?.units
     loadWeather()
-    const t = setInterval(loadWeather, 10 * 60000)
-    return () => clearInterval(t)
+    return every(loadWeather, 10 * 60000)
   })
   let weatherText = $derived.by(() => {
     if (!weather) return ''
@@ -210,14 +210,14 @@
       if (store.state?.needsSetup) store.loginOpen = true
     })
     store.loadHealth()
-    const h = setInterval(() => store.loadHealth(), 15000)
+    const h = every(() => store.loadHealth(), 15000)
     const c = setInterval(() => (now = new Date()), 1000)
-    const r = setInterval(() => !store.editing && !dragging && store.load(), 60000)
+    const r = every(() => !store.editing && !dragging && store.load(), 60000)
     return () => {
       window.removeEventListener('hashchange', onHash)
-      clearInterval(h)
+      h()
       clearInterval(c)
-      clearInterval(r)
+      r()
     }
   })
 
@@ -366,6 +366,7 @@
 {:else if st}
   <div class="page" style="--row: {rowH}px; --gap: {GAP}px" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
     <header class="top">
+      <h1 class="sr-only">{st.settings.title || 'CasaDash'}</h1>
       {#if ap?.brand !== false}
         <div class="brand">
           {#if ap?.logo}<AppIcon icon={ap.logo} name={st.settings.title} size={28} />{:else}<img src="/favicon.svg" alt="" />{/if}
@@ -374,13 +375,13 @@
       {/if}
       <div class="spacer"></div>
       {#if st.authed && st.settings.widgets.docker}
-        <button class="icon-btn" title="Docker" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
+        <button class="icon-btn" title="Docker" aria-label="Docker" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
       {/if}
-      <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
+      <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
         <Icon name={store.editing ? 'check' : 'edit'} />
       </button>
-      <button class="icon-btn" title="Settings" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="gear" /></button>
-      <button class="icon-btn" title={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
+      <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="gear" /></button>
+      <button class="icon-btn" title={st.authed ? 'Logged in' : 'Log in'} aria-label={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
         <Icon name={st.authed ? 'unlock' : 'lock'} />
       </button>
     </header>
@@ -440,7 +441,7 @@
         {@const pi = pages.findIndex((p) => p.id === page!.id)}
         <div class="pagebar glass">
           <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Page name" />
-          <label class="check" title="Visitors who aren't logged in can see this page (apps and widgets marked private stay hidden)">
+          <label class="check" title="Visitors who aren't logged in can see this page, with the addresses its apps and widgets link to. Apps and widgets marked private stay hidden.">
             <input type="checkbox" checked={page.public} onchange={(e) => updatePage(page!, { public: (e.target as HTMLInputElement).checked })} /> Visible without login
           </label>
           <label class="check" title="Show the column of widgets on this page">
@@ -499,8 +500,13 @@
                 <button class="mini" title="Move down" onclick={() => moveGroup(gi, 1)} disabled={gi === layout.length - 1}>↓</button>
                 <button class="mini danger" title="Delete group" onclick={() => deleteGroup(g)}><Icon name="trash" /></button>
               {:else}
-                <h2>{g.name}</h2>
                 {@const apps = g.tiles.filter((t) => !t.widget).length}
+                {@const shut = device.folded.includes(g.id) && !query.trim()}
+                <h2>
+                  <button class="fold" class:shut aria-expanded={!shut} title={shut ? 'Show' : 'Fold (on this device)'} onclick={() => device.toggleFold(g.id)}>
+                    {g.name}<Icon name="chevron" />
+                  </button>
+                </h2>
                 {#if apps}<span class="count">{apps}</span>{/if}
               {/if}
             </div>
@@ -555,7 +561,7 @@
                   </select>
                 {/if}
               </div>
-            {:else}
+            {:else if !device.folded.includes(g.id) || query.trim()}
               <div class="grid">
                 {#each g.tiles as t (t.id)}
                   {@const [w, h] = cellsOf(t)}
@@ -794,6 +800,35 @@
     font-size: 16px;
     font-weight: 650;
     text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+  }
+  .fold {
+    all: unset;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    border-radius: 6px;
+  }
+  .fold :global(svg) {
+    width: 14px;
+    height: 14px;
+    opacity: 0;
+    transition:
+      opacity 0.15s,
+      transform 0.15s;
+  }
+  .fold:hover :global(svg),
+  .fold:focus-visible :global(svg),
+  .fold.shut :global(svg) {
+    opacity: 0.7;
+  }
+  .fold.shut :global(svg) {
+    transform: rotate(-90deg);
+  }
+  @media (hover: none) {
+    .fold :global(svg) {
+      opacity: 0.5;
+    }
   }
   .count {
     font-size: 12px;

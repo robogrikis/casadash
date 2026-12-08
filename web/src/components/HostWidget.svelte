@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, type HostStats } from '../lib/api'
-  import { bytes, level, pct, rate, uptime } from '../lib/util'
+  import { bytes, every, level, pct, rate, uptime } from '../lib/util'
   import Icon from './Icon.svelte'
 
   let s = $state<HostStats | null>(null)
@@ -18,8 +18,7 @@
 
   onMount(() => {
     tick()
-    const t = setInterval(tick, 3000)
-    return () => clearInterval(t)
+    return every(tick, 3000)
   })
 
   let mem = $derived(s ? pct(s.memUsed, s.memTotal) : 0)

@@ -115,7 +115,7 @@
     <label class="check"><input type="checkbox" bind:checked={form.newTab} /> Open in new tab</label>
     <label class="check"><input type="checkbox" bind:checked={form.ping} /> Show online status</label>
     <label class="check" title="When off, only you (logged in) see this app">
-      <input type="checkbox" bind:checked={form.visible} /> Visible without login <span class="muted small">(on pages that are visible without login)</span>
+      <input type="checkbox" bind:checked={form.visible} /> Visible without login
     </label>
     {#if form.ping}
       <label class="field">

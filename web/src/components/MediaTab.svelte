@@ -4,6 +4,7 @@
   // folder is shown, never the rest of the server's disk.
   import { onMount } from 'svelte'
   import { api, type Settings, type UploadFile } from '../lib/api'
+  import { dayText } from '../lib/util'
   import { store } from '../lib/store.svelte'
   import Icon from './Icon.svelte'
 
@@ -27,7 +28,7 @@
   function size(b: number) {
     return b < 1 << 20 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / (1 << 20)).toFixed(b < 10 << 20 ? 1 : 0)} MB`
   }
-  const day = (d: string) => new Date(d).toLocaleDateString()
+  const day = (d: string) => dayText(d)
   const codec = (c?: string) => (c === 'avc1' ? 'H.264' : c === 'hvc1' || c === 'hev1' ? 'HEVC' : c === 'av01' ? 'AV1' : c === 'vp09' ? 'VP9' : c || '')
 
   // the Settings drawer saves these with its Save button
@@ -102,10 +103,7 @@
   }
 </script>
 
-<p class="muted small">
-  Everything uploaded to this CasaDash: wallpapers, logos and app icons. Files that are in use can't be deleted; choose something else there
-  first. Videos lose their sound track when uploaded, so your computer doesn't list the wallpaper as playing media.
-</p>
+<p class="muted small">Your wallpapers, logos and icons. Files in use can't be deleted. Videos are saved without sound.</p>
 <div class="row">
   <button class="btn primary" disabled={upPct !== null} onclick={() => input.click()}><Icon name="upload" /> Upload image or video</button>
   <input bind:this={input} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden onchange={upload} />
@@ -155,7 +153,6 @@
       </div>
     {/each}
   </div>
-  <p class="muted small">To use an image as an app icon, open the app's editor and press Browse: your uploads are listed first.</p>
 {/if}
 
 <style>

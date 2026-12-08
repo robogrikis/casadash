@@ -64,7 +64,7 @@
     return null
   }
   function sourceText(p: PluginView) {
-    if (p.native) return 'built into CasaDash · updates come with CasaDash'
+    if (p.native) return 'built in'
     const r = repoOf(p.source)
     return r ? `from ${r.name}` : 'from a link'
   }
@@ -242,9 +242,8 @@
   {/if}
 {:else}
   <p class="muted small">
-    Plugins add widgets to your dashboard. Each plugin can have several widgets, for example one per RSS feed. They come from the
-    <a href="https://github.com/robogrikis/casadash-plugins" target="_blank" rel="noreferrer">casadash-plugins</a> repository, and you can
-    add other repositories. <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
+    Plugins add widgets, as many as you like each.
+    <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
   </p>
 
   <h4>Part of CasaDash</h4>
@@ -256,7 +255,6 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
-    <small class="muted">Saved with the Save button below. Everything else, Pulse and Pi-hole included, comes as a plugin: see Get plugins.</small>
   </div>
 
   {#if !data}
@@ -358,17 +356,10 @@
         <p class="muted small">Everything from {r.name} is installed.</p>
       {/if}
     {/each}
-    <small class="muted"
-      >CasaDash reads these lists when you open this tab. The official one is
-      <a href="https://github.com/robogrikis/casadash-plugins" target="_blank" rel="noreferrer">casadash-plugins</a>; installing from it needs
-      internet, except Native plugins, which are already inside CasaDash.</small
-    >
 
     <h4>Plugin repositories</h4>
     <p class="muted small">
-      Add the catalog link of someone else's plugin repository to list its plugins here. Their plugins are <strong>not verified</strong>:
-      they may break or misbehave, so read <a href={REVIEW} target="_blank" rel="noreferrer">how to check a plugin</a> before you install
-      one. Other repositories can offer Light and Sandboxed plugins only; Native plugins come only with CasaDash itself.
+      Plugins from other repositories are <strong>not verified</strong>: <a href={REVIEW} target="_blank" rel="noreferrer">how to check a plugin</a>.
     </p>
     {#each data.repos as u (u)}
       <div class="wrow">
@@ -386,11 +377,7 @@
       <input type="url" bind:value={installUrl} placeholder="https://…/manifest.json" />
       <button class="btn" disabled={!installUrl.trim() || busy} onclick={installFromUrl}>Install</button>
     </div>
-    <small class="muted">
-      A plugin runs on the CasaDash server and can only contact the hosts it declares, plus addresses you type into its settings; it
-      never sees your other secrets. Sandboxed plugins run with no files, limited memory and time, and the same network rules; their
-      download is checked against the checksum in their manifest. Installing a plugin with the same id again updates it.
-    </small>
+    <small class="muted">Plugins can only contact the hosts they declare and the addresses you type into their settings.</small>
   {/if}
 {/if}
 

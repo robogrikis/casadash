@@ -1,7 +1,18 @@
 // Preferences kept on this device only (in the browser), not on the server:
-// a phone can skip the video wallpaper while a desktop plays it.
+// a phone can skip the video wallpaper or fold groups while a desktop
+// plays it and shows everything.
 
 const KEY = 'casadash.videoWallpaper'
+const FOLDED = 'casadash.foldedGroups'
+
+function loadFolded(): number[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(FOLDED) ?? '[]')
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'number') : []
+  } catch {
+    return []
+  }
+}
 
 function saveData(): boolean {
   const c = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
@@ -19,6 +30,14 @@ class Device {
   setVideo(on: boolean) {
     this.videoChoice = on ? 'on' : 'off'
     localStorage.setItem(KEY, this.videoChoice)
+  }
+
+  /** groups folded on this device */
+  folded = $state<number[]>(loadFolded())
+
+  toggleFold(id: number) {
+    this.folded = this.folded.includes(id) ? this.folded.filter((x) => x !== id) : [...this.folded, id]
+    localStorage.setItem(FOLDED, JSON.stringify(this.folded))
   }
 }
 

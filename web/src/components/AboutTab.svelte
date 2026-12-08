@@ -3,6 +3,7 @@
   // GitHub only when this tab is opened (at most twice a day).
   import { onMount } from 'svelte'
   import { api, type AboutInfo } from '../lib/api'
+  import { dayText } from '../lib/util'
   import Icon from './Icon.svelte'
 
   let info = $state<AboutInfo | null>(null)
@@ -21,7 +22,7 @@
   }
   onMount(() => load())
 
-  const day = (s: string) => (s ? new Date(s).toLocaleDateString() : '')
+  const day = (s: string) => (s ? dayText(s) : '')
   const ago = (s: string) => {
     if (!s) return ''
     const m = Math.round((Date.now() - new Date(s).getTime()) / 60000)
@@ -66,7 +67,7 @@
       <button class="btn small" disabled={checking} onclick={() => load(true)}><Icon name="refresh" /> {checking ? 'Checking…' : 'Check now'}</button>
     </div>
   </div>
-  <p class="muted small">CasaDash looks for a new release only while this tab is open, at most twice a day. It asks GitHub for the latest version number and sends nothing about your dashboard.</p>
+  <p class="muted small">Checked on GitHub while this tab is open, at most twice a day.</p>
 
   <h4>Plugins</h4>
   <ul class="plugs">
@@ -74,7 +75,7 @@
       <li><span>{p.name}</span><span class="muted small">{p.version} · {kinds[p.kind] ?? p.kind}</span></li>
     {/each}
   </ul>
-  <p class="muted small">Native plugins update with CasaDash; updates for the others show in the Plugins tab.</p>
+  <p class="muted small">Native plugins update with CasaDash; others in the Plugins tab.</p>
 
   <h4>Links</h4>
   <ul class="links">

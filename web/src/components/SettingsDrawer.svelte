@@ -274,7 +274,7 @@
           <small>Uploading… {upPct}%</small>
         {/if}
         <input type="text" bind:value={s.appearance.wallpaper} placeholder="Image or video URL, /uploads/…, or a CSS gradient" />
-        <small>Images up to 10 MB; videos (.mp4, .webm, .mov) up to 300 MB play muted on a loop.</small>
+        <small>Images up to 10 MB, videos up to 300 MB (muted, on a loop).</small>
         <details class="guide">
           <summary>Using a video as wallpaper</summary>
           <ol class="small">
@@ -305,14 +305,10 @@
         {/key}
         {#if videoErr}<p class="err small">{videoErr}</p>{/if}
         <label class="check"><input type="checkbox" bind:checked={s.appearance.videoPaused} /> Don't animate: show the video's first frame as a still</label>
-        <label class="check" title="Saved in this browser only, not for everyone">
+        <label class="check" title="Only this browser; others keep playing it. Applies at once.">
           <input type="checkbox" checked={device.videoOn} onchange={(e) => device.setVideo((e.target as HTMLInputElement).checked)} />
           Play the video on <strong>this device</strong>
         </label>
-        <p class="muted small">
-          Video pauses while the tab is hidden and when your system asks for reduced motion. Each phone or computer can switch it off for
-          itself (applies at once, no need to save); it then shows the wallpaper below, as do browsers that can't play the video.
-        </p>
         <div class="field">
           <span>Wallpaper when the video is off or can't play</span>
           <div class="wps">
@@ -323,7 +319,6 @@
             <input bind:this={fbInput} type="file" accept="image/*" hidden onchange={(e) => uploadTo(e, 'fallback')} />
           </div>
           <input type="text" bind:value={s.appearance.fallback} placeholder="Image URL, /uploads/…, a CSS gradient or a colour (#1d2b44); empty = default" />
-          <small>Tip: a still from the video works well. Take a screenshot of it and upload that.</small>
         </div>
       {/if}
       <label class="field"><span>Background blur: {s.appearance.blur}px</span><input type="range" min="0" max="40" bind:value={s.appearance.blur} /></label>
@@ -420,10 +415,7 @@
           </label>
         </div>
       {/if}
-      <p class="muted small">
-        From <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>, free and open source, no account needed. The CasaDash
-        server asks it every 15 minutes, sending only the place's coordinates. Visitors see the weather but not the place.
-      </p>
+      <p class="muted small">From <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>. Only the place's coordinates are sent.</p>
 
       <h4>Search</h4>
       <label class="check"><input type="checkbox" bind:checked={s.search.enabled} /> Show search bar</label>
@@ -436,7 +428,7 @@
             <option value="https://search.brave.com/search?q={'{q}'}">Brave</option>
             <option value="https://www.startpage.com/do/search?q={'{q}'}">Startpage</option>
           </select>
-          <small>Typing filters your apps; Enter searches the web (or opens the only matching app).</small>
+          <small>Typing filters your apps; Enter searches the web.</small>
         </label>
       {/if}
     {:else if tab === 'media'}
@@ -444,32 +436,26 @@
     {:else if tab === 'widgets'}
       <h4>Docker host stats</h4>
       <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> Show CPU / RAM / disk / network of the machine CasaDash runs on</label>
-      <p class="muted small">In Docker, mount the host's <code>/proc</code> at <code>/host/proc</code> (see docker-compose.yml) to see the LXC's numbers.</p>
-
-      <h4>Pulse</h4>
-      <p class="muted small">Pulse is a built-in plugin now: add a Pulse widget in <button class="link" onclick={() => (tab = 'plugins')}>Plugins</button>.</p>
+      <p class="muted small">In Docker, mount the host's <code>/proc</code> at <code>/host/proc</code>.</p>
 
       <h4>Visitors</h4>
       <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Host stats visible without login</label>
       <p class="muted small">
-        Visitors who aren't logged in see only pages marked <em>Visible without login</em> (in edit mode, under the page tabs). On those pages, apps and plugin widgets are
-        shown unless you untick <em>Visible without login</em> in their editor.
+        Visitors see what's marked <em>Visible without login</em>: pages, apps and widgets, with the addresses they link to. Reachable from the
+        internet? Hide widgets like Pulse or Pi-hole.
       </p>
     {:else if tab === 'plugins'}
       <PluginsTab bind:s={s!} goto={(t) => (tab = t)} />
     {:else if tab === 'docker'}
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> Show Docker button in the top bar</label>
-      <p class="muted small">
-        Add one entry per Docker host (each machine or LXC that runs Docker). On each host run the small <strong>CasaDash agent</strong>:
-        it lets CasaDash list containers and start / stop / restart them, and nothing else, and it needs a token.
-      </p>
+      <p class="muted small">One entry per Docker host. Each runs the small <strong>CasaDash agent</strong>, which can only list, start, stop and restart containers.</p>
       {#each s.docker as ep, i (i)}
         <div class="ep">
           <div class="two">
             <label class="field"><span>Name</span><input type="text" bind:value={ep.name} placeholder="Docker host 1" /></label>
             <label class="field"><span>Agent URL</span><input type="text" bind:value={ep.url} placeholder="http://192.168.1.x:9380" /></label>
             <label class="field"><span>Host address for port links</span><input type="text" bind:value={ep.hostAddr} placeholder="192.168.1.x" /></label>
-            <label class="field"><span>Manager URL (optional)</span><input type="text" bind:value={ep.manageUrl} placeholder={'https://manager.lan/compose/{stack}'} /><small>A web UI for this host (Dockge, Portainer, ...). Put <code>{'{stack}'}</code> where the stack name goes to link each stack, e.g. Dockge: <code>{'https://dockge.lan/compose/{stack}'}</code>.</small></label>
+            <label class="field"><span>Manager URL (optional)</span><input type="text" bind:value={ep.manageUrl} placeholder={'https://manager.lan/compose/{stack}'} /><small>Dockge, Portainer… <code>{'{stack}'}</code> becomes the stack name.</small></label>
           </div>
           <label class="field">
             <span>Agent token</span>
@@ -507,7 +493,7 @@
       <button class="btn" onclick={() => s!.docker.push({ id: '', name: `Docker ${s!.docker.length + 1}`, url: 'http://', token: '', hostAddr: '', manageUrl: '' })}><Icon name="plus" /> Add Docker host</button>
     {:else if tab === 'import'}
       <h4>Import from homepage (gethomepage.dev)</h4>
-      <p class="muted small">Pick your <code>services.yaml</code> and/or <code>bookmarks.yaml</code>. They are added to the page you have open{store.state?.pages && store.state.pages.length > 1 ? ` (${store.state.pages.find((x) => x.id === store.pageId)?.name ?? 'Home'})` : ''}; groups with the same name are merged and duplicates skipped.</p>
+      <p class="muted small">Added to the page you have open{store.state?.pages && store.state.pages.length > 1 ? ` (${store.state.pages.find((x) => x.id === store.pageId)?.name ?? 'Home'})` : ''}. Groups with the same name merge.</p>
       <div class="two">
         <label class="btn filebtn"><Icon name="upload" /> services.yaml {services ? '✓' : ''}<input type="file" accept=".yaml,.yml" hidden onchange={(e) => readInto(e, 'services')} /></label>
         <label class="btn filebtn"><Icon name="upload" /> bookmarks.yaml {bookmarks ? '✓' : ''}<input type="file" accept=".yaml,.yml" hidden onchange={(e) => readInto(e, 'bookmarks')} /></label>
@@ -520,13 +506,13 @@
         <a class="btn" href="/api/export" download><Icon name="download" /> Download backup</a>
         <label class="btn"><Icon name="upload" /> Restore…<input type="file" accept=".json" hidden onchange={restore} /></label>
       </div>
-      <p class="muted small">Backups don't include tokens, passwords or other secrets (Docker agents, plugin settings).</p>
+      <p class="muted small">Without tokens, passwords or other secrets.</p>
 
       <h4>Diagnostics</h4>
       <div class="row">
         <a class="btn" href="/api/diagnostics" download><Icon name="download" /> Download diagnostics</a>
       </div>
-      <p class="muted small">A report to attach when something doesn't work: versions, memory, how long each plugin takes and its errors, health checks and recent log lines. Names of your apps are left out, and addresses, emails, passwords and keys are replaced by placeholders like <code>&lt;host-1&gt;</code>. Open it and check it before you share it.</p>
+      <p class="muted small">For bug reports. App names, addresses and keys are replaced by placeholders; check it before you share it.</p>
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
@@ -729,14 +715,5 @@
   }
   code {
     font-size: 12px;
-  }
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
-    font: inherit;
-    color: var(--accent);
-    cursor: pointer;
-    text-decoration: underline;
   }
 </style>

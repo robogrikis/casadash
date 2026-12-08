@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api, type Container, type EndpointContainers, type Suggestion } from '../lib/api'
   import { store } from '../lib/store.svelte'
+  import { every } from '../lib/util'
   import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
@@ -29,8 +30,7 @@
 
   onMount(() => {
     load()
-    const t = setInterval(load, 8000)
-    return () => clearInterval(t)
+    return every(load, 8000)
   })
 
   async function act(ep: string, c: Container, action: string) {

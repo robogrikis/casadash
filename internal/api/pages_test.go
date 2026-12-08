@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/robogrikis/casadash/internal/store"
 )
@@ -121,3 +124,46 @@ func TestWidgetPrivacyMigration(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// adminRequest returns a request carrying a valid session cookie.
+func adminRequest(t *testing.T, s *Server, method, target string) *http.Request {
+	t.Helper()
+	tok, err := s.store.NewSession(context.Background(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(method, target, nil)
+	r.AddCookie(&http.Cookie{Name: cookieName, Value: tok})
+	return r
+}
+
+// Widget errors name the address behind the widget (dial tcp 192.168.1.x:...),
+// so visitors get a plain "unavailable" and only the admin sees the details.
+func TestWidgetErrorHiddenFromVisitors(t *testing.T) {
+	s := testServer(t)
+	installLight(t, s, "rss")
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close() // nothing listens there any more
+	_, w := call(t, s.handleWidgetCreate, "POST", "/", map[string]any{"plugin": "rss", "settings": map[string]any{"url": deadURL}})
+	id := w["id"].(string)
+
+	_, res := call(t, s.handleWidgetData, "GET", "/", nil, "id", id)
+	if res["error"] != visitorWidgetError {
+		t.Errorf("visitor error: %v", res["error"])
+	}
+	host := strings.TrimPrefix(deadURL, "http://")
+	if b, _ := json.Marshal(res); strings.Contains(string(b), host) {
+		t.Errorf("visitor sees the address: %s", b)
+	}
+
+	req := adminRequest(t, s, "GET", "/")
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	s.handleWidgetData(rec, req)
+	var admin map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &admin)
+	if e, _ := admin["error"].(string); e == "" || e == visitorWidgetError {
+		t.Errorf("admin should see the real error: %v", admin["error"])
+	}
+}

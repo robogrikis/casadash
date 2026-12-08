@@ -1,10 +1,10 @@
 # Roadmap
 
-## Where things stand: v0.2.x, early testing
+## Where things stand: v0.8.x, early testing
 
 CasaDash works, but it has only been tested in one homelab. Expect rough edges and breaking changes before v1.0.
 
-**Done (v0.2):** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation.
+**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1). Details per release are below and in the GitHub releases.
 
 **Needs testing on real hardware**, so please report what breaks:
 
@@ -45,6 +45,9 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
 - [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)
+- [x] tidy-up (v0.8.2): shorter Settings texts, widget errors hidden from visitors and written in plain words, no polling in hidden tabs, icons kept on the server, foldable groups and full app names on phones, keyboard focus ring
+- a compact links (bookmarks) widget, notes, an embed (iframe) widget and a calendar (iCal, upcoming *arr releases)
+- login through a reverse proxy (Authelia, Authentik forward auth)
 - per-group layouts (list or compact)
 - uptime history and response-time sparklines on tiles
 - down/up notifications (ntfy, Gotify, Discord)
