@@ -165,7 +165,7 @@ So the UI runs in an opaque origin: no cookies, no storage, no network, no acces
 | | `{type: "casadash:open", url}` | open an `http(s)` link in a new tab |
 | | `{type: "casadash:action", action}` | run a declared action (logged-in admin only, after a confirm dialog) |
 
-The casadash-plugins repository has a small helper, `sdk/ui/casadash.js`, that does the messaging, applies the theme as CSS variables and reports the height; its build inlines it into `ui.html`.
+The casadash-plugins repository has a small helper, `sdk/ui/casadash.js`, that does the messaging, applies the theme as CSS variables and reports the height; its build inlines it into `ui.html`. Keep the page background transparent and don't set `color-scheme` in `ui.html`: the frame expects the default (light), and a mismatch makes browsers paint the frame white. Take colours from the theme variables instead.
 
 **`actions`** (up to 8) appear as buttons under a widget without its own UI, or are triggered from the UI. Only a logged-in admin can run them, always after a confirm dialog (with the `confirm` text, if given). CasaDash calls the module with `input.action` set, never caches that result, and refreshes the widget afterwards. Visitors never see the buttons.
 

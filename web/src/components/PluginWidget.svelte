@@ -199,7 +199,10 @@
     width: 100%;
     border: none;
     background: transparent;
-    color-scheme: normal;
+    /* Must match the plugin page's color scheme (light, the default) or the
+       browser paints an opaque white frame. 'normal' would follow this page's
+       <meta name=color-scheme> and turn dark in dark mode. */
+    color-scheme: light;
   }
   /* opacity, not visibility or zero height: browsers pause hidden frames */
   iframe.loading {
