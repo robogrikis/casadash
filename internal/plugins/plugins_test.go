@@ -3,10 +3,12 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -303,5 +305,87 @@ func TestLimitsAndCache(t *testing.T) {
 	e.Get(context.Background(), "w1", m, nil)
 	if calls != 2 {
 		t.Errorf("forget did not clear cache: %d calls", calls)
+	}
+}
+
+// Many viewers asking at once start one run, not one each; a caller that
+// gives up does not cancel it.
+func TestGetRunsOnce(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		time.Sleep(200 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"name":"x","stats":{"blocked":5}}`))
+	}))
+	defer srv.Close()
+	e := engine()
+	m := jsonPlugin(t, strings.TrimPrefix(srv.URL, "http://"), srv.URL+"/ok")
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel() // this caller left already
+	var wg sync.WaitGroup
+	results := make([]*Result, 6)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ctx := context.Background()
+			if i == 0 {
+				ctx = gone
+			}
+			results[i] = e.Get(ctx, "w1", m, nil)
+		}(i)
+		if i == 0 {
+			time.Sleep(20 * time.Millisecond) // let the first one start the run
+		}
+	}
+	wg.Wait()
+	if calls != 1 {
+		t.Errorf("%d runs for one widget", calls)
+	}
+	for i, r := range results[1:] {
+		if r.Error != "" || len(r.Stats) == 0 || r.Stats[0].Value != "5" {
+			t.Errorf("result %d: %+v", i+1, r)
+		}
+	}
+}
+
+// Failures are retried after 30 s, then 1, 2, 4, 5, 5 minutes.
+func TestGetBacksOffOnErrors(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	clock := now
+	e := NewEngine("CasaDash-test")
+	e.Now = func() time.Time { return clock }
+	m := jsonPlugin(t, strings.TrimPrefix(srv.URL, "http://"), srv.URL+"/fail")
+	for i, wait := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+		if r := e.Get(context.Background(), "w1", m, nil); r.Error == "" {
+			t.Fatal("no error")
+		}
+		if calls != i+1 {
+			t.Fatalf("step %d: %d calls", i, calls)
+		}
+		clock = clock.Add(wait - time.Second)
+		e.Get(context.Background(), "w1", m, nil)
+		if calls != i+1 {
+			t.Fatalf("step %d: retried before %s", i, wait)
+		}
+		clock = clock.Add(time.Second)
+	}
+}
+
+func TestTooSlowError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := codeErr(ctx, "plugin", context.Canceled)
+	if !errors.Is(err, ErrTooSlow) || !strings.Contains(err.Error(), "30s") {
+		t.Errorf("%v", err)
 	}
 }

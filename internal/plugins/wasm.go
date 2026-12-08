@@ -37,6 +37,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -61,6 +63,9 @@ const (
 )
 
 type wasmRuntime struct {
+	// slots limits how many code plugins run at the same time, so a slow
+	// plugin can't take every CPU core of a small LXC.
+	slots    chan struct{}
 	once     sync.Once
 	err      error
 	rt       wazero.Runtime
@@ -85,6 +90,7 @@ func (e *Engine) wasmInit() error {
 	w := &e.wasm
 	w.once.Do(func() {
 		ctx := context.Background()
+		w.slots = make(chan struct{}, max(1, min(4, runtime.NumCPU()/2)))
 		cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(codeMemPages).WithCloseOnContextDone(true)
 		w.rt = wazero.NewRuntimeWithConfig(ctx, cfg)
 		w.compiled = map[string]wazero.CompiledModule{}
@@ -159,6 +165,20 @@ func (e *Engine) RunAction(ctx context.Context, m *Manifest, settings map[string
 }
 
 func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]any, action string) (*Result, error) {
+	if err := e.wasmInit(); err != nil {
+		return nil, err
+	}
+	select { // wait for a free slot; the time limit starts after that
+	case e.wasm.slots <- struct{}{}:
+		defer func() {
+			<-e.wasm.slots
+			// A run's memory (up to 256 MB) is garbage now. Hand it back to
+			// the system right away: CasaDash often runs in a small LXC.
+			debug.FreeOSMemory()
+		}()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	ctx, cancel := context.WithTimeout(ctx, codeTimeout)
 	defer cancel()
 	compiled, err := e.compile(ctx, m)
@@ -259,9 +279,12 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 }
 
 // codeErr explains a run that was stopped by the time limit.
+// ErrTooSlow is returned when a code plugin ran out of time.
+var ErrTooSlow = fmt.Errorf("took longer than %s and was stopped; CasaDash tries again in 5 minutes", codeTimeout)
+
 func codeErr(ctx context.Context, what string, err error) error {
 	if ctx.Err() != nil {
-		return fmt.Errorf("%s: stopped after %s", what, codeTimeout)
+		return fmt.Errorf("%s: %w", what, ErrTooSlow)
 	}
 	return fmt.Errorf("%s: %w", what, err)
 }

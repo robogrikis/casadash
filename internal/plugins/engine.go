@@ -63,39 +63,86 @@ type Engine struct {
 	// LoadCode returns the .wasm bytes of a code plugin (set by the server).
 	LoadCode func(m *Manifest) ([]byte, error)
 
-	mu    sync.Mutex
-	cache map[string]cached
-	wasm  wasmRuntime
+	mu       sync.Mutex
+	cache    map[string]cached
+	inflight map[string]*flight
+	wasm     wasmRuntime
 }
 
 type cached struct {
-	res *Result
-	at  time.Time
-	ttl time.Duration
+	res   *Result
+	at    time.Time
+	ttl   time.Duration
+	fails int // failed runs in a row
 }
+
+// flight is a run in progress; others asking for the same widget wait for it.
+type flight struct {
+	done chan struct{}
+	res  *Result
+}
+
+// Retry delays after errors: 30 s, doubling up to 5 minutes. A code plugin
+// that ran out of time waits the longest straight away, so a plugin that is
+// too slow for the machine doesn't keep the CPU busy.
+const (
+	errRetry    = 30 * time.Second
+	errRetryMax = 5 * time.Minute
+)
 
 func NewEngine(userAgent string) *Engine {
-	return &Engine{UserAgent: userAgent, Now: time.Now, client: &http.Client{Timeout: fetchTimeout}, cache: map[string]cached{}}
+	return &Engine{UserAgent: userAgent, Now: time.Now, client: &http.Client{Timeout: fetchTimeout},
+		cache: map[string]cached{}, inflight: map[string]*flight{}}
 }
 
-// Get returns the widget result, from cache while it is fresh.
+// Get returns the widget result, from cache while it is fresh. Only one run
+// per widget happens at a time: while it runs, others get the previous
+// result, or wait for it if there is none.
 func (e *Engine) Get(ctx context.Context, cacheKey string, m *Manifest, settings map[string]any) *Result {
 	key := cacheKey + "|" + settingsHash(m, settings)
 	e.mu.Lock()
 	c, ok := e.cache[key]
-	e.mu.Unlock()
 	if ok && e.Now().Sub(c.at) < c.ttl {
+		e.mu.Unlock()
 		return c.res
 	}
-	res, err := e.Run(ctx, m, settings)
+	if f := e.inflight[key]; f != nil {
+		e.mu.Unlock()
+		if ok {
+			return c.res
+		}
+		select {
+		case <-f.done:
+			return f.res
+		case <-ctx.Done():
+			return &Result{Type: m.Widget.Type, Error: "still loading", Fetched: e.Now()}
+		}
+	}
+	f := &flight{done: make(chan struct{})}
+	e.inflight[key] = f
+	e.mu.Unlock()
+
+	// finish the run even if this caller goes away: others wait for it
+	res, err := e.Run(context.WithoutCancel(ctx), m, settings)
 	ttl, _ := m.Every()
+	fails := 0
 	if err != nil {
 		res = &Result{Type: m.Widget.Type, Error: err.Error(), Fetched: e.Now()}
-		ttl = 30 * time.Second // retry errors sooner
+		if ok && c.fails > 0 {
+			fails = c.fails
+		}
+		fails++
+		ttl = min(errRetryMax, errRetry<<min(fails-1, 10))
+		if errors.Is(err, ErrTooSlow) {
+			ttl = errRetryMax
+		}
 	}
 	e.mu.Lock()
-	e.cache[key] = cached{res: res, at: e.Now(), ttl: ttl}
+	e.cache[key] = cached{res: res, at: e.Now(), ttl: ttl, fails: fails}
+	delete(e.inflight, key)
 	e.mu.Unlock()
+	f.res = res
+	close(f.done)
 	return res
 }
 

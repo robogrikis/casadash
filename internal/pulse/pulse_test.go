@@ -24,7 +24,10 @@ const stateResources = `{
    {"id":"r-ct","type":"system-container","name":"docker-lxc","parentName":"pve","status":"running","cpu":{"current":18},"memory":{"current":46}},
    {"id":"r-dh","type":"docker-host","name":"docker-lxc","status":"online","cpu":{"current":12.5}},
    {"id":"r-dc","type":"app-container","technology":"docker","name":"jellyfin","parentId":"r-dh","status":"running"},
-   {"id":"r-st","type":"storage","name":"local-lvm","status":"available","disk":{"used":30,"total":120}}
+   {"id":"r-st","type":"storage","name":"local-lvm","status":"available","disk":{"used":30,"total":120}},
+   {"id":"r-img","type":"docker-image","name":"nginx:latest","parentId":"r-dh","status":"online"},
+   {"id":"r-net","type":"docker-network","name":"bridge","parentId":"r-dh","status":"online"},
+   {"id":"r-vol","type":"docker-volume","name":"data","parentId":"r-dh","status":"online"}
  ]
 }`
 
@@ -41,6 +44,9 @@ func TestParseResources(t *testing.T) {
 	d := parse(t, stateResources)
 	if d.Format != "resources" || len(d.Resources) != 7 {
 		t.Fatalf("format=%s n=%d", d.Format, len(d.Resources))
+	}
+	if c := d.Counts["docker"]; c.Total != 1 {
+		t.Errorf("Docker images, networks or volumes counted as containers: %+v", c)
 	}
 	by := map[string]Resource{}
 	for _, r := range d.Resources {

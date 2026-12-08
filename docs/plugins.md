@@ -117,6 +117,8 @@ WASI (`wasi_snapshot_preview1`) is available for clocks, random numbers and stdo
 
 Each run uses a fresh instance of the module, so nothing is kept between runs.
 
+When a run fails, CasaDash shows the error and tries again after 30 seconds, then waits twice as long after each further failure, up to 5 minutes. A plugin that ran out of time waits 5 minutes straight away. Keep runs light: decode only the fields you need (Go's `encoding/json` into a small struct is much faster than into `map[string]any` inside WebAssembly).
+
 ## Custom UI and actions (phase 4)
 
 A code plugin can add two optional manifest fields:
@@ -169,7 +171,7 @@ Plugins come from strangers. The rules:
 3. **Plugins only reach allowed hosts.** The rendered fetch URL must point to a host from the plugin's `permissions.hosts` or to the host the user typed into one of its `url` settings. Anything else is refused, so a plugin can't send your API key somewhere else.
 4. **Output is data, not markup.** Text is shown as text. Links must be `http(s)`. Responses are limited in size (2 MB) and time (10 s).
 5. **Only the admin installs and configures plugins.** Visitors see widgets only if *Show stats to visitors* is on, as with the other widgets.
-6. **Code plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.
+6. **Code plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Only one run per widget happens at a time (everyone viewing the dashboard shares it), at most half the CPU cores' worth of code plugins run at once, and their memory is handed back to the system after each run, so a small LXC stays usable. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.
 7. **Actions change things, so only the admin runs them, and only after confirming.** A plugin can only offer the actions it declares; a UI asking for anything else is ignored.
 
 ## Packaging and distribution

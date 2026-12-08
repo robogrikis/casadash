@@ -186,6 +186,17 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(out)
 }
 
+// ignored reports resource types that are not things that run: Docker
+// images, networks and volumes. Counting them made "Containers" show
+// hundreds when a host has a few dozen.
+func ignored(typ string) bool {
+	switch strings.ToLower(typ) {
+	case "docker-image", "docker-network", "docker-volume", "image", "network", "volume":
+		return true
+	}
+	return false
+}
+
 // Parse converts a Pulse /api/state document into Data.
 func Parse(raw map[string]any) *Data {
 	d := &Data{Resources: []Resource{}, Alerts: []Alert{}, Counts: map[string]Count{}}
@@ -196,7 +207,9 @@ func Parse(raw map[string]any) *Data {
 			byID[str(r, "id")] = firstNonEmpty(str(r, "displayName"), str(r, "name"))
 		}
 		for _, r := range res {
-			d.Resources = append(d.Resources, fromResource(r, byID))
+			if !ignored(str(r, "type")) {
+				d.Resources = append(d.Resources, fromResource(r, byID))
+			}
 		}
 	} else {
 		d.Format = "legacy"
