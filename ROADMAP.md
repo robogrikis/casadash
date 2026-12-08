@@ -10,7 +10,7 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 
 - [ ] `proxmox-lxc.sh` on a real Proxmox VE 8 host (only tested against mocked `pct`/`pveam`)
 - [ ] the systemd sandbox inside an unprivileged LXC (look for `226/NAMESPACE`)
-- [ ] the Pulse widget against a real Pulse instance (built for the `resources` + `activeAlerts` format; older `nodes`/`vms`/`containers` responses are also read)
+- [x] the Pulse widget against a real Pulse instance (checked on one homelab with ~340 resources)
 - [ ] the CasaDash agent on real Docker hosts (compose and `install.sh --agent`)
 - [ ] the Docker image (`ghcr.io/robogrikis/casadash`) running as a compose stack (e.g. in Dockge or Portainer)
 - [ ] behind Nginx Proxy Manager over HTTPS (`CASADASH_SECURE_COOKIE=1`)
@@ -28,7 +28,8 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] **Phase 2, layout:** resize app tiles and widgets on the grid (drag a corner or use the arrow keys), place widgets in groups or the sidebar. Plugins for Jellyfin, Radarr, Sonarr, Overseerr, Immich and SABnzbd.
 - [x] **Phase 3, code plugins:** sandboxed WebAssembly (wazero), Go SDK and template in [casadash-plugins](https://github.com/robogrikis/casadash-plugins), Pulse and Pi-hole v6 as code plugins.
 - [x] **Phase 4, custom UI and actions:** plugin UI in sandboxed iframes, plugin actions the admin confirms (Pi-hole: pause/resume), browse the casadash-plugins catalog inside CasaDash.
-- [ ] Retire the built-in Pulse widget once the Pulse plugin is checked on real installs.
+- [x] **Phase 5, native plugins:** trusted plugins compiled into CasaDash from the same source as their WebAssembly build; Pulse is the first and replaces the old built-in widget (settings move over automatically). A [guide for checking a plugin](docs/plugin-review.md), with a prompt for AI review.
+- [ ] Diagnostics export: run times, sizes and errors per plugin, system info, secrets and addresses left out, to attach to a bug report.
 
 ### 2. AI and MCP
 

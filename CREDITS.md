@@ -10,7 +10,7 @@ If you fork CasaDash, please keep this file and add to it when you bring in new 
 |---|---|---|
 | [CasaOS](https://github.com/IceWhaleTech/CasaOS) by IceWhale | Apache-2.0 | The look and feel of its dashboard (wallpaper, glass tiles, widget column) inspired CasaDash. No CasaOS code is used. |
 | [homepage](https://github.com/gethomepage/homepage) (gethomepage.dev) | GPL-3.0 | CasaDash can import homepage's `services.yaml` / `bookmarks.yaml` and understands its `homepage.*` Docker labels. Only the file format is read; no homepage code is used. |
-| [Pulse](https://github.com/rcourtman/Pulse) by rcourtman | MIT | The Pulse widget reads Pulse's REST API. No Pulse code is used. |
+| [Pulse](https://github.com/rcourtman/Pulse) by rcourtman | MIT | The Pulse plugin reads Pulse's REST API. No Pulse code is used. |
 
 ## Bundled in the binary
 
@@ -22,6 +22,7 @@ Go modules (see `go.mod`):
 | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) (bcrypt), [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | BSD-3-Clause |
 | [gopkg.in/yaml.v3](https://github.com/go-yaml/yaml) | MIT and Apache-2.0 |
 | [github.com/tetratelabs/wazero](https://github.com/tetratelabs/wazero) (runs code plugins) | Apache-2.0 |
+| [github.com/robogrikis/casadash-plugins](https://github.com/robogrikis/casadash-plugins) (plugin SDK and the native Pulse plugin; same project) | AGPL-3.0-or-later |
 | [github.com/google/uuid](https://github.com/google/uuid) | BSD-3-Clause |
 | [github.com/dustin/go-humanize](https://github.com/dustin/go-humanize) | MIT |
 | [github.com/mattn/go-isatty](https://github.com/mattn/go-isatty) | MIT |

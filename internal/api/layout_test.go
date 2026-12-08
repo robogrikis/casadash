@@ -34,7 +34,7 @@ func TestValidTileSizesAndWidgets(t *testing.T) {
 		}
 	}
 	// a widget item never keeps a link or a ping target
-	w := store.Tile{Widget: "pulse", URL: "http://192.168.1.10", StatusURL: "http://192.168.1.10", Ping: true}
+	w := store.Tile{Widget: "host", URL: "http://192.168.1.10", StatusURL: "http://192.168.1.10", Ping: true}
 	if err := validTile(&w); err != nil || w.URL != "" || w.StatusURL != "" || w.Ping {
 		t.Fatalf("widget tile not cleaned: %+v %v", w, err)
 	}

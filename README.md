@@ -13,8 +13,8 @@ A fast homelab dashboard you set up **entirely from the browser**.
 - **Live status.** Every app gets a background health check and a green or red dot.
 - **Customise.** Wallpaper (preset, upload or URL, including looping video wallpapers, with a guide in Settings for checking and re-encoding any video), blur and dim, accent colour, dark or light glass, tile size, greeting and search. A clock with your choice of time zone, 12/24-hour time, seconds, and date format (presets or a custom pattern).
 - **Host widget.** CPU, RAM, disk and network of the Docker host or LXC.
-- **Pulse widget.** Everything your [Pulse](https://github.com/rcourtman/Pulse) instance monitors (Proxmox nodes, VMs and LXCs, Docker hosts and containers, storage, PBS) plus its active alerts, read with a read-only API token.
-- **Plugins.** Add widgets from plugins in **Settings → Plugins**. Ready to install: Jellyfin, Radarr and Sonarr queues, Overseerr/Jellyseerr requests, Immich, SABnzbd, RSS/Atom feeds and GitHub releases. Anyone can write a plugin as a small JSON file, no code needed, or as sandboxed WebAssembly code when an app needs a login or more logic: [casadash-plugins](https://github.com/robogrikis/casadash-plugins) has Pulse and Pi-hole v6 plugins and a Go SDK, and you can install them straight from Settings → Plugins. Code plugins can bring their own widget UI (in a locked-down frame) and buttons such as *Pause Pi-hole for 5 minutes*, which only the admin can press. See [docs/plugins.md](docs/plugins.md).
+- **Pulse.** Everything your [Pulse](https://github.com/rcourtman/Pulse) instance monitors (Proxmox nodes, VMs and LXCs, Docker hosts and containers, storage, PBS) plus its active alerts, read with a read-only API token. Built in as a native plugin: add it in **Settings → Plugins**.
+- **Plugins.** Add widgets from plugins in **Settings → Plugins**. Ready to install: Jellyfin, Radarr and Sonarr queues, Overseerr/Jellyseerr requests, Immich, SABnzbd, RSS/Atom feeds and GitHub releases. Anyone can write a plugin as a small JSON file, no code needed, or as sandboxed WebAssembly code when an app needs a login or more logic: [casadash-plugins](https://github.com/robogrikis/casadash-plugins) has a Pi-hole v6 plugin and a Go SDK, and you can install from it straight from Settings → Plugins. Code plugins can bring their own widget UI (in a locked-down frame) and buttons such as *Pause Pi-hole for 5 minutes*, which only the admin can press. Trusted plugins (Pulse) are compiled into CasaDash and run at full speed. See [docs/plugins.md](docs/plugins.md), and [how to check a plugin before you trust it](docs/plugin-review.md).
 - **Widgets anywhere.** Widgets live in the sidebar, or put them into a group next to your apps (edit mode → *Add widget*) and resize them like tiles.
 - **Docker panel.** Containers grouped by compose stack, with start, stop and restart, on one or several Docker hosts. Optional links to the web UI that manages each host or stack (Dockge, Portainer, ...). Running containers that aren't on the dashboard are suggested as new apps, and `homepage.*` labels are understood.
 - **Homepage import.** Load `services.yaml` and `bookmarks.yaml` in one click. JSON backup and restore.
@@ -27,7 +27,7 @@ A fast homelab dashboard you set up **entirely from the browser**.
 2. Open `http://<lxc-ip>:3000` and set the admin password. Visitors can still view the dashboard without it.
 3. Go to **Settings → Import / Backup** and pick your homepage `services.yaml` and `bookmarks.yaml`.
 4. Go to **Settings → Docker**, add `http://casadash-agent:9380` with the token from `.env`. Optionally set a **Manager URL**, e.g. `https://dockge.lan/compose/{stack}` for Dockge. For Docker on other machines see [Docker hosts](#docker-hosts-the-casadash-agent).
-5. Go to **Settings → Widgets → Pulse** and enter the Pulse URL (`http://<pulse>:7655`) and an API token that has only the `monitoring:read` scope. Click **Test connection**.
+5. Go to **Settings → Plugins → Pulse → Add widget** and enter the Pulse address (`http://<pulse>:7655`) and an API token that has only the `monitoring:read` scope.
 
 ## Docker hosts: the CasaDash agent
 
@@ -117,14 +117,14 @@ go run ./cmd/casadash -data ./data/dev          # http://localhost:3000
 go test ./...
 ```
 
-Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,pulse,hoststats,importer,plugins,agent}` (Go), `plugins/` (bundled plugins), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
+Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,importer,plugins,builtin,agent}` (Go), `plugins/` (bundled plugins), `web/` (Svelte 5 + Vite, which builds into `internal/webui/dist`, embedded into the binary).
 
 ## Security notes
 
 - Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard.
 - Docker access goes through the token-protected CasaDash agent, which only allows listing, starting, stopping and restarting containers.
-- The Pulse token and Docker agent tokens stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.
-- You choose whether host and Pulse stats are visible without a login (**Settings → Widgets → Privacy**).
+- Docker agent tokens and plugin passwords or API keys stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.
+- You choose whether host stats and plugin widgets are visible without a login (**Settings → Widgets → Privacy**).
 
 ## Disclaimer
 
@@ -133,7 +133,7 @@ Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,pulse,hoststat
 What that means for you:
 
 - **No line-by-line human review.** The code has not been independently audited. It may contain bugs, security issues, or code that looks right but behaves wrongly in edge cases. AI tools are good at plausible-looking code, which is exactly why plausible-looking code still needs checking.
-- **Some parts were never run for real.** [ROADMAP.md](ROADMAP.md) lists what was tested only against mocks or not at all, such as `proxmox-lxc.sh` on a real Proxmox host and the Pulse widget against a real Pulse.
+- **Some parts were never run for real.** [ROADMAP.md](ROADMAP.md) lists what was tested only against mocks or not at all, such as `proxmox-lxc.sh` on a real Proxmox host.
 - **Keep it on your LAN.** Don't put it on the public internet. Reach it over a VPN (WireGuard, Tailscale) or behind an authenticating reverse proxy. It has an admin password, but its login and session handling have not been security-reviewed.
 - **Read the scripts.** `install.sh` and `proxmox-lxc.sh` run as root and change your system. Read them before you run them.
 - **Back up.** Use **Settings → Import / Backup**, and take Proxmox snapshots before updating.

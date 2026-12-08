@@ -52,6 +52,25 @@ func (s *Server) loadPlugins(ctx context.Context) pluginState {
 	if ps.Widgets == nil {
 		ps.Widgets = []pluginWidget{}
 	}
+	// native plugins are always installed; one installed earlier from a URL
+	// (as WebAssembly) is replaced by the built-in one, widgets kept
+	for _, p := range s.catalog {
+		if !p.Native {
+			continue
+		}
+		found := false
+		for i := range ps.Installed {
+			if ps.Installed[i].ID == p.Manifest.ID {
+				found = true
+				if ps.Installed[i].Source != "bundled" {
+					ps.Installed[i] = installedPlugin{ID: p.Manifest.ID, Source: "bundled", InstalledAt: ps.Installed[i].InstalledAt}
+				}
+			}
+		}
+		if !found {
+			ps.Installed = append(ps.Installed, installedPlugin{ID: p.Manifest.ID, Source: "bundled"})
+		}
+	}
 	return ps
 }
 
@@ -140,6 +159,7 @@ type pluginView struct {
 	Manifest *plugins.Manifest `json:"manifest"`
 	Readme   string            `json:"readme"`
 	Source   string            `json:"source"`
+	Native   bool              `json:"native,omitempty"`  // built into CasaDash: always installed
 	Missing  bool              `json:"missing,omitempty"` // bundled plugin no longer shipped
 }
 
@@ -150,7 +170,7 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	for _, ip := range ps.Installed {
 		have[ip.ID] = true
 		if p := s.pkg(ip); p != nil {
-			installed = append(installed, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: ip.Source})
+			installed = append(installed, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: ip.Source, Native: p.Native})
 		} else {
 			installed = append(installed, pluginView{Manifest: &plugins.Manifest{ID: ip.ID, Name: ip.ID}, Source: ip.Source, Missing: true})
 		}
@@ -189,15 +209,18 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if b := s.bundled(m.ID); b != nil && b.Native {
+			httpErr(w, http.StatusConflict, fmt.Sprintf("%s is built into this CasaDash; no need to install it", b.Manifest.Name))
+			return
+		} else if b != nil {
+			httpErr(w, http.StatusConflict, fmt.Sprintf("%q is the id of a bundled plugin; choose another id", m.ID))
+			return
+		}
 		if code != nil {
 			if err := s.saveCode(m, code); err != nil {
 				httpErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-		}
-		if s.bundled(m.ID) != nil {
-			httpErr(w, http.StatusConflict, fmt.Sprintf("%q is the id of a bundled plugin; choose another id", m.ID))
-			return
 		}
 		ip = installedPlugin{ID: m.ID, Source: body.URL, Manifest: m, Readme: readme, UI: ui}
 	default:
@@ -332,6 +355,10 @@ func (s *Server) pruneCode(ps pluginState) {
 
 func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if b := s.bundled(id); b != nil && b.Native {
+		httpErr(w, http.StatusBadRequest, b.Manifest.Name+" is built into CasaDash and can't be removed; delete its widgets instead")
+		return
+	}
 	ps := s.loadPlugins(r.Context())
 	keep := ps.Installed[:0]
 	found := false

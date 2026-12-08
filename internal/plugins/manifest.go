@@ -30,7 +30,10 @@ type Manifest struct {
 	Settings    []Field `json:"settings,omitempty"`
 	Fetch       *Fetch  `json:"fetch,omitempty"`
 	Code        *Code   `json:"code,omitempty"`
-	Widget      *Widget `json:"widget,omitempty"`
+	// Native: compiled into CasaDash (see native.go). Never read from JSON,
+	// so a downloaded manifest can't claim it.
+	Native bool    `json:"-"`
+	Widget *Widget `json:"widget,omitempty"`
 	// UI is an HTML file next to manifest.json that draws the widget in a
 	// sandboxed iframe (code plugins only).
 	UI string `json:"ui,omitempty"`
@@ -194,10 +197,10 @@ func (m *Manifest) Validate() error {
 	case m.Code != nil && m.Fetch != nil:
 		bad("a plugin has either fetch (no-code) or code, not both")
 	case m.Code != nil:
-		if !wasmRe.MatchString(m.Code.Wasm) {
+		if !m.Native && !wasmRe.MatchString(m.Code.Wasm) {
 			bad("code.wasm must be a .wasm file name next to manifest.json")
 		}
-		if !shaRe.MatchString(m.Code.SHA256) {
+		if !m.Native && !shaRe.MatchString(m.Code.SHA256) {
 			bad("code.sha256 must be the lowercase hex SHA-256 of the .wasm file")
 		}
 		if _, err := m.Every(); err != nil {

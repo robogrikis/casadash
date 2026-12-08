@@ -135,21 +135,13 @@
   ]
   const accents = ['#4f8cff', '#3ecf8e', '#f5b942', '#ff5d8f', '#a46bff', '#ff7a45', '#22c3e6']
 
-  async function test(kind: 'pulse' | 'docker', i = 0) {
+  async function test(kind: 'docker', i = 0) {
     if (!s) return
     const key = kind + i
     testMsg[key] = 'Testing…'
     try {
-      if (kind === 'pulse') {
-        const r = await api.post<{ resources: number; alerts: number; counts: Record<string, { total: number; up: number }> }>('/api/test/pulse', s.pulse)
-        const kinds = Object.entries(r.counts ?? {})
-          .map(([k, c]) => `${c.total} ${k}`)
-          .join(', ')
-        testMsg[key] = `✓ ${r.resources} resource(s)${kinds ? ` (${kinds})` : ''}, ${r.alerts} active alert(s)`
-      } else {
-        const r = await api.post<{ containers: number }>('/api/test/docker', s.docker[i])
-        testMsg[key] = `✓ ${r.containers} container(s)`
-      }
+      const r = await api.post<{ containers: number }>('/api/test/docker', s.docker[i])
+      testMsg[key] = `✓ ${r.containers} container(s)`
     } catch (e) {
       testMsg[key] = '✗ ' + (e as Error).message
     }
@@ -354,15 +346,7 @@
       <p class="muted small">In Docker, mount the host's <code>/proc</code> at <code>/host/proc</code> (see docker-compose.yml) to see the LXC's numbers.</p>
 
       <h4>Pulse</h4>
-      <label class="check"><input type="checkbox" bind:checked={s.widgets.pulse} /> Show the Pulse widget: everything Pulse monitors (hosts, VMs, containers, Docker, storage) and its active alerts</label>
-      <label class="field"><span>Pulse URL</span><input type="url" bind:value={s.pulse.url} placeholder="http://192.168.1.x:7655" /></label>
-      <label class="field">
-        <span>API token</span>
-        <input type="password" bind:value={s.pulse.token} placeholder={s.pulse.hasToken ? 'Saved (leave as is to keep)' : 'Pulse → Settings → Security → API tokens'} autocomplete="off" />
-        <small>Create a token with only the <code>monitoring:read</code> scope. It stays on the server and is never sent to browsers.</small>
-      </label>
-      <label class="check"><input type="checkbox" bind:checked={s.pulse.insecure} /> Accept self-signed certificate</label>
-      <div class="row"><button class="btn small" onclick={() => test('pulse')}>Test connection</button><span class="small">{testMsg.pulse0 ?? ''}</span></div>
+      <p class="muted small">Pulse is a built-in plugin now: add a Pulse widget in <button class="link" onclick={() => (tab = 'plugins')}>Plugins</button>.</p>
 
       <h4>Privacy</h4>
       <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Show stats to visitors who are not logged in</label>
@@ -431,7 +415,7 @@
         <a class="btn" href="/api/export" download><Icon name="download" /> Download backup</a>
         <label class="btn"><Icon name="upload" /> Restore…<input type="file" accept=".json" hidden onchange={restore} /></label>
       </div>
-      <p class="muted small">Backups don't include the Pulse or Docker agent tokens.</p>
+      <p class="muted small">Backups don't include tokens, passwords or other secrets (Docker agents, plugin settings).</p>
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
@@ -601,5 +585,14 @@
   }
   code {
     font-size: 12px;
+  }
+  .link {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: underline;
   }
 </style>

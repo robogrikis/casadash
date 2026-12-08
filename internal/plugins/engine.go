@@ -62,6 +62,8 @@ type Engine struct {
 	client    *http.Client
 	// LoadCode returns the .wasm bytes of a code plugin (set by the server).
 	LoadCode func(m *Manifest) ([]byte, error)
+	// Natives are the plugins compiled into CasaDash, by id.
+	Natives map[string]NativeFunc
 
 	mu       sync.Mutex
 	cache    map[string]cached
@@ -168,6 +170,9 @@ func settingsHash(m *Manifest, s map[string]any) string {
 
 // Run fetches and renders once, without caching.
 func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
+	if m.Native {
+		return e.runNative(ctx, m, settings, "")
+	}
 	if m.Code != nil {
 		return e.runCode(ctx, m, settings, "")
 	}

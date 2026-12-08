@@ -23,11 +23,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robogrikis/casadash/internal/builtin"
 	"github.com/robogrikis/casadash/internal/docker"
 	"github.com/robogrikis/casadash/internal/health"
 	"github.com/robogrikis/casadash/internal/hoststats"
 	"github.com/robogrikis/casadash/internal/importer"
-	"github.com/robogrikis/casadash/internal/pulse"
 	"github.com/robogrikis/casadash/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -49,8 +49,6 @@ type Server struct {
 	secure    bool // set Secure on cookies
 
 	mu     sync.Mutex
-	pulseC *pulse.Client
-	pulseK string
 	docker map[string]*docker.Client
 
 	icons iconCache
@@ -86,6 +84,11 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bundled plugins: %w", err)
 	}
+	natives, runs, err := builtin.Load()
+	if err != nil {
+		return nil, err
+	}
+	catalog = append(catalog, natives...)
 	s := &Server{
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{},
@@ -93,6 +96,10 @@ func New(o Options) (*Server, error) {
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
+	s.plugEng.Natives = runs
+	if err := s.migrate(context.Background()); err != nil {
+		return nil, fmt.Errorf("upgrading saved data: %w", err)
+	}
 	return s, nil
 }
 
@@ -106,7 +113,6 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/auth/login", s.handleLogin)
 	m.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	m.HandleFunc("GET /api/widgets/host", s.handleHost)
-	m.HandleFunc("GET /api/widgets/pulse", s.handlePulse)
 	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
 	m.HandleFunc("GET /api/widgets/plugin/{id}/ui", s.handleWidgetUI)
 	m.HandleFunc("GET /api/icons", s.handleIcons)
@@ -134,8 +140,6 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/docker", s.handleDockerList)
 	a("POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
 	a("GET /api/docker/suggestions", s.handleDockerSuggest)
-	a("POST /api/test/pulse", s.handleTestPulse)
-	a("GET /api/debug/pulse", s.handleDebugPulse)
 	a("GET /api/plugins", s.handlePluginsList)
 	a("POST /api/plugins", s.handlePluginInstall)
 	a("DELETE /api/plugins/{id}", s.handlePluginUninstall)
@@ -371,7 +375,6 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.pulseC = nil
 	s.docker = map[string]*docker.Client{}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, st.admin())
@@ -721,7 +724,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.loadSettings(r.Context())
-	st.Pulse.Token = "" // never export secrets
+	st.Pulse = nil // migrated to the Pulse plugin; never export its token
 	for i := range st.Docker {
 		st.Docker[i].Token = ""
 	}
@@ -750,11 +753,16 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prev := s.loadSettings(r.Context())
-	b.Settings.Pulse.Token = tokenMask // keep current tokens (matched by endpoint id)
+	// a backup from before the Pulse plugin: its widget is moved below
+	legacyPulse, legacyPulseOn := b.Settings.Pulse, b.Settings.Widgets.Pulse
 	for i := range b.Settings.Docker {
 		b.Settings.Docker[i].Token = tokenMask
 	}
 	b.Settings.normalize(prev)
+	b.Settings.Pulse, b.Settings.Widgets.Pulse = legacyPulse, legacyPulseOn
+	if b.Settings.Pulse != nil {
+		b.Settings.Pulse.Token = "" // backups have none
+	}
 	_ = s.store.SetJSON(r.Context(), "settings", b.Settings)
 	if b.Plugins != nil {
 		// keep the secrets of widgets that still exist (backups have none)
@@ -784,8 +792,11 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		_ = s.savePlugins(r.Context(), *b.Plugins)
 		s.plugEng.Forget("")
 	}
+	if err := s.migrate(r.Context()); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	s.mu.Lock()
-	s.pulseC = nil
 	s.docker = map[string]*docker.Client{}
 	s.mu.Unlock()
 	s.pinger.Kick()

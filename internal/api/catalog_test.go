@@ -22,6 +22,9 @@ func TestPluginCatalog(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	ps := out["plugins"].([]any)
+	if len(ps) != 1 {
+		t.Fatalf("Pulse is built in and should not be offered: %v", ps)
+	}
 	first := ps[0].(map[string]any)
 	if first["manifest"] != srv.URL+"/dist/pihole/manifest.json" || first["homepage"] != nil {
 		t.Errorf("entry: %v", first)

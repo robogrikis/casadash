@@ -77,6 +77,7 @@ type callKey struct{}
 
 // wasmCall is the state of one run, reachable from host functions via ctx.
 type wasmCall struct {
+	mu       sync.Mutex // native plugins may fetch from several goroutines
 	e        *Engine
 	m        *Manifest
 	allowed  map[string]bool
@@ -161,6 +162,9 @@ func (e *Engine) RunAction(ctx context.Context, m *Manifest, settings map[string
 	if _, ok := m.Action(action); !ok {
 		return nil, fmt.Errorf("unknown action %q", action)
 	}
+	if m.Native {
+		return e.runNative(ctx, m, settings, action)
+	}
 	return e.runCode(ctx, m, settings, action)
 }
 
@@ -205,11 +209,7 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 	}
 
 	now := e.Now()
-	input := map[string]any{"settings": settings, "now": now.Format(time.RFC3339)}
-	if action != "" {
-		input["action"] = action
-	}
-	in, _ := json.Marshal(input)
+	in := e.input(settings, action, now)
 	ptr, err := writeGuest(ctx, mod, in)
 	if err != nil {
 		return nil, codeErr(ctx, "plugin", err)
@@ -226,6 +226,22 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 	if !ok {
 		return nil, errors.New("plugin returned an invalid output pointer")
 	}
+	return result(m, sc, now, out)
+}
+
+// input is the JSON a run gets.
+func (e *Engine) input(settings map[string]any, action string, now time.Time) []byte {
+	input := map[string]any{"settings": settings, "now": now.Format(time.RFC3339)}
+	if action != "" {
+		input["action"] = action
+	}
+	in, _ := json.Marshal(input)
+	return in
+}
+
+// result checks a code or native plugin's output: secrets scrubbed, texts
+// clipped, links http(s) only, sizes limited.
+func result(m *Manifest, sc scrubber, now time.Time, out []byte) (*Result, error) {
 	// values may be numbers or strings; str() formats both
 	var raw struct {
 		Title string `json:"title"`
@@ -356,8 +372,11 @@ func (c *wasmCall) fetch(ctx context.Context, raw []byte) fetchResp {
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return fetchResp{Error: "request is not valid JSON"}
 	}
+	c.mu.Lock()
 	c.fetches++
-	if c.fetches > maxFetches {
+	n := c.fetches
+	c.mu.Unlock()
+	if n > maxFetches {
 		return fetchResp{Error: fmt.Sprintf("more than %d requests in one run", maxFetches)}
 	}
 	method := strings.ToUpper(r.Method)

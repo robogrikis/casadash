@@ -213,6 +213,12 @@ func (s *Store) SetTileSize(ctx context.Context, id int64, size string) error {
 
 // DeleteWidgetTiles removes the grid items that show the given widget, so it
 // goes back to the sidebar (or disappears when the widget itself is deleted).
+// RenameWidgetTiles points grid tiles showing one widget at another.
+func (s *Store) RenameWidgetTiles(ctx context.Context, from, to string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE tiles SET widget=? WHERE widget=?`, to, from)
+	return err
+}
+
 func (s *Store) DeleteWidgetTiles(ctx context.Context, widget string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM tiles WHERE widget=?`, widget)
 	return err

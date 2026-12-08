@@ -12,7 +12,6 @@
   import Icon from './components/Icon.svelte'
   import LoginModal from './components/LoginModal.svelte'
   import PluginWidget from './components/PluginWidget.svelte'
-  import PulseWidget from './components/PulseWidget.svelte'
   import SettingsDrawer from './components/SettingsDrawer.svelte'
   import TileCard from './components/TileCard.svelte'
   import TileEditor from './components/TileEditor.svelte'
@@ -36,17 +35,14 @@
   let st = $derived(store.state)
   let ap = $derived(st?.settings.appearance)
   let showHost = $derived(!!st?.settings.widgets.host && (st.settings.widgets.public || st.authed))
-  let showPulse = $derived(!!st?.settings.widgets.pulse && (st.settings.widgets.public || st.authed))
   // Widgets placed in a group leave the sidebar.
   let placed = $derived(new Set(layout.flatMap((g) => g.tiles.filter((t) => t.widget).map((t) => t.widget!))))
   let pluginWidgets = $derived((st?.widgets ?? []).filter((w) => !placed.has('plugin:' + w.id)))
   let sideHost = $derived(showHost && !placed.has('host'))
-  let sidePulse = $derived(showPulse && !placed.has('pulse'))
-  let hasSidebar = $derived(sideHost || sidePulse || pluginWidgets.length > 0)
+  let hasSidebar = $derived(sideHost || pluginWidgets.length > 0)
 
   function widgetVisible(ref: string) {
     if (ref === 'host') return showHost
-    if (ref === 'pulse') return showPulse
     return !!st?.widgets.some((w) => 'plugin:' + w.id === ref)
   }
 
@@ -54,7 +50,6 @@
   let addable = $derived.by(() => {
     const out: { ref: string; label: string }[] = []
     if (st?.settings.widgets.host) out.push({ ref: 'host', label: 'Host stats' })
-    if (st?.settings.widgets.pulse) out.push({ ref: 'pulse', label: 'Pulse' })
     const seen: Record<string, number> = {}
     for (const w of st?.widgets ?? []) {
       const base = w.title || w.name || w.plugin
@@ -292,7 +287,6 @@
       {#if hasSidebar}
         <aside>
           {#if sideHost}<HostWidget />{/if}
-          {#if sidePulse}<PulseWidget />{/if}
           {#each pluginWidgets as w (w.id)}<PluginWidget {w} />{/each}
         </aside>
       {/if}

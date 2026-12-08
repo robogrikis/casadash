@@ -11,7 +11,8 @@ import (
 type Package struct {
 	Manifest *Manifest `json:"manifest"`
 	Readme   string    `json:"readme"`
-	UI       string    `json:"-"` // the plugin's own widget UI (HTML), if any
+	UI       string    `json:"-"`                // the plugin's own widget UI (HTML), if any
+	Native   bool      `json:"native,omitempty"` // compiled into CasaDash
 }
 
 // LoadCatalog reads every <dir>/manifest.json (+ README.md) in fsys.

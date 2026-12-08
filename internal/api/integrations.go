@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/robogrikis/casadash/internal/docker"
-	"github.com/robogrikis/casadash/internal/pulse"
 )
 
 // ---------- host ----------
@@ -22,80 +21,6 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.host.Read())
-}
-
-// ---------- pulse ----------
-
-func (s *Server) pulseClient(ctx context.Context) (*pulse.Client, error) {
-	st := s.loadSettings(ctx)
-	if st.Pulse.URL == "" {
-		return nil, errors.New("Pulse is not configured")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := st.Pulse.URL + "|" + st.Pulse.Token
-	if s.pulseC == nil || s.pulseK != key {
-		s.pulseC = pulse.New(st.Pulse.URL, st.Pulse.Token, st.Pulse.Insecure)
-		s.pulseK = key
-	}
-	return s.pulseC, nil
-}
-
-// Pulse data is shown to anonymous viewers only when Widgets.Public is on; the token always stays server-side.
-func (s *Server) handlePulse(w http.ResponseWriter, r *http.Request) {
-	if st := s.loadSettings(r.Context()); !st.Widgets.Pulse || !(st.Widgets.Public || s.isAuthed(r)) {
-		httpErr(w, http.StatusNotFound, "widget disabled")
-		return
-	}
-	c, err := s.pulseClient(r.Context())
-	if err != nil {
-		httpErr(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	d, err := c.Get(r.Context())
-	if err != nil {
-		httpErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, d)
-}
-
-func (s *Server) handleTestPulse(w http.ResponseWriter, r *http.Request) {
-	var cfg PulseConfig
-	if err := readJSON(r, &cfg); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if cfg.Token == tokenMask || cfg.Token == "" {
-		cfg.Token = s.loadSettings(r.Context()).Pulse.Token
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	c := pulse.New(cfg.URL, cfg.Token, cfg.Insecure)
-	d, err := c.Get(ctx)
-	if err != nil {
-		httpErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"resources": len(d.Resources), "alerts": len(d.Alerts), "counts": d.Counts, "format": d.Format})
-}
-
-// handleDebugPulse shows how the live Pulse response is shaped (keys, resource types,
-// one trimmed sample per type) to troubleshoot the widget. Admin only.
-func (s *Server) handleDebugPulse(w http.ResponseWriter, r *http.Request) {
-	c, err := s.pulseClient(r.Context())
-	if err != nil {
-		httpErr(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	diag, err := c.Diagnose(ctx)
-	if err != nil {
-		httpErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, diag)
 }
 
 // ---------- docker ----------

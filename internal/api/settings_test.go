@@ -4,17 +4,17 @@ import "testing"
 
 func TestNormalizeTimeAndTokens(t *testing.T) {
 	prev := defaultSettings()
-	prev.Pulse.Token = "pulse-secret"
+	prev.Pulse = &PulseConfig{URL: "http://192.168.1.x:7655", Token: "pulse-secret"} // legacy, migrated
 	prev.Docker = []DockerEndpoint{{ID: "a", URL: "http://x:9380", Token: "docker-secret"}}
 
 	st := prev.admin()
-	if st.Pulse.Token != tokenMask || st.Docker[0].Token != tokenMask || !st.Docker[0].HasToken {
+	if st.Pulse != nil || st.Docker[0].Token != tokenMask || !st.Docker[0].HasToken {
 		t.Fatalf("admin view leaks or loses tokens: %+v", st)
 	}
 	if prev.Docker[0].Token != "docker-secret" {
 		t.Fatal("admin() modified the stored settings")
 	}
-	if pub := prev.public(); pub.Pulse.Token != "" || len(pub.Docker) != 0 {
+	if pub := prev.public(); pub.Pulse != nil || len(pub.Docker) != 0 {
 		t.Fatalf("public view leaks: %+v", pub)
 	}
 
@@ -22,7 +22,7 @@ func TestNormalizeTimeAndTokens(t *testing.T) {
 	st.Appearance.TimeFormat = "12h"
 	st.Appearance.DateFormat = "bogus"
 	st.normalize(prev)
-	if st.Pulse.Token != "pulse-secret" || st.Docker[0].Token != "docker-secret" || st.Docker[0].HasToken {
+	if st.Pulse == nil || st.Pulse.Token != "pulse-secret" || st.Docker[0].Token != "docker-secret" || st.Docker[0].HasToken {
 		t.Errorf("masked tokens not restored: %+v %+v", st.Pulse, st.Docker[0])
 	}
 	if st.Appearance.TimeZone != "Europe/Vilnius" || st.Appearance.TimeFormat != "12h" || st.Appearance.DateFormat != "long" {

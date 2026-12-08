@@ -204,20 +204,10 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
     </div>
     <div class="bi">
-      <label class="check"><input type="checkbox" bind:checked={s.widgets.pulse} /> <span><strong>Pulse</strong> · everything your Pulse monitors</span></label>
-      <button class="link" onclick={() => goto('widgets')}>Settings</button>
-    </div>
-    <div class="bi">
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
-    <small class="muted"
-      >Saved with the Save button below. Pulse is also available as a code plugin from the <a
-        href="https://github.com/robogrikis/casadash-plugins"
-        target="_blank"
-        rel="noreferrer">plugins repository</a
-      >; the built-in one stays until the plugin can do everything it does.</small
-    >
+    <small class="muted">Saved with the Save button below. Pulse is a plugin now: add its widget under Installed.</small>
   </div>
 
   {#if !data}
@@ -231,7 +221,9 @@
         <div class="ph">
           <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
           <div class="pt">
-            <strong>{m.name}</strong> <span class="muted small">{m.version} · {p.source === 'bundled' ? 'bundled' : 'from URL'}{m.code ? ' · runs code in a sandbox' : ''}</span>
+            <strong>{m.name}</strong>
+            {#if p.native}<span class="badge" title="Compiled into CasaDash and reviewed with it: runs at full speed, without the sandbox">Built in</span>{/if}
+            <span class="muted small">{m.version} · {p.native ? 'ships with CasaDash' : p.source === 'bundled' ? 'bundled' : 'from URL'}{m.code && !p.native ? ' · runs code in a sandbox' : ''}</span>
             {#if m.description}<div class="muted small">{m.description}</div>{/if}
             {#if updateFor(p)}
               {@const up = updateFor(p)!}
@@ -254,7 +246,7 @@
           {#if !p.missing}<button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add widget</button>{/if}
           <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
           <span class="spacer"></span>
-          <button class="btn small danger" onclick={() => uninstall(p)}><Icon name="trash" /> Remove</button>
+          {#if !p.native}<button class="btn small danger" onclick={() => uninstall(p)}><Icon name="trash" /> Remove</button>{/if}
         </div>
         {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
       </div>
@@ -378,6 +370,17 @@
   .bi .check {
     flex: 1;
     margin: 0;
+  }
+  .badge {
+    display: inline-block;
+    margin: 0 4px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 18px;
+    background: var(--accent);
+    color: #fff;
+    vertical-align: 1px;
   }
   .update {
     margin-top: 6px;

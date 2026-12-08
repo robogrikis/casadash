@@ -9,12 +9,14 @@ import (
 )
 
 type Settings struct {
-	Title      string           `json:"title"`
-	Appearance Appearance       `json:"appearance"`
-	Widgets    Widgets          `json:"widgets"`
-	Search     Search           `json:"search"`
-	Pulse      PulseConfig      `json:"pulse"`
-	Docker     []DockerEndpoint `json:"docker"`
+	Title      string     `json:"title"`
+	Appearance Appearance `json:"appearance"`
+	Widgets    Widgets    `json:"widgets"`
+	Search     Search     `json:"search"`
+	// Pulse is the old built-in Pulse widget, read only to move it to the
+	// Pulse plugin (see migrate.go).
+	Pulse  *PulseConfig     `json:"pulse,omitempty"`
+	Docker []DockerEndpoint `json:"docker"`
 }
 
 type Appearance struct {
@@ -37,7 +39,7 @@ type Appearance struct {
 
 type Widgets struct {
 	Host   bool `json:"host"`
-	Pulse  bool `json:"pulse"`
+	Pulse  bool `json:"pulse,omitempty"` // old built-in Pulse widget shown (see migrate.go)
 	Docker bool `json:"docker"`
 	Public bool `json:"public"` // show host/Proxmox stats without login
 }
@@ -50,7 +52,6 @@ type Search struct {
 type PulseConfig struct {
 	URL      string `json:"url"`
 	Token    string `json:"token,omitempty"`
-	HasToken bool   `json:"hasToken"`
 	Insecure bool   `json:"insecure"`
 }
 
@@ -84,7 +85,7 @@ func defaultSettings() Settings {
 			Clock:        true,
 			DateFormat:   "long",
 		},
-		Widgets: Widgets{Host: true, Pulse: false, Docker: false, Public: true},
+		Widgets: Widgets{Host: true, Docker: false, Public: true},
 		Search:  Search{Enabled: true, Provider: "https://duckduckgo.com/?q={q}"},
 		Docker:  []DockerEndpoint{},
 	}
@@ -124,18 +125,14 @@ func webURL(raw string) string {
 
 // public is what anonymous visitors get: no secrets and no internal addresses.
 func (st Settings) public() Settings {
-	st.Pulse.HasToken = st.Pulse.Token != ""
-	st.Pulse.Token = ""
+	st.Pulse = nil
 	st.Docker = []DockerEndpoint{}
 	return st
 }
 
 // admin masks secrets so the UI knows a token is set without seeing it.
 func (st Settings) admin() Settings {
-	st.Pulse.HasToken = st.Pulse.Token != ""
-	if st.Pulse.Token != "" {
-		st.Pulse.Token = tokenMask
-	}
+	st.Pulse = nil
 	eps := make([]DockerEndpoint, len(st.Docker))
 	for i, d := range st.Docker {
 		d.HasToken = d.Token != ""
@@ -149,11 +146,7 @@ func (st Settings) admin() Settings {
 }
 
 func (st *Settings) normalize(prev Settings) {
-	// Keep the stored token unless a new one was typed.
-	if st.Pulse.Token == tokenMask {
-		st.Pulse.Token = prev.Pulse.Token
-	}
-	st.Pulse.URL = strings.TrimRight(strings.TrimSpace(st.Pulse.URL), "/")
+	st.Pulse, st.Widgets.Pulse = prev.Pulse, prev.Widgets.Pulse // not edited any more
 	st.Appearance.Blur = clamp(st.Appearance.Blur, 0, 40)
 	st.Appearance.Dim = clamp(st.Appearance.Dim, 0, 90)
 	switch st.Appearance.TileSize {

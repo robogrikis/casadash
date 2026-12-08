@@ -4,7 +4,6 @@
   import HostWidget from './HostWidget.svelte'
   import Icon from './Icon.svelte'
   import PluginWidget from './PluginWidget.svelte'
-  import PulseWidget from './PulseWidget.svelte'
 
   let { ref, visible, onremove }: { ref: string; visible: boolean; onremove: () => void } = $props()
 
@@ -18,8 +17,6 @@
     </section>
   {:else if ref === 'host'}
     <HostWidget />
-  {:else if ref === 'pulse'}
-    <PulseWidget />
   {:else if plugin}
     <PluginWidget w={plugin} />
   {/if}

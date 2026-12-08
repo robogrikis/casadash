@@ -11,7 +11,7 @@ export interface Tile {
   ping: boolean
   /** "WxH" grid cells; empty means 1x1 */
   size?: string
-  /** set when this grid item shows a widget: "host", "pulse" or "plugin:<id>" */
+  /** set when this grid item shows a widget: "host" or "plugin:<id>" */
   widget?: string
 }
 
@@ -41,9 +41,8 @@ export interface Settings {
     dateCustom: string
     videoPaused: boolean
   }
-  widgets: { host: boolean; pulse: boolean; docker: boolean; public: boolean }
+  widgets: { host: boolean; docker: boolean; public: boolean }
   search: { enabled: boolean; provider: string }
-  pulse: { url: string; token?: string; hasToken: boolean; insecure: boolean }
   docker: DockerEndpoint[]
 }
 
@@ -86,41 +85,6 @@ export interface HostStats {
   netTxRate: number
   uptime: number
   hostname: string
-}
-
-export interface PulseResource {
-  id: string
-  type: string
-  kind: 'node' | 'host' | 'docker-host' | 'pbs' | 'vm' | 'lxc' | 'docker' | 'storage' | 'other'
-  name: string
-  parent?: string
-  status: string
-  up: boolean
-  cpu: number // percent, -1 unknown
-  memPct: number
-  memUsed: number
-  memTotal: number
-  diskPct: number
-  diskUsed: number
-  diskTotal: number
-  uptime: number
-  incidents?: number
-}
-
-export interface PulseAlert {
-  id: string
-  level: string
-  resource: string
-  message: string
-  since?: string
-}
-
-export interface PulseData {
-  resources: PulseResource[]
-  alerts: PulseAlert[]
-  counts: Record<string, { total: number; up: number }>
-  format: string
-  url: string
 }
 
 export interface Container {
@@ -223,6 +187,8 @@ export interface PluginView {
   readme: string
   source: string
   missing?: boolean
+  /** built into CasaDash (native): always installed, can't be removed */
+  native?: boolean
 }
 
 export interface PluginWidget {

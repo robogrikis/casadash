@@ -105,5 +105,12 @@ func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"plugins": entries, "source": s.catalogURL})
+	// plugins shipped with CasaDash (bundled or native) aren't installed from the repository
+	shown := []catalogEntry{}
+	for _, e := range entries {
+		if s.bundled(e.ID) == nil {
+			shown = append(shown, e)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": shown, "source": s.catalogURL})
 }

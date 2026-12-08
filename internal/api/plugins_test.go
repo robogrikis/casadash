@@ -129,7 +129,7 @@ func TestPluginLifecycle(t *testing.T) {
 		t.Fatal("uninstall failed")
 	}
 	ps = s.loadPlugins(context.Background())
-	if len(ps.Installed) != 1 || len(ps.Widgets) != 1 || ps.Widgets[0].Plugin != "rss" {
+	if len(ps.Installed) != 2 || len(ps.Widgets) != 1 || ps.Widgets[0].Plugin != "rss" { // rss + built-in pulse
 		t.Errorf("after uninstall: %+v", ps)
 	}
 }
