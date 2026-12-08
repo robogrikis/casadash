@@ -17,9 +17,9 @@ package plugins
 //	               casadash.fetch_read(ptr)           copy the last response into the guest
 //	               casadash.log(ptr, len)             a line for the server log
 //
-// Input:  {"settings": {...}, "now": "RFC 3339"}
+// Input:  {"settings": {...}, "now": "RFC 3339", "action": "id, when an action runs"}
 // Output: {"title", "link", "stats": [{label, value}], "meters": [{label, value, percent}],
-//          "items": [{title, link, meta}], "error"}
+//          "items": [{title, link, meta}], "data": any (for the plugin UI), "error"}
 // Fetch request:  {"method", "url", "headers": {}, "body", "insecure"}
 // Fetch response: {"status", "headers": {}, "body", "error"}
 
@@ -53,7 +53,8 @@ const (
 	maxFetches     = 16
 	maxCodeBody    = 16 << 20 // per response; Pulse's state can be a few MB
 	maxReqBody     = 256 << 10
-	maxOutput      = 1 << 20
+	maxOutput      = 4 << 20
+	maxData        = 1 << 20
 	maxCodeSize    = 32 << 20
 	logLineLimit   = 500
 	logLinesPerRun = 20
@@ -146,7 +147,18 @@ func CheckCode(m *Manifest, b []byte) error {
 	return nil
 }
 
-func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
+// RunAction runs one of the plugin's declared actions (never cached).
+func (e *Engine) RunAction(ctx context.Context, m *Manifest, settings map[string]any, action string) (*Result, error) {
+	if m.Code == nil {
+		return nil, errors.New("this plugin has no actions")
+	}
+	if _, ok := m.Action(action); !ok {
+		return nil, fmt.Errorf("unknown action %q", action)
+	}
+	return e.runCode(ctx, m, settings, action)
+}
+
+func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]any, action string) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, codeTimeout)
 	defer cancel()
 	compiled, err := e.compile(ctx, m)
@@ -173,7 +185,11 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 	}
 
 	now := e.Now()
-	in, _ := json.Marshal(map[string]any{"settings": settings, "now": now.Format(time.RFC3339)})
+	input := map[string]any{"settings": settings, "now": now.Format(time.RFC3339)}
+	if action != "" {
+		input["action"] = action
+	}
+	in, _ := json.Marshal(input)
 	ptr, err := writeGuest(ctx, mod, in)
 	if err != nil {
 		return nil, codeErr(ctx, "plugin", err)
@@ -184,7 +200,7 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 	}
 	optr, olen := uint32(ret[0]>>32), uint32(ret[0])
 	if olen > maxOutput {
-		return nil, errors.New("plugin output is larger than 1 MB")
+		return nil, errors.New("plugin output is larger than 4 MB")
 	}
 	out, ok := mod.Memory().Read(optr, olen)
 	if !ok {
@@ -204,6 +220,7 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 			Percent float64 `json:"percent"`
 		} `json:"meters"`
 		Items []Item `json:"items"`
+		Data  any    `json:"data"`
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
@@ -230,6 +247,13 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 			break
 		}
 		res.Items = append(res.Items, Item{Title: sc.clip(it.Title, 200), Link: safeLink(it.Link, nil), Meta: sc.clip(it.Meta, 120)})
+	}
+	if raw.Data != nil && m.UI != "" {
+		b, err := json.Marshal(sc.walk(raw.Data))
+		if err != nil || len(b) > maxData {
+			return nil, errors.New("plugin data for its UI is larger than 1 MB")
+		}
+		res.Data = b
 	}
 	return res, nil
 }
@@ -412,6 +436,28 @@ func newScrubber(m *Manifest, settings map[string]any) scrubber {
 	}
 	sort.Slice(sc.secrets, func(i, j int) bool { return len(sc.secrets[i]) > len(sc.secrets[j]) })
 	return sc
+}
+
+// walk scrubs secrets from every string in decoded JSON.
+func (sc scrubber) walk(v any) any {
+	switch t := v.(type) {
+	case string:
+		for _, sec := range sc.secrets {
+			t = strings.ReplaceAll(t, sec, "••••")
+		}
+		return t
+	case []any:
+		for i := range t {
+			t[i] = sc.walk(t[i])
+		}
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			out[sc.walk(k).(string)] = sc.walk(val)
+		}
+		return out
+	}
+	return v
 }
 
 func (sc scrubber) clip(s string, n int) string {

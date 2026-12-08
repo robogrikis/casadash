@@ -140,12 +140,45 @@ func TestCodePluginSandbox(t *testing.T) {
 	}
 }
 
+func TestCodePluginDataAndActions(t *testing.T) {
+	wasm := buildTestPlugin(t)
+	sum := sha256.Sum256(wasm)
+	m := mustParse(t, `{"api":1,"id":"codetest","name":"Code test","version":"1.0.0","ui":"ui.html",
+		"settings":[{"key":"key","label":"Key","type":"secret"},{"key":"mode","label":"Mode","type":"text"}],
+		"actions":[{"id":"ping","label":"Ping","confirm":"Really?"}],
+		"code":{"wasm":"codetest.wasm","sha256":"`+hex.EncodeToString(sum[:])+`"}}`)
+	e := codeEngine(wasm)
+	ctx := context.Background()
+	const key = "0123456789abcdef-test"
+	res, err := e.Run(ctx, m, map[string]any{"mode": "data", "key": key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(res.Data), key) || !strings.Contains(string(res.Data), "secret is ••••") {
+		t.Errorf("data not scrubbed: %s", res.Data)
+	}
+	if res, err := e.RunAction(ctx, m, map[string]any{}, "ping"); err != nil || res.Title != "did ping" {
+		t.Errorf("action: %+v %v", res, err)
+	}
+	if _, err := e.RunAction(ctx, m, map[string]any{}, "rm-rf"); err == nil {
+		t.Error("undeclared action ran")
+	}
+	// without a UI, data is not passed on
+	m2 := codeManifest(t, wasm)
+	if res, _ := e.Run(ctx, m2, map[string]any{"mode": "data", "key": key}); res == nil || res.Data != nil {
+		t.Errorf("data without ui: %+v", res)
+	}
+}
+
 func TestCodeManifestValidation(t *testing.T) {
 	for _, s := range []string{
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"x.wasm","sha256":"abc"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"../x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"},"fetch":{"url":"https://a","format":"json"}}`,
 		`{"api":1,"id":"x","name":"X","version":"1.0.0","code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"},"widget":{"type":"list"}}`,
+		`{"api":1,"id":"x","name":"X","version":"1.0.0","ui":"ui.html","fetch":{"url":"https://a","format":"json"},"widget":{"type":"stats","stats":[{"label":"a","value":"b"}]}}`,
+		`{"api":1,"id":"x","name":"X","version":"1.0.0","ui":"../ui.html","code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
+		`{"api":1,"id":"x","name":"X","version":"1.0.0","actions":[{"id":"a","label":"A"},{"id":"a","label":"B"}],"code":{"wasm":"x.wasm","sha256":"` + strings.Repeat("a", 64) + `"}}`,
 	} {
 		if _, err := Parse([]byte(s)); err == nil {
 			t.Errorf("accepted: %s", s)

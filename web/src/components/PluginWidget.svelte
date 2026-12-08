@@ -1,14 +1,22 @@
 <script lang="ts">
-  // Renders one plugin widget (list or stats). Data comes from the server,
-  // which fetches and caches it; this only polls the cached result.
+  // Renders one plugin widget. Data comes from the server, which fetches
+  // and caches it; this only polls the cached result. A plugin with its own
+  // UI is drawn in a sandboxed iframe (opaque origin, strict CSP set by the
+  // server) that gets the data via postMessage and can only ask for three
+  // things back: its height, opening an http(s) link, and running one of
+  // the plugin's declared actions (which the admin confirms first).
   import { onMount } from 'svelte'
-  import { api, type WidgetResult, type WidgetSummary } from '../lib/api'
+  import { api, type PluginAction, type WidgetResult, type WidgetSummary } from '../lib/api'
+  import { store } from '../lib/store.svelte'
   import { level } from '../lib/util'
   import AppIcon from './AppIcon.svelte'
 
   let { w }: { w: WidgetSummary } = $props()
   let res = $state<WidgetResult | null>(null)
   let err = $state('')
+  let frame = $state<HTMLIFrameElement>()
+  let frameH = $state(120)
+  let running = $state('')
 
   async function tick() {
     try {
@@ -17,12 +25,86 @@
     } catch (e) {
       err = (e as Error).message
     }
+    post()
+  }
+
+  function theme() {
+    const cs = getComputedStyle(document.documentElement)
+    const v = (n: string) => cs.getPropertyValue(n).trim()
+    return {
+      mode: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+      text: v('--text'),
+      textDim: v('--text-dim'),
+      accent: v('--accent'),
+      ok: v('--ok'),
+      warn: v('--warn'),
+      crit: v('--crit'),
+      border: v('--glass-border'),
+    }
+  }
+
+  // send the latest data to the plugin's UI
+  function post() {
+    if (!frame?.contentWindow || !res) return
+    const msg = {
+      type: 'casadash:update',
+      result: { ...res, data: undefined },
+      data: res.data ?? null,
+      theme: theme(),
+      actions: (w.actions ?? []).map((a) => ({ id: a.id, label: a.label })),
+    }
+    frame.contentWindow.postMessage(JSON.parse(JSON.stringify(msg)), '*') // the frame's origin is opaque ("null")
+  }
+
+  function onMessage(e: MessageEvent) {
+    if (!frame || e.source !== frame.contentWindow) return
+    const m = e.data as { type?: string; height?: number; url?: string; action?: string }
+    if (!m || typeof m !== 'object') return
+    switch (m.type) {
+      case 'casadash:ready':
+        post()
+        break
+      case 'casadash:height':
+        if (typeof m.height === 'number' && isFinite(m.height)) frameH = Math.max(40, Math.min(1500, Math.ceil(m.height)))
+        break
+      case 'casadash:open':
+        try {
+          const u = new URL(String(m.url))
+          if (u.protocol === 'http:' || u.protocol === 'https:') window.open(u.href, '_blank', 'noopener,noreferrer')
+        } catch {
+          /* ignore */
+        }
+        break
+      case 'casadash:action': {
+        const a = w.actions?.find((x) => x.id === m.action)
+        if (a) runAction(a)
+        break
+      }
+    }
+  }
+
+  async function runAction(a: PluginAction) {
+    if (!store.state?.authed || running) return
+    if (!confirm(a.confirm || `${a.label}?`)) return
+    running = a.id
+    try {
+      const r = await api.post<WidgetResult>(`/api/widgets/plugin/${encodeURIComponent(w.id)}/action`, { action: a.id })
+      store.toast(r.title || `${a.label}: done`)
+    } catch (e) {
+      store.toast((e as Error).message, 'err')
+    }
+    running = ''
+    tick()
   }
 
   onMount(() => {
     tick()
-    const t = setInterval(tick, 60_000)
-    return () => clearInterval(t)
+    const t = setInterval(tick, 30_000)
+    window.addEventListener('message', onMessage)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('message', onMessage)
+    }
   })
 
   let title = $derived(w.title || res?.title || w.plugin)
@@ -37,6 +119,19 @@
   </header>
   {#if err || res?.error}
     <p class="err-text small">{err || res?.error}</p>
+  {/if}
+  {#if w.ui}
+    <iframe
+      bind:this={frame}
+      src="/api/widgets/plugin/{encodeURIComponent(w.id)}/ui"
+      sandbox="allow-scripts"
+      referrerpolicy="no-referrer"
+      title={title}
+      style="height: {frameH}px"
+      onload={post}
+    ></iframe>
+  {:else if err || res?.error}
+    <!-- error shown above -->
   {:else if !res}
     <p class="muted small">Loading…</p>
   {:else}
@@ -77,9 +172,29 @@
       </ul>
     {/if}
   {/if}
+  {#if !w.ui && w.actions?.length}
+    <div class="acts">
+      {#each w.actions as a (a.id)}
+        <button class="btn small" disabled={!!running} onclick={() => runAction(a)}>{running === a.id ? '…' : a.label}</button>
+      {/each}
+    </div>
+  {/if}
 </section>
 
 <style>
+  iframe {
+    display: block;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color-scheme: normal;
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+  }
   .pi {
     display: inline-flex;
     width: 18px;

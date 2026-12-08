@@ -43,11 +43,18 @@ func run(ptr, n uint32) uint64 {
 	in := keep[ptr][:n]
 	var req struct {
 		Settings map[string]any `json:"settings"`
+		Action   string         `json:"action"`
 	}
 	_ = json.Unmarshal(in, &req)
 	s := req.Settings
 	out := map[string]any{}
+	if req.Action != "" {
+		out["title"] = "did " + req.Action
+		return reply(out)
+	}
 	switch s["mode"] {
+	case "data":
+		out["data"] = map[string]any{"nested": []any{"secret is " + s["key"].(string)}, "n": 1}
 	case "loop":
 		for {
 		}
@@ -76,6 +83,10 @@ func run(ptr, n uint32) uint64 {
 			"items":  []map[string]any{{"title": "leak " + s["key"].(string), "link": s["url"].(string) + "/x"}},
 		}
 	}
+	return reply(out)
+}
+
+func reply(out map[string]any) uint64 {
 	b, _ := json.Marshal(out)
 	p := ptrOf(b)
 	keep[p] = b

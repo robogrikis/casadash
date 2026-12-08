@@ -30,6 +30,8 @@ type Result struct {
 	Items  []Item  `json:"items,omitempty"`
 	Stats  []Stat  `json:"stats,omitempty"`
 	Meters []Meter `json:"meters,omitempty"` // code plugins only
+	// Data is free-form JSON for a plugin's own UI (code plugins only).
+	Data json.RawMessage `json:"data,omitempty"`
 
 	Fetched time.Time `json:"fetched"`
 	Error   string    `json:"error,omitempty"`
@@ -120,7 +122,7 @@ func settingsHash(m *Manifest, s map[string]any) string {
 // Run fetches and renders once, without caching.
 func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
 	if m.Code != nil {
-		return e.runCode(ctx, m, settings)
+		return e.runCode(ctx, m, settings, "")
 	}
 	if m.Fetch == nil || m.Widget == nil {
 		return nil, errors.New("plugin has no fetch/widget")

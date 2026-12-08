@@ -18,19 +18,25 @@ import (
 const APIVersion = 1
 
 type Manifest struct {
-	API         int         `json:"api"`
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Version     string      `json:"version"`
-	Description string      `json:"description,omitempty"`
-	Author      string      `json:"author,omitempty"`
-	License     string      `json:"license,omitempty"`
-	Homepage    string      `json:"homepage,omitempty"`
-	Icon        string      `json:"icon,omitempty"`
-	Settings    []Field     `json:"settings,omitempty"`
-	Fetch       *Fetch      `json:"fetch,omitempty"`
-	Code        *Code       `json:"code,omitempty"`
-	Widget      *Widget     `json:"widget,omitempty"`
+	API         int     `json:"api"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Version     string  `json:"version"`
+	Description string  `json:"description,omitempty"`
+	Author      string  `json:"author,omitempty"`
+	License     string  `json:"license,omitempty"`
+	Homepage    string  `json:"homepage,omitempty"`
+	Icon        string  `json:"icon,omitempty"`
+	Settings    []Field `json:"settings,omitempty"`
+	Fetch       *Fetch  `json:"fetch,omitempty"`
+	Code        *Code   `json:"code,omitempty"`
+	Widget      *Widget `json:"widget,omitempty"`
+	// UI is an HTML file next to manifest.json that draws the widget in a
+	// sandboxed iframe (code plugins only).
+	UI string `json:"ui,omitempty"`
+	// Actions are buttons the admin can press, e.g. "Pause blocking"
+	// (code plugins only). They run the code with Input.action set.
+	Actions     []Action    `json:"actions,omitempty"`
 	Permissions Permissions `json:"permissions,omitempty"`
 }
 
@@ -39,6 +45,12 @@ type Code struct {
 	Wasm   string `json:"wasm"`   // file name next to manifest.json
 	SHA256 string `json:"sha256"` // hex checksum of the .wasm file
 	Every  string `json:"every,omitempty"`
+}
+
+type Action struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Confirm string `json:"confirm,omitempty"` // question shown before it runs
 }
 
 type Field struct {
@@ -95,6 +107,7 @@ var (
 	idRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	keyRe     = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,39}$`)
 	shaRe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	uiRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.html$`)
 	wasmRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.wasm$`)
 	versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
 	hostRe    = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:\d+)?$`)
@@ -156,6 +169,25 @@ func (m *Manifest) Validate() error {
 	for _, h := range m.Permissions.Hosts {
 		if !hostRe.MatchString(h) {
 			bad("permissions.hosts: %q is not a host name", h)
+		}
+	}
+	if m.UI != "" && (m.Code == nil || !uiRe.MatchString(m.UI)) {
+		bad("ui must be an .html file name next to manifest.json, and needs code")
+	}
+	if len(m.Actions) > 0 && m.Code == nil {
+		bad("actions need code")
+	}
+	if len(m.Actions) > 8 {
+		bad("at most 8 actions")
+	}
+	actionSeen := map[string]bool{}
+	for i, a := range m.Actions {
+		if !keyRe.MatchString(a.ID) || actionSeen[a.ID] {
+			bad("actions[%d]: id must be a unique identifier", i)
+		}
+		actionSeen[a.ID] = true
+		if strings.TrimSpace(a.Label) == "" || len(a.Label) > 40 || len(a.Confirm) > 200 {
+			bad("actions[%d]: label is required (max 40), confirm max 200", i)
 		}
 	}
 	switch {
@@ -234,6 +266,16 @@ func (m *Manifest) Every() (time.Duration, error) {
 		return 0, errors.New("must be at least 30s")
 	}
 	return d, nil
+}
+
+// Action returns the declared action with that id.
+func (m *Manifest) Action(id string) (Action, bool) {
+	for _, a := range m.Actions {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return Action{}, false
 }
 
 // Secret reports whether a setting key is a secret.

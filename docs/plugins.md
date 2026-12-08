@@ -1,6 +1,6 @@
 # CasaDash plugins: design
 
-Status: **phases 1, 2 and 3 done.** The plugin format will change while CasaDash is 0.x. Manifests carry an `api` version so CasaDash can tell what a plugin was written for.
+Status: **phases 1 to 4 done.** The plugin format will change while CasaDash is 0.x. Manifests carry an `api` version so CasaDash can tell what a plugin was written for.
 
 ## Why plugins
 
@@ -16,13 +16,13 @@ Status: **phases 1, 2 and 3 done.** The plugin format will change while CasaDash
 | **Widget** | One configured use of a plugin, with its own settings and title. A plugin can have many widgets, e.g. three RSS feeds. |
 | **Built-in plugin** | Ships inside the CasaDash binary (host stats, Docker, Pulse for now). Can be switched off, not removed. |
 | **Bundled plugin** | Ships with CasaDash as a ready-to-install package (RSS, GitHub releases, Jellyfin, Radarr, ...). Install, use, remove like any other. |
-| **Catalog** | A list of installable plugins. Phase 1: the bundled ones. Later: a `catalog.json` in the `casadash-plugins` repo. |
+| **Catalog** | A list of installable plugins: the bundled ones, plus the `catalog.json` that the `casadash-plugins` repository publishes (shown in Settings → Plugins). |
 
 ## Kinds of plugins
 
 1. **No-code (declarative):** the manifest says what to fetch, how often, and how to show it. Covers most integrations: feeds, status APIs, counters. *Phase 1.*
 2. **Code (WebAssembly):** a `.wasm` module for plugins that need logic, run in a sandbox by [wazero](https://wazero.io) (pure Go, so CasaDash stays one binary). Any language that compiles to WASM. *Phase 3.*
-3. **Custom UI:** a plugin's own HTML, run in a sandboxed iframe that cannot read the CasaDash session. *Phase 4.*
+3. **Custom UI and actions:** a code plugin may add its own HTML, run in a sandboxed iframe that cannot read the CasaDash session, and buttons that run an action ("pause for 5 minutes") after the admin confirms. *Phase 4.*
 
 ## Manifest (api 1)
 
@@ -110,12 +110,50 @@ The module talks to CasaDash through a few functions. The Go SDK wraps all of th
 
 WASI (`wasi_snapshot_preview1`) is available for clocks, random numbers and stdout/stderr (which go to the server log). There is no file system, no environment and no arguments.
 
-- Input: `{"settings": {...}, "now": "2026-12-08T12:00:00Z"}`. Settings include secrets: the plugin needs them to log in.
-- Output: `{"title", "link", "stats": [{"label", "value"}], "meters": [{"label", "value", "percent"}], "items": [{"title", "link", "meta"}], "error"}`.
+- Input: `{"settings": {...}, "now": "2026-12-08T12:00:00Z", "action": "pause"}`. Settings include secrets: the plugin needs them to log in. `action` is set only when the admin runs one of the plugin's actions; otherwise it is absent.
+- Output: `{"title", "link", "stats": [{"label", "value"}], "meters": [{"label", "value", "percent"}], "items": [{"title", "link", "meta"}], "data", "error"}`. `data` is any JSON (at most 1 MB) for the plugin's own UI; it is dropped when the manifest has no `ui`.
 - Fetch request: `{"method", "url", "headers", "body", "insecure"}`. Methods: GET, HEAD, POST, PUT, PATCH, DELETE. `insecure` skips TLS certificate checks; plugins set it only from a setting the user ticked.
 - Fetch response: `{"status", "headers", "body", "error"}`. HTTP error statuses are not errors; refused hosts and network failures are.
 
 Each run uses a fresh instance of the module, so nothing is kept between runs.
+
+## Custom UI and actions (phase 4)
+
+A code plugin can add two optional manifest fields:
+
+```json
+{
+  "ui": "ui.html",
+  "actions": [
+    { "id": "pause", "label": "Pause 5 min", "confirm": "Pause ad blocking for 5 minutes?" },
+    { "id": "resume", "label": "Resume" }
+  ]
+}
+```
+
+**`ui`** is an HTML file next to `manifest.json` (at most 512 KB). CasaDash downloads it with the plugin and shows it in place of the standard widget, inside an `<iframe sandbox="allow-scripts">`. The page is served with this policy:
+
+```
+Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';
+  img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';
+  frame-ancestors 'self'; sandbox allow-scripts
+```
+
+So the UI runs in an opaque origin: no cookies, no storage, no network, no access to the CasaDash page. Everything must be inline. It gets its data by message and can ask for exactly three things back:
+
+| Direction | Message | Meaning |
+|---|---|---|
+| CasaDash → UI | `{type: "casadash:update", result, data, theme, actions}` | after load and every refresh (30 s). `data` is the plugin's `data` output, scrubbed of secrets; `theme` has the dashboard colours |
+| UI → CasaDash | `{type: "casadash:ready"}` | ask for the latest update |
+| | `{type: "casadash:height", height}` | resize the frame (40 to 1500 px) |
+| | `{type: "casadash:open", url}` | open an `http(s)` link in a new tab |
+| | `{type: "casadash:action", action}` | run a declared action (logged-in admin only, after a confirm dialog) |
+
+The casadash-plugins repository has a small helper, `sdk/ui/casadash.js`, that does the messaging, applies the theme as CSS variables and reports the height; its build inlines it into `ui.html`.
+
+**`actions`** (up to 8) appear as buttons under a widget without its own UI, or are triggered from the UI. Only a logged-in admin can run them, always after a confirm dialog (with the `confirm` text, if given). CasaDash calls the module with `input.action` set, never caches that result, and refreshes the widget afterwards. Visitors never see the buttons.
+
+Both fields are for code plugins only.
 
 ### `feed` format
 
@@ -126,12 +164,13 @@ CasaDash parses RSS 2.0, RSS 1.0 (RDF) and Atom itself and gives the plugin:
 
 Plugins come from strangers. The rules:
 
-1. **Plugins never run in the browser in phase 1-3.** All fetching happens on the server; the browser only receives the rendered result (titles, links, numbers).
+1. **Plugins never run in the main page.** All fetching happens on the server; the browser only receives the rendered result (titles, links, numbers). A plugin's own UI runs in a sandboxed iframe with no network and an opaque origin, and only sees data its server side returned (with secrets scrubbed).
 2. **Secrets stay on the server.** `secret` settings are masked in the admin API (like the Pulse token), never sent to visitors, and left out of backups. A plugin can only place a secret into its fetch request.
 3. **Plugins only reach allowed hosts.** The rendered fetch URL must point to a host from the plugin's `permissions.hosts` or to the host the user typed into one of its `url` settings. Anything else is refused, so a plugin can't send your API key somewhere else.
 4. **Output is data, not markup.** Text is shown as text. Links must be `http(s)`. Responses are limited in size (2 MB) and time (10 s).
 5. **Only the admin installs and configures plugins.** Visitors see widgets only if *Show stats to visitors* is on, as with the other widgets.
 6. **Code plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.
+7. **Actions change things, so only the admin runs them, and only after confirming.** A plugin can only offer the actions it declares; a UI asking for anything else is ignored.
 
 ## Packaging and distribution
 
@@ -143,20 +182,24 @@ casadash-plugins/            separate repository
     pihole/    manifest.json  README.md  main.go
   templates/
     go-wasm/                 starting point to copy
-  tools/dist/                builds dist/<id>/{manifest.json, README.md, <id>.wasm} and dist/catalog.json
+  sdk/ui/casadash.js         helper for a plugin's ui.html
+  tools/dist/                builds dist/<id>/{manifest.json, README.md, <id>.wasm, ui.html} and dist/catalog.json
 ```
 
-The no-code plugins are bundled inside CasaDash (`plugins/` in this repository). Code plugins live in casadash-plugins; its CI builds them and publishes `dist/` to the `dist` branch, so a plugin's install URL is `https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/<id>/manifest.json`. Each plugin's `README.md` is shown in CasaDash before you install it, and from its *?* button afterwards. A plugin can also be installed from the URL of its `manifest.json` (the README is fetched from the same folder).
+The no-code plugins are bundled inside CasaDash (`plugins/` in this repository). Code plugins live in casadash-plugins; its CI builds them and publishes `dist/` to the `dist` branch, so a plugin's install URL is `https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/<id>/manifest.json`. Each plugin's `README.md` is shown in CasaDash before you install it, and from its *?* button afterwards. A plugin can also be installed from the URL of its `manifest.json` (the README and `ui.html` are fetched from the same folder).
+
+Settings → Plugins lists the plugins in `catalog.json` (CasaDash fetches it from GitHub when you open the tab, cached for 10 minutes) with an *Install* or *Update to x* button.
 
 ## Phases
 
 1. **Foundation** (done): plugin manager in Settings, no-code plugins (`json` and `feed`), `list` and `stats` widgets in the sidebar, install from the bundled catalog or a URL, built-ins with on/off switches. Bundled examples: **RSS** (simplest) and **GitHub releases** (JSON, optional token).
 2. **Layout** (done): app tiles and widgets are resized on the grid in whole cells, up to 4×4 (drag the corner in edit mode, or focus the corner and use the arrow keys). A widget lives in the sidebar until you add it to a group; removing it from the group puts it back. New tiles are 1×1 and widgets start in the sidebar, so the simple homepage stays the default. Bundled plugins for common homelab apps: Jellyfin, Radarr, Sonarr, Overseerr/Jellyseerr, Immich, SABnzbd.
-3. **Code plugins** (done): wazero runtime with the sandbox above, install from a URL with checksum, stats + meters + list output, Go SDK and template in `casadash-plugins`. **Pulse** is available there as a code plugin with its own README, plus **Pi-hole v6** (login, read, logout). The built-in Pulse widget stays until the plugin can do everything it does (its tabs need custom UI, phase 4); then it moves out. Still to come: browsing the casadash-plugins catalog from inside CasaDash.
-4. **Later:** custom UI in sandboxed iframes; plugin *actions* (e.g. "pause Pi-hole for 5 min") with a permission prompt; homepage `customapi` import; hooks for the AI/MCP ideas in the roadmap.
+3. **Code plugins** (done): wazero runtime with the sandbox above, install from a URL with checksum, stats + meters + list output, Go SDK and template in `casadash-plugins`. **Pulse** is available there as a code plugin with its own README, plus **Pi-hole v6** (login, read, logout).
+4. **Custom UI and actions** (done): `ui.html` in a sandboxed iframe, declared actions that the admin confirms, and the casadash-plugins catalog inside Settings → Plugins. Pulse 1.1 has its own UI with tabs (VMs & LXC, Docker, Storage) like the built-in widget; Pi-hole 1.1 can pause and resume blocking. The built-in Pulse widget will be retired once the plugin has been checked on real Pulse installs.
+5. **Later:** hooks for the AI/MCP ideas in the roadmap.
 
 ## Not planned
 
 - **Go's native `plugin` package:** it requires the exact same Go version and build flags and breaks on every update.
 - **Plugin JavaScript in the main page:** one bad plugin could take over the admin session. Custom UI is iframe-only.
-- **Running other dashboards' widgets directly** (homepage, Homarr, Dashy): they are built into those apps, not plugins. Their API knowledge is reusable (by reading docs, not copying code), and homepage's `customapi` format can be imported later.
+- **Running other dashboards' widgets directly** (homepage, Homarr, Dashy): they are built into those apps, not plugins. Their API knowledge is reusable (by reading docs, not copying code). Importing homepage's `customapi` widgets is not planned either: with the SDK, anyone who needs one can write a plugin for it.

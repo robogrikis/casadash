@@ -239,6 +239,12 @@ export interface PluginList {
   widgets: PluginWidget[]
 }
 
+export interface PluginAction {
+  id: string
+  label: string
+  confirm?: string
+}
+
 export interface WidgetSummary {
   id: string
   plugin: string
@@ -246,6 +252,10 @@ export interface WidgetSummary {
   title: string
   icon?: string
   type: string
+  /** the plugin draws its own UI in a sandboxed iframe */
+  ui?: boolean
+  /** only sent to logged-in admins */
+  actions?: PluginAction[]
 }
 
 export interface WidgetResult {
@@ -256,6 +266,8 @@ export interface WidgetResult {
   stats?: { label: string; value: string }[]
   /** code plugins only */
   meters?: { label: string; value?: string; percent: number }[]
+  /** free-form data for the plugin's own UI */
+  data?: unknown
   fetched: string
   error?: string
 }

@@ -31,6 +31,7 @@ type installedPlugin struct {
 	// version shipped with this CasaDash.
 	Manifest    *plugins.Manifest `json:"manifest,omitempty"`
 	Readme      string            `json:"readme,omitempty"`
+	UI          string            `json:"ui,omitempty"`
 	InstalledAt time.Time         `json:"installedAt"`
 }
 
@@ -75,7 +76,7 @@ func (s *Server) pkg(ip installedPlugin) *plugins.Package {
 	if ip.Manifest == nil {
 		return nil
 	}
-	return &plugins.Package{Manifest: ip.Manifest, Readme: ip.Readme}
+	return &plugins.Package{Manifest: ip.Manifest, Readme: ip.Readme, UI: ip.UI}
 }
 
 func (ps pluginState) find(id string) (installedPlugin, bool) {
@@ -85,6 +86,13 @@ func (ps pluginState) find(id string) (installedPlugin, bool) {
 		}
 	}
 	return installedPlugin{}, false
+}
+
+func (s *Server) pluginPkg(ps pluginState, id string) *plugins.Package {
+	if ip, ok := ps.find(id); ok {
+		return s.pkg(ip)
+	}
+	return nil
 }
 
 func (s *Server) manifestFor(ps pluginState, id string) *plugins.Manifest {
@@ -176,7 +184,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		ip = installedPlugin{ID: body.ID, Source: "bundled"}
 	case body.URL != "":
-		m, readme, code, err := fetchPluginPackage(r.Context(), body.URL)
+		m, readme, ui, code, err := fetchPluginPackage(r.Context(), body.URL)
 		if err != nil {
 			httpErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -191,7 +199,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, http.StatusConflict, fmt.Sprintf("%q is the id of a bundled plugin; choose another id", m.ID))
 			return
 		}
-		ip = installedPlugin{ID: m.ID, Source: body.URL, Manifest: m, Readme: readme}
+		ip = installedPlugin{ID: m.ID, Source: body.URL, Manifest: m, Readme: readme, UI: ui}
 	default:
 		httpErr(w, http.StatusBadRequest, "give a bundled plugin id or a manifest URL")
 		return
@@ -220,10 +228,10 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 // fetchPluginPackage downloads manifest.json from a URL, README.md next to
 // it, and for code plugins the .wasm file named in the manifest, checked
 // against the manifest's SHA-256.
-func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, string, []byte, error) {
+func fetchPluginPackage(ctx context.Context, raw string) (m *plugins.Manifest, readme, ui string, code []byte, err error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-		return nil, "", nil, errors.New("give the http(s) URL of a plugin's manifest.json")
+		return nil, "", "", nil, errors.New("give the http(s) URL of a plugin's manifest.json")
 	}
 	get := func(u string, limit int64) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -246,11 +254,10 @@ func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, str
 	}
 	b, err := get(u.String(), 256<<10)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, "", "", nil, err
 	}
-	m, err := plugins.Parse(b)
-	if err != nil {
-		return nil, "", nil, err
+	if m, err = plugins.Parse(b); err != nil {
+		return nil, "", "", nil, err
 	}
 	sibling := func(name string) string {
 		su := *u
@@ -258,17 +265,23 @@ func fetchPluginPackage(ctx context.Context, raw string) (*plugins.Manifest, str
 		su.RawQuery = ""
 		return su.String()
 	}
-	readme, _ := get(sibling("README.md"), 256<<10) // optional
-	var code []byte
+	rb, _ := get(sibling("README.md"), 256<<10) // optional
+	if m.UI != "" {
+		ub, err := get(sibling(m.UI), 512<<10)
+		if err != nil {
+			return nil, "", "", nil, fmt.Errorf("plugin UI: %w", err)
+		}
+		ui = string(ub)
+	}
 	if m.Code != nil {
 		if code, err = get(sibling(m.Code.Wasm), 32<<20); err != nil {
-			return nil, "", nil, fmt.Errorf("plugin code: %w", err)
+			return nil, "", "", nil, fmt.Errorf("plugin code: %w", err)
 		}
 		if err := plugins.CheckCode(m, code); err != nil {
-			return nil, "", nil, err
+			return nil, "", "", nil, err
 		}
 	}
-	return m, string(readme), code, nil
+	return m, string(rb), ui, code, nil
 }
 
 // Code plugins are stored as <data>/plugins/<sha256>.wasm. The name is the
@@ -537,6 +550,9 @@ type widgetSummary struct {
 	Title  string `json:"title"`
 	Icon   string `json:"icon,omitempty"`
 	Type   string `json:"type"`
+	// UI: the plugin draws its own widget (sandboxed iframe).
+	UI      bool             `json:"ui,omitempty"`
+	Actions []plugins.Action `json:"actions,omitempty"`
 }
 
 func (s *Server) visibleWidgets(ctx context.Context, st Settings, authed bool) []widgetSummary {
@@ -553,9 +569,86 @@ func (s *Server) visibleWidgets(ctx context.Context, st Settings, authed bool) [
 		if m == nil || m.Widget == nil {
 			continue
 		}
-		out = append(out, widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type})
+		ws := widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type}
+		if p := s.pluginPkg(ps, wd.Plugin); p != nil && p.UI != "" {
+			ws.UI = true
+		}
+		if authed {
+			ws.Actions = m.Actions
+		}
+		out = append(out, ws)
 	}
 	return out
+}
+
+// visibleWidget finds an enabled widget the caller may see.
+func (s *Server) visibleWidget(r *http.Request) (pluginWidget, *plugins.Package, bool) {
+	st := s.loadSettings(r.Context())
+	if !st.Widgets.Public && !s.isAuthed(r) {
+		return pluginWidget{}, nil, false
+	}
+	ps := s.loadPlugins(r.Context())
+	for _, wd := range ps.Widgets {
+		if wd.ID == r.PathValue("id") && wd.Enabled {
+			if p := s.pluginPkg(ps, wd.Plugin); p != nil {
+				return wd, p, true
+			}
+		}
+	}
+	return pluginWidget{}, nil, false
+}
+
+// uiCSP locks a plugin's UI down: it runs scripts in an opaque origin (no
+// cookies, no access to CasaDash), can't load or send anything, can't
+// navigate the page or submit forms. It talks to CasaDash only through
+// postMessage, and CasaDash only accepts a few message types from it.
+const uiCSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; " +
+	"connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+
+func (s *Server) handleWidgetUI(w http.ResponseWriter, r *http.Request) {
+	_, p, ok := s.visibleWidget(r)
+	if !ok || p.UI == "" {
+		httpErr(w, http.StatusNotFound, "widget not found")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", uiCSP)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-cache")
+	_, _ = io.WriteString(w, p.UI)
+}
+
+// handleWidgetAction runs one of a plugin's declared actions (admin only;
+// the UI asks for confirmation first).
+func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ps := s.loadPlugins(r.Context())
+	for _, wd := range ps.Widgets {
+		if wd.ID != r.PathValue("id") {
+			continue
+		}
+		m := s.manifestFor(ps, wd.Plugin)
+		if m == nil {
+			break
+		}
+		res, err := s.plugEng.RunAction(r.Context(), m, wd.Settings, body.Action)
+		s.plugEng.Forget(wd.ID) // show the new state on the next refresh
+		if err != nil {
+			httpErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	httpErr(w, http.StatusNotFound, "widget not found")
 }
 
 func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {

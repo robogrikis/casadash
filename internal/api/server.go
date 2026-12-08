@@ -58,6 +58,9 @@ type Server struct {
 	catalog []plugins.Package // bundled plugins
 	plugEng *plugins.Engine
 	codeDir string // .wasm files of installed code plugins, by checksum
+
+	catalogURL    string
+	pluginCatalog catalogCache
 }
 
 type Options struct {
@@ -86,7 +89,7 @@ func New(o Options) (*Server, error) {
 	s := &Server{
 		store: o.Store, pinger: o.Pinger, host: o.Host, uploadDir: up, web: o.Web,
 		secure: o.SecureCookie, docker: map[string]*docker.Client{},
-		catalog: catalog, codeDir: code,
+		catalog: catalog, codeDir: code, catalogURL: pluginCatalogURL,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -105,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/widgets/host", s.handleHost)
 	m.HandleFunc("GET /api/widgets/pulse", s.handlePulse)
 	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
+	m.HandleFunc("GET /api/widgets/plugin/{id}/ui", s.handleWidgetUI)
 	m.HandleFunc("GET /api/icons", s.handleIcons)
 	m.HandleFunc("GET /uploads/", s.handleUploads)
 
@@ -120,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	a("PUT /api/tiles/{id}", s.handleUpdateTile)
 	a("DELETE /api/tiles/{id}", s.handleDeleteTile)
 	a("PUT /api/tiles/{id}/size", s.handleTileSize)
+	a("POST /api/widgets/plugin/{id}/action", s.handleWidgetAction)
+	a("GET /api/plugins/catalog", s.handlePluginCatalog)
 	a("PUT /api/order", s.handleOrder)
 	a("POST /api/upload", s.handleUpload)
 	a("POST /api/import/homepage", s.handleImportHomepage)

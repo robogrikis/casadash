@@ -26,7 +26,32 @@
       store.toast((e as Error).message, 'err')
     }
   }
-  onMount(load)
+  // plugins from the casadash-plugins repository (fetched by the server)
+  type CatalogEntry = { id: string; name: string; version: string; description: string; icon?: string; homepage?: string; manifest: string }
+  let catalog = $state<CatalogEntry[] | null>(null)
+  let catalogErr = $state('')
+  async function loadCatalog() {
+    try {
+      catalog = (await api.get<{ plugins: CatalogEntry[] }>('/api/plugins/catalog')).plugins
+      catalogErr = ''
+    } catch (e) {
+      catalogErr = (e as Error).message
+    }
+  }
+  onMount(() => {
+    load()
+    loadCatalog()
+  })
+  const installedFrom = (id: string) => data?.installed.find((p) => p.manifest.id === id)
+  let repoAvailable = $derived((catalog ?? []).filter((c) => !installedFrom(c.id) && !data?.available.some((a) => a.manifest.id === c.id)))
+  function updateFor(p: PluginView) {
+    const c = catalog?.find((c) => c.id === p.manifest.id && c.manifest === p.source)
+    return c && c.version !== p.manifest.version ? c : null
+  }
+  async function installEntry(c: CatalogEntry, update = false) {
+    const r = await act(() => api.post<{ id: string; updated: boolean }>('/api/plugins', { url: c.manifest }))
+    if (r) store.toast(update ? `Updated ${c.name} to ${c.version}` : `Installed ${c.name}`)
+  }
 
   async function act<T>(fn: () => Promise<T>, msg?: string) {
     busy = true
@@ -208,6 +233,10 @@
           <div class="pt">
             <strong>{m.name}</strong> <span class="muted small">{m.version} · {p.source === 'bundled' ? 'bundled' : 'from URL'}{m.code ? ' · runs code in a sandbox' : ''}</span>
             {#if m.description}<div class="muted small">{m.description}</div>{/if}
+            {#if updateFor(p)}
+              {@const up = updateFor(p)!}
+              <button class="btn small primary update" disabled={busy} onclick={() => installEntry(up, true)}>Update to {up.version}</button>
+            {/if}
           </div>
         </div>
         {#if p.missing}<p class="err-text small">This plugin is no longer shipped with CasaDash. Remove it.</p>{/if}
@@ -252,6 +281,33 @@
         </div>
       {/each}
     {/if}
+
+    <h4>From the plugins repository</h4>
+    {#if catalogErr}
+      <p class="muted small">Could not load the list ({catalogErr}). <button class="link" onclick={loadCatalog}>Try again</button></p>
+    {:else if !catalog}
+      <p class="muted small">Loading…</p>
+    {:else if !repoAvailable.length}
+      <p class="muted small">All plugins from the repository are installed.</p>
+    {/if}
+    {#each repoAvailable as c (c.id)}
+      <div class="card">
+        <div class="ph">
+          <span class="pi"><AppIcon icon={c.icon ?? ''} name={c.name} size={28} /></span>
+          <div class="pt">
+            <strong>{c.name}</strong> <span class="muted small">{c.version} · runs code in a sandbox</span>
+            {#if c.description}<div class="muted small">{c.description}</div>{/if}
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn small primary" disabled={busy} onclick={() => installEntry(c)}><Icon name="download" /> Install</button>
+          {#if c.homepage}<a class="btn small" href={c.homepage} target="_blank" rel="noopener noreferrer">README</a>{/if}
+        </div>
+      </div>
+    {/each}
+    <small class="muted"
+      >Code plugins from <a href="https://github.com/robogrikis/casadash-plugins" target="_blank" rel="noreferrer">casadash-plugins</a>. CasaDash reads this list from GitHub when you open this tab.</small
+    >
 
     <h4>Install from a URL</h4>
     <div class="row nowrap">
@@ -322,6 +378,9 @@
   .bi .check {
     flex: 1;
     margin: 0;
+  }
+  .update {
+    margin-top: 6px;
   }
   .link {
     background: none;
