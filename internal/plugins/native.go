@@ -21,8 +21,9 @@ import (
 
 // NativeFunc runs a native plugin: input JSON in, output JSON out. fetch
 // takes a request JSON and returns a response JSON, as in the WebAssembly
-// ABI. It matches sdk.NativeFunc in casadash-plugins.
-type NativeFunc = func(ctx context.Context, input []byte, fetch func(req []byte) []byte, log func(string)) []byte
+// ABI; lan does the same for LAN operations (lan.go). It matches
+// sdk.NativeFunc in casadash-plugins.
+type NativeFunc = func(ctx context.Context, input []byte, fetch func(req []byte) []byte, lan func(req []byte) []byte, log func(string)) []byte
 
 // ParseNative reads the manifest of a native plugin. Its code section only
 // gives the refresh time; there is no .wasm to check.
@@ -57,6 +58,11 @@ func (e *Engine) runNative(ctx context.Context, m *Manifest, settings map[string
 		b, _ := json.Marshal(call.fetch(ctx, req))
 		return b
 	}
+	lc := &lanCall{e: e, widget: runOpts(ctx).Widget, settings: settings, m: m}
+	lan := func(req []byte) []byte {
+		b, _ := json.Marshal(lc.do(ctx, req))
+		return b
+	}
 	logf := func(line string) {
 		call.mu.Lock()
 		defer call.mu.Unlock()
@@ -66,7 +72,7 @@ func (e *Engine) runNative(ctx context.Context, m *Manifest, settings map[string
 		}
 	}
 	now := e.Now()
-	in := e.input(settings, action, now)
+	in := e.input(settings, action, now, runOpts(ctx).State)
 	done := make(chan []byte, 1)
 	go func() {
 		defer func() {
@@ -75,7 +81,7 @@ func (e *Engine) runNative(ctx context.Context, m *Manifest, settings map[string
 				done <- b
 			}
 		}()
-		done <- fn(ctx, in, fetch, logf)
+		done <- fn(ctx, in, fetch, lan, logf)
 	}()
 	select {
 	case out := <-done:

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -111,26 +110,26 @@ func (s *Server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDockerSuggest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	tiles, _ := s.store.Tiles(ctx)
-	have := map[string]bool{}
-	for _, t := range tiles {
-		have[strings.TrimRight(strings.ToLower(t.URL), "/")] = true
-		have["name:"+strings.ToLower(t.Name)] = true
-	}
-	type sug struct {
-		docker.Suggestion
-		Endpoint string `json:"endpoint"`
-	}
-	out := []sug{}
+	writeJSON(w, http.StatusOK, s.dockerSuggestions(ctx, s.tileIndex(ctx)))
+}
+
+type dockerSug struct {
+	docker.Suggestion
+	Endpoint string `json:"endpoint"`
+}
+
+// dockerSuggestions are tiles proposed from running containers that are
+// not on the dashboard yet.
+func (s *Server) dockerSuggestions(ctx context.Context, onDash func(url, name string) bool) []dockerSug {
+	out := []dockerSug{}
 	for _, ep := range s.listAll(ctx) {
 		for _, sg := range docker.Suggest(ep.Containers, ep.HostAddr) {
-			if have[strings.TrimRight(strings.ToLower(sg.URL), "/")] || have["name:"+strings.ToLower(sg.Name)] {
-				continue
+			if !onDash(sg.URL, sg.Name) {
+				out = append(out, dockerSug{Suggestion: sg, Endpoint: ep.Name})
 			}
-			out = append(out, sug{Suggestion: sg, Endpoint: ep.Name})
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (s *Server) handleTestDocker(w http.ResponseWriter, r *http.Request) {

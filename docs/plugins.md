@@ -79,6 +79,7 @@ Before you install a plugin from someone else, read [Checking a plugin before yo
   - `stats`: `stats: [{ "label": "Blocked today", "value": "{{ads_blocked_today | number}}" }]`, evaluated against the whole response.
   - `title`: optional default title. The user can override it per widget.
 - `permissions.hosts`: extra hosts the plugin may contact (e.g. `["api.github.com"]`). See security.
+- `permissions.lan`: `true` lets a **native** plugin ask CasaDash to search the local network (see [LAN access](#lan-access-native-only)). A manifest from anywhere else that asks for it is refused, and the admin confirms it when installing.
 
 ### Templates
 
@@ -127,12 +128,14 @@ The module talks to CasaDash through a few functions. The Go SDK wraps all of th
 
 WASI (`wasi_snapshot_preview1`) is available for clocks, random numbers and stdout/stderr (which go to the server log). There is no file system, no environment and no arguments.
 
-- Input: `{"settings": {...}, "now": "2026-12-08T12:00:00Z", "action": "pause"}`. Settings include secrets: the plugin needs them to log in. `action` is set only when the admin runs one of the plugin's actions; otherwise it is absent.
-- Output: `{"title", "link", "stats": [{"label", "value"}], "meters": [{"label", "value", "percent"}], "items": [{"title", "link", "meta"}], "data", "error"}`. `data` is any JSON (at most 1 MB) for the plugin's own UI; it is dropped when the manifest has no `ui`.
+- Input: `{"settings": {...}, "now": "2026-12-08T12:00:00Z", "action": "pause", "state": {...}}`. Settings include secrets: the plugin needs them to log in. `action` is set only when the admin runs one of the plugin's actions; otherwise it is absent. `state` is what the plugin returned as `state` last time for this widget (absent the first time).
+- Output: `{"title", "link", "stats": [{"label", "value"}], "meters": [{"label", "value", "percent"}], "items": [{"title", "link", "meta"}], "data", "suggestions": [{"key", "name", "url", "icon", "description"}], "state", "error"}`. `data` is any JSON (at most 1 MB) for the plugin's own UI; it is dropped when the manifest has no `ui`.
+- `suggestions` (at most 32) are links the plugin proposes as app tiles, e.g. the web pages it found. Only the logged-in admin sees them, in *Detected apps* (the Docker panel; the widget shows a *N found apps to add* link that opens it, also without Docker). **+** opens the app editor with the link filled in (rename it there), **×** dismisses it. `key` must stay the same across runs (e.g. `port:6969`) so a dismissed suggestion stays hidden; the widget's settings can bring dismissed ones back. Links must be http(s); suggestions already on the dashboard (same URL or name) are left out.
+- `state` is any JSON, at most 64 KB, that CasaDash saves with the widget and gives back on the next run, refresh or action (`in.GetState(&v)` in Go). Returning no `state` keeps the old one. It is never sent to browsers. It is in backups, so don't put secrets in it.
 - Fetch request: `{"method", "url", "headers", "body", "insecure"}`. Methods: GET, HEAD, POST, PUT, PATCH, DELETE. `insecure` skips TLS certificate checks; plugins set it only from a setting the user ticked.
 - Fetch response: `{"status", "headers", "body", "error"}`. HTTP error statuses are not errors; refused hosts and network failures are.
 
-Each run uses a fresh instance of the module, so nothing is kept between runs.
+Each run uses a fresh instance of the module, so nothing is kept between runs except `state`.
 
 When a run fails, CasaDash shows the error and tries again after 30 seconds, then waits twice as long after each further failure, up to 5 minutes. A plugin that ran out of time waits 5 minutes straight away. Keep runs light: decode only the fields you need (Go's `encoding/json` into a small struct is much faster than into `map[string]any` inside WebAssembly).
 
@@ -196,11 +199,12 @@ A plugin written with the casadash-plugins Go SDK can be built two ways from the
 var natives = []native{
 	{pulse.Files, sdk.Native(pulse.Run)},
 	{pihole.Files, sdk.Native(pihole.Run)},
+	{ps5.Files, sdk.Native(ps5.Run)},
 }
 ```
 
 - The plugin is a normal Go package (`plugins/<id>` in casadash-plugins) that exports `Run(sdk.Input) (sdk.Output, error)` and embeds its `manifest.json`, `README.md` (and `ui.html`, if it has one) as `Files`. Its WebAssembly entry point is a small `plugins/<id>/wasm/main.go`.
-- It must use `in.Fetch`, `in.GetJSON` and `in.Log`, not the package functions: native runs can overlap, and these go through CasaDash for that one run.
+- It must use `in.Fetch`, `in.GetJSON`, `in.LAN` and `in.Log`, not the package functions: native runs can overlap, and these go through CasaDash for that one run.
 - CasaDash gives it the same input and checks its output exactly like a sandboxed plugin's: fetches only reach allowed hosts (same limits, at most 16 per run), secrets are scrubbed from output and logs, links must be http(s), output and UI data are size-capped, and a run stops waiting after 30 seconds.
 - What the sandbox adds and native plugins don't have: a hard memory cap, and the guarantee that the code can't touch files or the network directly. That is why only reviewed code becomes native.
 - A native plugin is listed under casadash-plugins in Settings → Plugins and installed and removed like any other, but without a download (it works offline). It does nothing until installed. It can't be replaced by a download with the same id. If the same plugin was installed earlier from the repository as WebAssembly, CasaDash switches it to the native one on start and keeps its widgets.
@@ -208,6 +212,26 @@ var natives = []native{
 - To make a plugin native: review its code (see [plugin-review.md](plugin-review.md)), make it an importable package as above, add it to `internal/builtin`, and bump casadash-plugins in `go.mod`.
 
 The old built-in Pulse widget (CasaDash 0.5 and older) is moved to a widget of the native Pulse plugin on the first start: same address, token and self-signed setting, same place on the grid.
+
+### LAN access (native only)
+
+Some homelab devices have no address to type in, or serve their web pages on ports nobody knows in advance: a jailbroken PS5 is the first example. A native plugin whose manifest has `"permissions": {"lan": true}` can ask CasaDash to search the local network for it with `in.LAN(sdk.LANRequest{...})`. The plugin never gets a socket: CasaDash does the work, under these rules:
+
+| Operation | Request | What CasaDash does |
+|---|---|---|
+| `ddp` | `{"op": "ddp", "host": ""}` | Sony's device discovery: sends `SRCH * HTTP/1.1` with `device-discovery-protocol-version:00030010` to UDP port 9302 (PS5), as a broadcast or, with `host`, to that address only; collects answers for 1.5 s. Returns `devices: [{ip, status, fields}]`: `status` 200 is on, 620 is rest mode; `fields` has `host-name`, `host-type`, `system-version`, `running-app-name`, `running-app-titleid`, … |
+| `scan` | `{"op": "scan", "host", "from", "to"}` or `"ports": [...]` | TCP connect (then close, nothing sent) to at most 9000 ports of one address, 200 at a time, 300 ms each, at most 18 s. Returns `open: [...]`, and `partial: true` if it hit the time cap. |
+| `sniff` | `{"op": "sniff", "host", "ports": [...]}` | `GET /` on at most 32 ports of one address, in parallel, 2 s each, http then https (certificate not checked, redirects not followed, 64 KB read). Returns `pages: [{port, url, status, title, server}]` for the ports that answered HTTP; the body itself is not returned. |
+
+- Only native plugins: `permissions.lan` in a downloaded manifest is refused, and in WebAssembly `in.LAN` always fails. No new host function, so the ABI stays at version 1.
+- Only after the admin allowed it: installing such a plugin asks first (*searches your local network*) and the answer is stored with the install (`grants: ["lan"]`). Without it every call is refused.
+- Only private addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7); never loopback, link-local, multicast or public addresses.
+- `scan` and `sniff` only reach an address the admin typed into one of the widget's text or url settings, or one that answered a `ddp` search for that widget since CasaDash started. `ddp` to a single address needs it typed in too.
+- At most 8 LAN operations and 9000 port checks per run, and everything ends inside the run's 30 s limit. Actions (where a plugin would do a full scan) stay limited to 10 a minute per widget.
+
+The Go SDK has the types (`sdk.LANRequest`, `sdk.LANResponse`, `sdk.Device`, `sdk.Page`) and `sdk.LANFunc` to fake the network in tests. `plugins/ps5` in casadash-plugins is the example.
+
+If CasaDash runs in Docker on a bridge network, broadcasts don't reach the LAN; set the device's address in the widget, which sends the search straight to it. The systemd unit already allows IPv4/IPv6 sockets (`RestrictAddressFamilies`), so nothing changes there.
 
 ### `feed` format
 
@@ -225,6 +249,7 @@ Plugins come from strangers. The rules (native plugins follow 1 to 5 and 7 as we
 5. **Only the admin installs and configures plugins.** Visitors see a widget only if it isn't private and is shown on a page that is visible without login. Installing from a repository other than casadash-plugins, or from a link, asks first and warns that the plugin is not verified.
 6. **Sandboxed plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Only one run per widget happens at a time (everyone viewing the dashboard shares it), at most half the CPU cores' worth of code plugins run at once, and their memory is handed back to the system after each run, so a small LXC stays usable. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.
 7. **Actions change things, so only the admin runs them, and only after confirming.** A plugin can only offer the actions it declares; a UI asking for anything else is ignored. Each widget's actions run at most 10 times a minute, so a stuck button or script can't hammer your app. A Light plugin's action request is built from settings only and follows rule 3.
+8. **Searching the LAN is native-only and opt-in.** Only a native plugin that declares `permissions.lan`, after the admin allowed it at install, may ask CasaDash for LAN operations (device discovery, port checks, page titles), and only on private addresses it found or the admin typed, with the limits in [LAN access](#lan-access-native-only). No plugin gets a socket of its own. Suggested apps a plugin returns are shown to the admin only, who adds each one as a tile or dismisses it.
 
 ## Packaging and distribution
 
@@ -239,6 +264,7 @@ casadash-plugins/            separate repository: every plugin lives here
       wasm/    main.go                                                 (its WebAssembly build, for older CasaDash)
     pihole/    manifest.json  README.md  pihole.go                     (Native: package pihole)
       wasm/    main.go
+    ps5/       manifest.json  README.md  ps5.go                        (Native only: uses LAN access, no WebAssembly build)
   templates/
     go-wasm/                 starting point for a Sandboxed plugin
   tools/dist/                builds dist/<id>/{manifest.json, README.md, <id>.wasm, ui.html} and dist/catalog.json
@@ -275,6 +301,7 @@ A repository's `catalog.json`:
 5. **Native plugins** (done): trusted plugins compiled into CasaDash from the same source as their WebAssembly build. Pulse is the first; it replaces the old built-in Pulse widget, whose settings move over automatically. A guide for checking a plugin before you trust it: [plugin-review.md](plugin-review.md).
 6. **Diagnostics** (done): *Settings → Import / Backup → Download diagnostics* shows each widget's runs, average and longest run time, output size, errors and next retry, with addresses and secrets replaced by placeholders. **Later:** hooks for the AI/MCP ideas in the roadmap.
 7. **Repositories and three kinds** (done, 0.8): every plugin lives in casadash-plugins and CasaDash ships with none installed; Light, Sandboxed and Native kinds shown in the plugin list; Pi-hole becomes Native; your own plugin repositories, marked *not verified*; Light plugins get their own layout and action buttons; actions are limited to 10 a minute per widget; a fresh install starts with CasaDash's release notes.
+8. **Suggested apps, plugin state and LAN access** (next release): plugins can suggest links as app tiles (shown with Docker's in *Detected apps*) and keep a little state per widget; native plugins can search the LAN with the admin's permission. First user: the **PS5** plugin (finds a jailbroken PS5, shows rest mode and the running game, suggests its homebrew web pages).
 
 ## Not planned
 

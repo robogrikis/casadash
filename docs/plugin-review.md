@@ -8,7 +8,7 @@ Plugins for CasaDash can come from anyone. This page explains what CasaDash alre
 |---|---|---|
 | **Light** (RSS, Jellyfin, Radarr, ...) | a `manifest.json` from a repository or a link | it has no code: it can only fetch from allowed addresses, show the result, and send the requests it declares when you press a button |
 | **Sandboxed** (your own, or other people's) | a `manifest.json` + `.wasm` from a repository or a link | the WebAssembly sandbox |
-| **Native** (Pulse, Pi-hole) | built into CasaDash from casadash-plugins | it was reviewed before it was added; you trust it as much as CasaDash itself |
+| **Native** (Pulse, Pi-hole, PS5) | built into CasaDash from casadash-plugins | it was reviewed before it was added; you trust it as much as CasaDash itself |
 
 Nothing you download ever runs outside the sandbox. Native plugins only arrive with a CasaDash update.
 
@@ -27,6 +27,8 @@ For every plugin, whatever its author wants:
 - Sandboxed plugins: no files, no environment, no network of their own, at most 16 requests, 256 MB of memory and 30 seconds per run.
 - A plugin's own UI runs in a locked frame: no network, no access to CasaDash, it only sees the data the plugin returned.
 - Actions (buttons like *Pause*) only run when you, the admin, press them and confirm, at most 10 times a minute per widget.
+- Only native plugins can search your local network (`permissions.lan`, e.g. the PS5 plugin), and only after you said yes when installing. Even then CasaDash does the searching: device discovery, port checks and page titles, on private addresses only (the device it found or the address you typed), with a limit per run. A downloaded plugin that asks for `lan` is refused.
+- Apps a plugin suggests are only suggestions: nothing is added to your dashboard until you press **+**, and you can rename it before saving.
 
 ## What CasaDash can't prevent
 
@@ -43,6 +45,7 @@ These are the things worth checking:
 Open the plugin's `manifest.json` (CasaDash shows the README; the manifest is next to it at the install URL) and check:
 
 - [ ] `permissions.hosts`: empty, or only hosts the plugin obviously needs.
+- [ ] `permissions.lan` (native plugins only): does the plugin need to find something on your network by itself? A PS5 or a device without a fixed address, yes; a plugin for an app whose address you type in, no.
 - [ ] `settings`: which ones are `secret`, and does the README say what kind of key to create? Prefer read-only.
 - [ ] `actions`: do the labels match what the README says they do? For Light plugins, does each action's `request` (method, path, body) do only that?
 - [ ] Light plugins: `fetch.url` and `fetch.headers` only use your settings and the expected API paths.

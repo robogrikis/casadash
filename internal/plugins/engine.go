@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -32,9 +33,24 @@ type Result struct {
 	Meters []Meter `json:"meters,omitempty"` // code plugins only
 	// Data is free-form JSON for a plugin's own UI (code plugins only).
 	Data json.RawMessage `json:"data,omitempty"`
+	// Suggestions are links a code plugin proposes as app tiles (admin only).
+	Suggestions []Suggestion `json:"suggestions,omitempty"`
+	// State is what a code plugin wants back on its next run (kept per widget
+	// by the server; never sent to browsers).
+	State json.RawMessage `json:"-"`
 
 	Fetched time.Time `json:"fetched"`
 	Error   string    `json:"error,omitempty"`
+}
+
+// Suggestion is a link a plugin proposes as an app tile. Key stays the same
+// across runs, so the admin can dismiss it for good.
+type Suggestion struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Icon        string `json:"icon,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 type Item struct {
@@ -70,6 +86,11 @@ type Engine struct {
 	inflight map[string]*flight
 	stats    map[string]*RunStats
 	wasm     wasmRuntime
+	// LAN access (lan.go): addresses that answered DDP, by widget
+	ddp map[string]map[netip.Addr]bool
+	// tests only: address rule and DDP port
+	lanAddrOK func(netip.Addr) bool
+	ddpPort   int
 }
 
 // RunStats describes the runs of one widget since CasaDash started, for

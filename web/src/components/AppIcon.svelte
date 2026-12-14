@@ -52,7 +52,8 @@
   .wrap.glyph {
     border-radius: 28%;
     background: var(--accent);
-    padding: 18%;
+    /* of the icon's own size, not the parent's width (% padding would be) */
+    padding: calc(var(--s) * 0.18);
   }
   .letter {
     width: var(--s);

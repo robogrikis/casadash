@@ -115,6 +115,15 @@
     }
   })
 
+  // apps the plugin found to add (only sent to the admin); they are added
+  // from the Detected apps panel, so the widget stays small
+  let found = $derived.by(() => {
+    if (!store.state?.authed) return 0
+    const tiles = store.state.groups.flatMap((g) => g.tiles)
+    const urls = new Set(tiles.map((t) => (t.url ?? '').toLowerCase().replace(/\/+$/, '')))
+    return (res?.suggestions ?? []).filter((s) => !urls.has(s.url.toLowerCase().replace(/\/+$/, ''))).length
+  })
+
   let title = $derived(w.title || res?.title || w.name || w.plugin)
   let problem = $derived(err || res?.error || '')
 </script>
@@ -185,6 +194,11 @@
       </ul>
     {/if}
   {/if}
+  {#if found}
+    <button class="link found small" onclick={() => (store.dockerOpen = true)}>
+      {found} found app{found === 1 ? '' : 's'} to add →
+    </button>
+  {/if}
   {#if !w.ui && w.actions?.length}
     <div class="acts">
       {#each w.actions as a (a.id)}
@@ -220,6 +234,10 @@
     top: 0;
     left: 0;
     margin: 0;
+  }
+  .found {
+    display: block;
+    margin-top: 10px;
   }
   .acts {
     display: flex;

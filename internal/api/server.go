@@ -52,6 +52,9 @@ type Server struct {
 	mu     sync.Mutex
 	docker map[string]*docker.Client
 
+	// widgetMu serialises saves of plugin state and dismissed suggestions
+	widgetMu sync.Mutex
+
 	icons      iconCache
 	iconFiles  iconFiles
 	iconClient *http.Client // fetches icon files (tests replace it)
@@ -180,6 +183,9 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/docker", s.handleDockerList)
 	a("POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
 	a("GET /api/docker/suggestions", s.handleDockerSuggest)
+	a("GET /api/suggestions", s.handleSuggestions)
+	a("POST /api/plugins/widgets/{id}/dismiss", s.handleSuggestionDismiss)
+	a("DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
 	a("GET /api/plugins", s.handlePluginsList)
 	a("POST /api/plugins", s.handlePluginInstall)
 	a("DELETE /api/plugins/{id}", s.handlePluginUninstall)

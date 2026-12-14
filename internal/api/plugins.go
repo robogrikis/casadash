@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +47,17 @@ type installedPlugin struct {
 	Readme      string            `json:"readme,omitempty"`
 	UI          string            `json:"ui,omitempty"`
 	InstalledAt time.Time         `json:"installedAt"`
+	// Grants are permissions the admin allowed at install ("lan").
+	Grants []string `json:"grants,omitempty"`
+}
+
+func (ip installedPlugin) granted(perm string) bool {
+	for _, g := range ip.Grants {
+		if g == perm {
+			return true
+		}
+	}
+	return false
 }
 
 type pluginWidget struct {
@@ -54,6 +67,10 @@ type pluginWidget struct {
 	Enabled  bool           `json:"enabled"`
 	Private  bool           `json:"private,omitempty"` // shown only to the logged-in admin
 	Settings map[string]any `json:"settings"`
+	// State is what the plugin asked to get back on its next run.
+	State json.RawMessage `json:"state,omitempty"`
+	// Dismissed are keys of suggestions the admin turned down.
+	Dismissed []string `json:"dismissed,omitempty"`
 }
 
 func (s *Server) loadPlugins(ctx context.Context) pluginState {
@@ -201,6 +218,7 @@ type pluginView struct {
 	Verified bool              `json:"verified"`          // native or from the official repository
 	Native   bool              `json:"native,omitempty"`  // compiled into CasaDash
 	Missing  bool              `json:"missing,omitempty"` // its package is gone
+	Grants   []string          `json:"grants,omitempty"`  // permissions the admin allowed
 }
 
 func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +229,7 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 		have[ip.ID] = true
 		if p := s.pkg(ip); p != nil {
 			installed = append(installed, pluginView{Manifest: p.Manifest, Readme: p.Readme, Source: ip.Source,
-				Kind: pluginKind(p.Manifest), Verified: s.verified(ip.Source), Native: p.Native})
+				Kind: pluginKind(p.Manifest), Verified: s.verified(ip.Source), Native: p.Native, Grants: ip.Grants})
 		} else {
 			installed = append(installed, pluginView{Manifest: &plugins.Manifest{ID: ip.ID, Name: ip.ID}, Source: ip.Source, Missing: true})
 		}
@@ -236,7 +254,11 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
-	var body struct{ ID, URL string }
+	var body struct {
+		ID, URL string
+		// Grants: permissions the admin confirmed in the install dialog
+		Grants []string
+	}
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -249,6 +271,13 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ip = installedPlugin{ID: body.ID, Source: sourceNative}
+		if s.native(body.ID).Manifest.Permissions.LAN {
+			if !slices.Contains(body.Grants, "lan") {
+				httpErr(w, http.StatusBadRequest, "this plugin searches your local network: confirm that in the install dialog")
+				return
+			}
+			ip.Grants = []string{"lan"}
+		}
 	case body.URL != "":
 		m, readme, ui, code, err := fetchPluginPackage(r.Context(), body.URL)
 		if err != nil {
@@ -595,9 +624,11 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prev := map[string]any{}
+	opts := s.runOpts(ps, pluginWidget{Plugin: body.Plugin})
 	for _, wd := range ps.Widgets {
 		if wd.ID == body.ID && body.ID != "" {
 			prev = wd.Settings
+			opts = s.runOpts(ps, wd)
 		}
 	}
 	clean, err := m.CleanSettings(restoreSecrets(m, body.Settings, prev))
@@ -605,7 +636,7 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.plugEng.Run(r.Context(), m, clean)
+	res, err := s.plugEng.Run(plugins.WithRun(r.Context(), opts), m, clean)
 	if err != nil {
 		httpErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -713,13 +744,18 @@ func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, http.StatusTooManyRequests, fmt.Sprintf("at most %d actions a minute per widget; try again shortly", actionsPerMinute))
 			return
 		}
-		res, err := s.plugEng.RunAction(r.Context(), m, wd.Settings, body.Action)
+		res, err := s.plugEng.RunAction(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), m, wd.Settings, body.Action)
+		if err == nil {
+			s.keepState(r.Context(), wd, res.State)
+		}
 		s.plugEng.Forget(wd.ID) // show the new state on the next refresh
 		if err != nil {
 			httpErr(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		out := *res
+		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
+		writeJSON(w, http.StatusOK, &out)
 		return
 	}
 	httpErr(w, http.StatusNotFound, "widget not found")
@@ -731,14 +767,21 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, "widget not found")
 		return
 	}
-	res := s.plugEng.Get(r.Context(), wd.ID, p.Manifest, wd.Settings)
-	if res.Error != "" && !s.isAuthed(r) {
-		// Errors name the addresses behind the widget; visitors don't need them.
-		out := *res
-		out.Error = visitorWidgetError
-		res = &out
+	ps := s.loadPlugins(r.Context())
+	res := s.plugEng.Get(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
+	s.keepState(r.Context(), wd, res.State)
+	out := *res
+	if s.isAuthed(r) {
+		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
+	} else {
+		// Suggestions are for the admin. Errors name the addresses behind
+		// the widget; visitors don't need them.
+		out.Suggestions = nil
+		if out.Error != "" {
+			out.Error = visitorWidgetError
+		}
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, &out)
 }
 
 const visitorWidgetError = "unavailable"

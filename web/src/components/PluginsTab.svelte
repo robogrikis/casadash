@@ -15,7 +15,7 @@
   let busy = $state(false)
 
   // inline widget editor
-  let edit = $state<{ id: string; plugin: PluginManifest; title: string; visible: boolean; values: Record<string, unknown> } | null>(null)
+  let edit = $state<{ id: string; plugin: PluginManifest; title: string; visible: boolean; values: Record<string, unknown>; dismissed?: number } | null>(null)
   let preview = $state<WidgetResult | null>(null)
   let previewErr = $state('')
 
@@ -105,7 +105,21 @@
     return r
   }
 
-  const install = (id: string) => act(() => api.post('/api/plugins', { id }), 'Plugin installed')
+  /** A plugin that searches the local network asks first, and the grant is stored. */
+  function install(m: PluginManifest) {
+    const grants: string[] = []
+    if (m.permissions?.lan) {
+      const ok = confirm(
+        `${m.name} searches your local network.\n\n` +
+          `It may ask CasaDash to look for devices (a broadcast on your LAN), and to check ports and web pages ` +
+          `of private addresses (192.168.x.x, 10.x.x.x, 172.16–31.x.x) that it found or that you enter. ` +
+          `Nothing leaves your network, and it can't reach anything else.\n\nAllow and install?`,
+      )
+      if (!ok) return
+      grants.push('lan')
+    }
+    act(() => api.post('/api/plugins', { id: m.id, grants }), 'Plugin installed')
+  }
   async function installFromUrl() {
     if (!okUnverified('This plugin', installUrl.trim())) return
     const r = await act(() => api.post<{ id: string; updated: boolean }>('/api/plugins', { url: installUrl.trim() }))
@@ -142,7 +156,7 @@
     if (!m) return
     const values: Record<string, unknown> = {}
     for (const f of m.settings ?? []) values[f.key] = w.settings[f.key] ?? (f.type === 'bool' ? false : '')
-    edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values }
+    edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values, dismissed: w.dismissed?.length ?? 0 }
     preview = null
     previewErr = ''
   }
@@ -166,6 +180,11 @@
     } catch (e) {
       previewErr = (e as Error).message
     }
+  }
+  async function restoreDismissed() {
+    if (!edit) return
+    const e = edit
+    if (await act(() => api.del(`/api/plugins/widgets/${e.id}/dismissed`), 'Dismissed apps will be suggested again')) e.dismissed = 0
   }
   async function saveWidget() {
     if (!edit) return
@@ -225,6 +244,12 @@
     <button class="btn" onclick={test}>Test</button>
     <button class="btn primary" onclick={saveWidget} disabled={busy}><Icon name="check" /> {edit.id ? 'Save widget' : 'Add widget'}</button>
   </div>
+  {#if edit.dismissed}
+    <p class="muted small">
+      You dismissed {edit.dismissed} suggested app{edit.dismissed === 1 ? '' : 's'} from this widget.
+      <button class="link" onclick={restoreDismissed}>Suggest them again</button>
+    </p>
+  {/if}
   {#if previewErr}<p class="small" class:err-text={previewErr !== 'Testing…'}>{previewErr}</p>{/if}
   {#if preview}
     <div class="preview">
@@ -273,6 +298,7 @@
             {#if !p.missing && !p.verified}<span class="badge warn" title="Nobody from CasaDash has checked this plugin">Not verified</span>{/if}
             <span class="muted small">{m.version} · {sourceText(p)}</span>
             {#if m.description}<div class="muted small">{m.description}</div>{/if}
+            {#if p.grants?.includes('lan')}<div class="muted small">Allowed to search your local network</div>{/if}
             {#if updateFor(p)}
               {@const up = updateFor(p)!}
               <button class="btn small primary update" disabled={busy} onclick={() => installEntry(up, true)}>Update to {up.version}</button>
@@ -325,10 +351,11 @@
                 <span class="muted small">{m.version} · updates come with CasaDash</span>
                 {#if m.description}<div class="muted small">{m.description}</div>{/if}
                 <div class="muted small">Can contact: {hosts(m)} · installs without a download</div>
+                {#if m.permissions?.lan}<div class="muted small">Searches your local network (asks before installing)</div>{/if}
               </div>
             </div>
             <div class="row">
-              <button class="btn small primary" disabled={busy} onclick={() => install(m.id)}><Icon name="download" /> Install</button>
+              <button class="btn small primary" disabled={busy} onclick={() => install(m)}><Icon name="download" /> Install</button>
               <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
             </div>
             {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}

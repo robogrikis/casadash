@@ -30,6 +30,7 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] **Phase 4, custom UI and actions:** plugin UI in sandboxed iframes, plugin actions the admin confirms (Pi-hole: pause/resume), browse the casadash-plugins catalog inside CasaDash.
 - [x] **Phase 5, native plugins:** trusted plugins compiled into CasaDash from the same source as their WebAssembly build; Pulse is the first and replaces the old built-in widget (settings move over automatically). A [guide for checking a plugin](docs/plugin-review.md), with a prompt for AI review.
 - [x] **Plugin repositories and three kinds (v0.8):** all plugins live in casadash-plugins and CasaDash ships with none installed (a fresh install shows CasaDash's release notes); Light, Sandboxed and Native kinds explained in the plugin list; Pi-hole becomes Native; add your own plugin repositories (marked *not verified*); Light plugins get their own layout and action buttons; actions limited to 10 a minute per widget.
+- [x] **Suggested apps and LAN access:** plugins can suggest links as app tiles (accept with one click, dismiss for good) and keep a little state per widget; native plugins can search the local network after you allow it (device discovery, port checks, page titles, private addresses only). First user: the PS5 plugin (finds a jailbroken PS5, shows rest mode and the running game, suggests its homebrew web pages).
 - [x] About page with versions, links and a gentle update check (v0.7).
 - [x] Diagnostics export (Settings → Import / Backup): run times, sizes and errors per plugin, system and memory info, health checks and recent log lines, with names, addresses and secrets left out, to attach to a bug report.
 
@@ -37,7 +38,7 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 
 - **MCP server built into CasaDash.** It would expose the homelab to AI assistants (Claude Desktop, Claude Code and other MCP clients) through tools such as `list_apps`, `app_status`, `proxmox_overview`, `docker_containers`, `add_app` and `restart_container`. It would use per-client API tokens, be read-only by default, and require explicit confirmation for anything that changes state.
 - **Assistant panel in the dashboard.** A chat box that uses the same tools, for questions like *"why is Jellyfin red?"* or *"what's using all the RAM on pve?"*. You'd choose the model: Claude via an API key, or a local model (Ollama) for fully offline use.
-- **AI-assisted setup.** It would scan Docker hosts and the LAN, then propose groups, names, icons and health-check URLs that you accept or reject in one click.
+- **AI-assisted setup.** It would scan Docker hosts and the LAN, then propose groups, names, icons and health-check URLs that you accept or reject in one click. The suggested-apps flow and the LAN access for native plugins are the first building blocks.
 
 ### 3. Everything else
 

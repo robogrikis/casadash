@@ -3,9 +3,9 @@
   import { api, type Container, type EndpointContainers, type Suggestion } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import { every } from '../lib/util'
-  import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
+  import SuggestionList, { type Sug } from './SuggestionList.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
@@ -18,7 +18,7 @@
     try {
       const [a, b] = await Promise.all([
         api.get<EndpointContainers[]>('/api/docker'),
-        api.get<Suggestion[]>('/api/docker/suggestions'),
+        api.get<Suggestion[]>('/api/suggestions'),
       ])
       eps = a
       suggestions = b
@@ -67,10 +67,26 @@
     return [...m.entries()]
   }
 
-  function addSuggestion(s: Suggestion) {
-    const group = s.group ? store.state?.groups.find((g) => g.name.toLowerCase() === s.group!.toLowerCase()) : undefined
-    store.tileEditor = {
-      tile: { name: s.name, url: s.url, icon: s.icon, description: s.description, newTab: true, ping: true, groupId: group?.id },
+  // Docker's suggestions and those of plugins (e.g. the PS5 plugin's web UIs)
+  let sugs = $derived<Sug[]>(
+    suggestions.map((s) => ({
+      id: `${s.source}|${s.widget ?? s.from}|${s.key ?? s.container}|${s.url}`,
+      name: s.name,
+      url: s.url,
+      icon: s.icon,
+      description: s.description,
+      group: s.group,
+      from: s.from,
+      dismiss: s.source === 'plugin' && s.widget && s.key ? () => dismiss(s) : undefined,
+    })),
+  )
+
+  async function dismiss(s: Suggestion) {
+    try {
+      await api.post(`/api/plugins/widgets/${encodeURIComponent(s.widget!)}/dismiss`, { key: s.key })
+      suggestions = suggestions.filter((x) => x !== s)
+    } catch (e) {
+      store.toast((e as Error).message, 'err')
     }
   }
 
@@ -80,27 +96,19 @@
   }
 </script>
 
-<Modal title="Docker" {onclose} side width={560}>
+<Modal title={eps?.length === 0 ? 'Detected apps' : 'Docker'} {onclose} side width={560}>
   {#if eps === null}
     <p class="muted">Loading…</p>
   {:else if eps.length === 0}
-    <p class="muted">No Docker endpoints yet. Add one under <strong>Settings → Docker</strong> (run the CasaDash agent on each Docker host).</p>
-    <button class="btn" onclick={() => { onclose(); store.settingsOpen = true }}>Open settings</button>
-  {:else}
-    {#if suggestions.length}
-      <section class="sugs">
-        <h4><Icon name="sparkle" /> Detected apps not on the dashboard</h4>
-        <div class="suglist">
-          {#each suggestions as s (s.endpoint + s.container + s.url)}
-            <button class="sug" onclick={() => addSuggestion(s)} title="{s.url} ({s.endpoint})">
-              <AppIcon icon={s.icon} name={s.name} size={26} />
-              <span>{s.name}</span>
-              <Icon name="plus" />
-            </button>
-          {/each}
-        </div>
-      </section>
+    {#if sugs.length}
+      <SuggestionList items={sugs} />
+      <p class="muted small">Press + to add an app, × to stop suggesting it. Docker containers show here too once you add a Docker endpoint (Settings → Docker).</p>
+    {:else}
+      <p class="muted">No Docker endpoints yet. Add one under <strong>Settings → Docker</strong> (run the CasaDash agent on each Docker host).</p>
+      <button class="btn" onclick={() => { onclose(); store.settingsOpen = true }}>Open settings</button>
     {/if}
+  {:else}
+    <SuggestionList items={sugs} />
 
     <input type="search" placeholder="Filter containers…" bind:value={filter} class="filter" />
 
@@ -161,17 +169,7 @@
   h3 .btn {
     margin-left: auto;
   }
-  h4 {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 4px 0 8px;
-    font-size: 13px;
-    font-weight: 600;
-  }
-  :global(.body) h3 :global(svg),
-  h4 :global(svg),
-  .sug :global(svg) {
+  :global(.body) h3 :global(svg) {
     width: 14px;
     height: 14px;
   }
@@ -181,31 +179,6 @@
   }
   .filter {
     margin: 10px 0 0;
-  }
-  .sugs {
-    padding: 12px;
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  }
-  .suglist {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .sug {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px 4px 5px;
-    border-radius: 10px;
-    border: 1px solid var(--glass-border);
-    background: var(--input);
-    cursor: pointer;
-    font-size: 13px;
-  }
-  .sug:hover {
-    background: var(--glass-hover);
   }
   .stack {
     margin-bottom: 10px;

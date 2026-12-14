@@ -2,8 +2,8 @@
 // that are compiled into CasaDash and run without the WebAssembly sandbox.
 //
 // Only add a plugin here after reviewing its code: it runs with CasaDash's
-// own rights. It must use in.Fetch / in.GetJSON / in.Log from the SDK, so
-// its requests still go through CasaDash's host rules.
+// own rights. It must use in.Fetch / in.GetJSON / in.LAN / in.Log from the
+// SDK, so its requests still go through CasaDash's host and LAN rules.
 package builtin
 
 import (
@@ -11,6 +11,7 @@ import (
 	"io/fs"
 
 	"github.com/robogrikis/casadash-plugins/plugins/pihole"
+	"github.com/robogrikis/casadash-plugins/plugins/ps5"
 	"github.com/robogrikis/casadash-plugins/plugins/pulse"
 	"github.com/robogrikis/casadash-plugins/sdk"
 	"github.com/robogrikis/casadash-plugins/sdk/ui"
@@ -26,6 +27,7 @@ type native struct {
 var natives = []native{
 	{pulse.Files, sdk.Native(pulse.Run)},
 	{pihole.Files, sdk.Native(pihole.Run)},
+	{ps5.Files, sdk.Native(ps5.Run)},
 }
 
 // Load returns the native plugins' packages and run functions by id.

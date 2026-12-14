@@ -133,14 +133,28 @@ export interface EndpointContainers {
   containers: Container[]
 }
 
+/** A suggested app tile, from a Docker container or a plugin (GET /api/suggestions). */
 export interface Suggestion {
+  source: 'docker' | 'plugin'
   name: string
   url: string
   icon: string
   description: string
   group?: string
-  container: string
-  endpoint: string
+  /** the Docker endpoint or the widget's title */
+  from: string
+  container?: string
+  /** plugin suggestions: the widget and the suggestion's key (for dismissing) */
+  widget?: string
+  key?: string
+}
+
+export interface PluginSuggestion {
+  key: string
+  name: string
+  url: string
+  icon?: string
+  description?: string
 }
 
 export class ApiError extends Error {
@@ -203,7 +217,8 @@ export interface PluginManifest {
   homepage?: string
   icon?: string
   settings?: PluginField[]
-  permissions?: { hosts?: string[] }
+  /** lan: may ask CasaDash to search the local network (native plugins only) */
+  permissions?: { hosts?: string[]; lan?: boolean }
   widget?: { type: string }
   /** set for code (WebAssembly) plugins */
   code?: { wasm: string; sha256: string; every?: string }
@@ -220,6 +235,8 @@ export interface PluginView {
   missing?: boolean
   /** compiled into CasaDash: installs without a download, updates come with CasaDash */
   native?: boolean
+  /** permissions the admin allowed at install, e.g. "lan" */
+  grants?: string[]
 }
 
 export type PluginKind = 'light' | 'sandboxed' | 'native'
@@ -250,6 +267,8 @@ export interface PluginWidget {
   enabled: boolean
   private?: boolean
   settings: Record<string, unknown>
+  /** keys of suggested apps the admin dismissed */
+  dismissed?: string[]
 }
 
 export interface PluginList {
@@ -310,6 +329,8 @@ export interface WidgetResult {
   meters?: { label: string; value?: string; percent: number }[]
   /** free-form data for the plugin's own UI */
   data?: unknown
+  /** links the plugin proposes as app tiles (only sent to the admin) */
+  suggestions?: PluginSuggestion[]
   fetched: string
   error?: string
 }

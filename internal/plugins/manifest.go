@@ -116,6 +116,9 @@ type StatTmpl struct {
 
 type Permissions struct {
 	Hosts []string `json:"hosts,omitempty"`
+	// LAN: the plugin may ask CasaDash to search the local network (lan.go).
+	// Native plugins only, and only once the admin granted it.
+	LAN bool `json:"lan,omitempty"`
 }
 
 var (
@@ -185,6 +188,9 @@ func (m *Manifest) Validate() error {
 		if !hostRe.MatchString(h) {
 			bad("permissions.hosts: %q is not a host name", h)
 		}
+	}
+	if m.Permissions.LAN && !m.Native {
+		bad("permissions.lan is only for native plugins (compiled into CasaDash)")
 	}
 	if m.UI != "" && !uiRe.MatchString(m.UI) {
 		bad("ui must be an .html file name next to manifest.json")

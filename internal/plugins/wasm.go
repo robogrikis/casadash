@@ -17,9 +17,11 @@ package plugins
 //	               casadash.fetch_read(ptr)           copy the last response into the guest
 //	               casadash.log(ptr, len)             a line for the server log
 //
-// Input:  {"settings": {...}, "now": "RFC 3339", "action": "id, when an action runs"}
+// Input:  {"settings": {...}, "now": "RFC 3339", "action": "id, when an action runs",
+//          "state": what the last run returned as state}
 // Output: {"title", "link", "stats": [{label, value}], "meters": [{label, value, percent}],
-//          "items": [{title, link, meta}], "data": any (for the plugin UI), "error"}
+//          "items": [{title, link, meta}], "data": any (for the plugin UI),
+//          "suggestions": [{key, name, url, icon, description}], "state": any (max 64 KB), "error"}
 // Fetch request:  {"method", "url", "headers": {}, "body", "insecure"}
 // Fetch response: {"status", "headers": {}, "body", "error"}
 
@@ -57,6 +59,8 @@ const (
 	maxReqBody     = 256 << 10
 	maxOutput      = 4 << 20
 	maxData        = 1 << 20
+	maxState       = 64 << 10
+	maxSuggestions = 32
 	maxCodeSize    = 32 << 20
 	logLineLimit   = 500
 	logLinesPerRun = 20
@@ -213,7 +217,7 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 	}
 
 	now := e.Now()
-	in := e.input(settings, action, now)
+	in := e.input(settings, action, now, runOpts(ctx).State)
 	ptr, err := writeGuest(ctx, mod, in)
 	if err != nil {
 		return nil, codeErr(ctx, "plugin", err)
@@ -234,10 +238,13 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 }
 
 // input is the JSON a run gets.
-func (e *Engine) input(settings map[string]any, action string, now time.Time) []byte {
+func (e *Engine) input(settings map[string]any, action string, now time.Time, state json.RawMessage) []byte {
 	input := map[string]any{"settings": settings, "now": now.Format(time.RFC3339)}
 	if action != "" {
 		input["action"] = action
+	}
+	if len(state) > 0 && json.Valid(state) {
+		input["state"] = state
 	}
 	in, _ := json.Marshal(input)
 	return in
@@ -259,9 +266,11 @@ func result(m *Manifest, sc scrubber, now time.Time, out []byte) (*Result, error
 			Value   any     `json:"value"`
 			Percent float64 `json:"percent"`
 		} `json:"meters"`
-		Items []Item `json:"items"`
-		Data  any    `json:"data"`
-		Error string `json:"error"`
+		Items       []Item          `json:"items"`
+		Data        any             `json:"data"`
+		Suggestions []Suggestion    `json:"suggestions"`
+		State       json.RawMessage `json:"state"`
+		Error       string          `json:"error"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, errors.New("plugin output is not valid JSON")
@@ -287,6 +296,28 @@ func result(m *Manifest, sc scrubber, now time.Time, out []byte) (*Result, error
 			break
 		}
 		res.Items = append(res.Items, Item{Title: sc.clip(it.Title, 200), Link: safeLink(it.Link, nil), Meta: sc.clip(it.Meta, 120)})
+	}
+	seen := map[string]bool{}
+	for _, sg := range raw.Suggestions {
+		if len(res.Suggestions) == maxSuggestions {
+			break
+		}
+		sg = Suggestion{Key: clip(sg.Key, 80), Name: sc.clip(sg.Name, 60), URL: safeLink(sg.URL, nil),
+			Icon: clip(sg.Icon, 80), Description: sc.clip(sg.Description, 120)}
+		if sg.Key == "" || sg.URL == "" || seen[sg.Key] {
+			continue
+		}
+		seen[sg.Key] = true
+		if sg.Name == "" {
+			sg.Name = sg.URL
+		}
+		res.Suggestions = append(res.Suggestions, sg)
+	}
+	if len(raw.State) > 0 && string(raw.State) != "null" {
+		if len(raw.State) > maxState {
+			return nil, errors.New("plugin state is larger than 64 KB")
+		}
+		res.State = raw.State
 	}
 	if raw.Data != nil && m.UI != "" {
 		b, err := json.Marshal(sc.walk(raw.Data))
