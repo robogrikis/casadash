@@ -180,9 +180,12 @@ type Suggestion struct {
 	Description string `json:"description"`
 	Group       string `json:"group,omitempty"`
 	Container   string `json:"container"`
+	Port        int    `json:"port,omitempty"` // the published port it links to
 }
 
-// Suggest builds tile suggestions from labels (homepage.* compatible) or published ports.
+// Suggest builds tile suggestions from labels (homepage.* compatible) or
+// published ports: one per published TCP port, so a container with a web UI
+// and an API port offers both (the admin dismisses what they don't want).
 // hostAddr is how the browser reaches this docker host, e.g. "192.168.1.50".
 func Suggest(cs []Container, hostAddr string) []Suggestion {
 	var out []Suggestion
@@ -205,21 +208,29 @@ func Suggest(cs []Container, hostAddr string) []Suggestion {
 		if hostAddr == "" {
 			continue
 		}
+		var ports []Port
 		for _, p := range c.Ports {
-			if p.Public == 0 || p.Type != "tcp" {
-				continue
+			if p.Public != 0 && p.Type == "tcp" {
+				ports = append(ports, p)
 			}
+		}
+		sort.Slice(ports, func(i, j int) bool { return ports[i].Public < ports[j].Public })
+		for i, p := range ports {
 			scheme := "http"
 			if p.Private == 443 || p.Private == 8443 || p.Public == 443 {
 				scheme = "https"
 			}
+			name := prettyName(c)
+			if i > 0 {
+				name = fmt.Sprintf("%s :%d", name, p.Public)
+			}
 			out = append(out, Suggestion{
-				Name:      prettyName(c),
+				Name:      name,
 				URL:       fmt.Sprintf("%s://%s:%d", scheme, hostAddr, p.Public),
 				Icon:      guessIcon(c),
 				Container: c.Name,
+				Port:      p.Public,
 			})
-			break // one tile per container
 		}
 	}
 	return out

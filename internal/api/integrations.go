@@ -116,16 +116,20 @@ func (s *Server) handleDockerSuggest(w http.ResponseWriter, r *http.Request) {
 type dockerSug struct {
 	docker.Suggestion
 	Endpoint string `json:"endpoint"`
+	// Key identifies it for dismissing: endpoint, container and URL
+	Key string `json:"key"`
 }
 
 // dockerSuggestions are tiles proposed from running containers that are
 // not on the dashboard yet.
 func (s *Server) dockerSuggestions(ctx context.Context, onDash func(url, name string) bool) []dockerSug {
 	out := []dockerSug{}
+	dismissed := s.dismissedDocker(ctx)
 	for _, ep := range s.listAll(ctx) {
 		for _, sg := range docker.Suggest(ep.Containers, ep.HostAddr) {
-			if !onDash(sg.URL, sg.Name) {
-				out = append(out, dockerSug{Suggestion: sg, Endpoint: ep.Name})
+			key := "docker|" + ep.Name + "|" + sg.Container + "|" + sg.URL
+			if !onDash(sg.URL, sg.Name) && !dismissed[key] {
+				out = append(out, dockerSug{Suggestion: sg, Endpoint: ep.Name, Key: key})
 			}
 		}
 	}

@@ -227,6 +227,19 @@ func (e *Engine) record(widget string, took time.Duration, errText string, size,
 	}
 }
 
+// Peek returns the latest cached result of a widget without running it
+// (nil if it hasn't run yet).
+func (e *Engine) Peek(widgetID string) *Result {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for k, c := range e.cache {
+		if strings.HasPrefix(k, widgetID+"|") {
+			return c.res
+		}
+	}
+	return nil
+}
+
 // Forget drops the cached results of one widget, or all with "".
 func (e *Engine) Forget(widgetID string) {
 	e.mu.Lock()

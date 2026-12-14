@@ -658,6 +658,8 @@ type widgetSummary struct {
 	UI      bool             `json:"ui,omitempty"`
 	Actions []plugins.Action `json:"actions,omitempty"`
 	Private bool             `json:"private,omitempty"`
+	// Suggests: its last result offered apps to add (admin only)
+	Suggests bool `json:"suggests,omitempty"`
 }
 
 func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSummary {
@@ -676,6 +678,9 @@ func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSum
 		}
 		if authed {
 			ws.Actions = m.Actions
+			if res := s.plugEng.Peek(wd.ID); res != nil && len(res.Suggestions) > 0 {
+				ws.Suggests = true
+			}
 		}
 		out = append(out, ws)
 	}

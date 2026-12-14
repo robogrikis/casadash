@@ -144,9 +144,16 @@ export interface Suggestion {
   /** the Docker endpoint or the widget's title */
   from: string
   container?: string
-  /** plugin suggestions: the widget and the suggestion's key (for dismissing) */
+  /** plugin suggestions: the widget */
   widget?: string
-  key?: string
+  /** for dismissing */
+  key: string
+}
+
+export interface Suggestions {
+  items: Suggestion[]
+  /** how many the admin dismissed (all kinds) */
+  dismissed: number
 }
 
 export interface PluginSuggestion {
@@ -297,6 +304,8 @@ export interface WidgetSummary {
   /** only sent to logged-in admins */
   actions?: PluginAction[]
   private?: boolean
+  /** admin only: its last result offered apps to add */
+  suggests?: boolean
 }
 
 export interface AboutInfo {

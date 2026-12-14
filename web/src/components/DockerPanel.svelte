@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type Container, type EndpointContainers, type Suggestion } from '../lib/api'
+  import { api, type Container, type EndpointContainers, type Suggestion, type Suggestions } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import { every } from '../lib/util'
   import Icon from './Icon.svelte'
@@ -11,6 +11,7 @@
 
   let eps = $state<EndpointContainers[] | null>(null)
   let suggestions = $state<Suggestion[]>([])
+  let dismissed = $state(0)
   let busy = $state<Record<string, string>>({})
   let filter = $state('')
 
@@ -18,10 +19,11 @@
     try {
       const [a, b] = await Promise.all([
         api.get<EndpointContainers[]>('/api/docker'),
-        api.get<Suggestion[]>('/api/suggestions'),
+        api.get<Suggestions>('/api/suggestions'),
       ])
       eps = a
-      suggestions = b
+      suggestions = b.items
+      dismissed = b.dismissed
     } catch (e) {
       store.toast((e as Error).message, 'err')
       eps = []
@@ -77,14 +79,24 @@
       description: s.description,
       group: s.group,
       from: s.from,
-      dismiss: s.source === 'plugin' && s.widget && s.key ? () => dismiss(s) : undefined,
+      dismiss: () => dismiss(s),
     })),
   )
 
+  async function restore() {
+    try {
+      await api.del('/api/suggestions/dismissed')
+      await load()
+    } catch (e) {
+      store.toast((e as Error).message, 'err')
+    }
+  }
+
   async function dismiss(s: Suggestion) {
     try {
-      await api.post(`/api/plugins/widgets/${encodeURIComponent(s.widget!)}/dismiss`, { key: s.key })
+      await api.post('/api/suggestions/dismiss', { widget: s.widget, key: s.key })
       suggestions = suggestions.filter((x) => x !== s)
+      dismissed++
     } catch (e) {
       store.toast((e as Error).message, 'err')
     }
@@ -96,20 +108,18 @@
   }
 </script>
 
-<Modal title={eps?.length === 0 ? 'Detected apps' : 'Docker'} {onclose} side width={560}>
+<Modal title="Detected apps" {onclose} side width={560}>
   {#if eps === null}
     <p class="muted">Loading…</p>
-  {:else if eps.length === 0}
-    {#if sugs.length}
-      <SuggestionList items={sugs} />
-      <p class="muted small">Press + to add an app, × to stop suggesting it. Docker containers show here too once you add a Docker endpoint (Settings → Docker).</p>
-    {:else}
-      <p class="muted">No Docker endpoints yet. Add one under <strong>Settings → Docker</strong> (run the CasaDash agent on each Docker host).</p>
-      <button class="btn" onclick={() => { onclose(); store.settingsOpen = true }}>Open settings</button>
-    {/if}
   {:else}
-    <SuggestionList items={sugs} />
-
+    <SuggestionList items={sugs} title="Not on your dashboard yet" />
+    <p class="muted small hint">
+      {#if sugs.length}Press + to add an app (you can rename it first), × to stop suggesting it.{:else}Nothing new to add: apps found by Docker and by plugins (like PS5) show here.{/if}
+      {#if dismissed}<button class="link" onclick={restore}>Show {dismissed} dismissed again</button>{/if}
+    </p>
+    {#if eps.length === 0}
+      <p class="muted small">Docker: no endpoints yet. Add one under <strong>Settings → Docker</strong> (run the CasaDash agent on each Docker host) to see and control containers here.</p>
+    {:else}
     <input type="search" placeholder="Filter containers…" bind:value={filter} class="filter" />
 
     {#each eps as ep (ep.id)}
@@ -156,6 +166,7 @@
       </section>
     {/each}
   {/if}
+  {/if}
 </Modal>
 
 <style>
@@ -176,6 +187,9 @@
   .small {
     font-size: 12px;
     font-weight: 400;
+  }
+  .hint {
+    margin: 8px 0 0;
   }
   .filter {
     margin: 10px 0 0;

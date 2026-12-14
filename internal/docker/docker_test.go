@@ -14,6 +14,8 @@ const list = `[
   "Ports":[{"PrivatePort":8096,"PublicPort":8096,"Type":"tcp"},{"PrivatePort":8096,"PublicPort":8096,"Type":"tcp"}]},
  {"Id":"bbb","Names":["/radarr"],"Image":"lscr.io/linuxserver/radarr","State":"running","Status":"Up",
   "Labels":{"homepage.name":"Radarr","homepage.href":"https://radarr.lan","homepage.group":"Media"},"Ports":[]},
+ {"Id":"ddd","Names":["/qbit"],"Image":"qbittorrent","State":"running","Status":"Up",
+  "Labels":{},"Ports":[{"PrivatePort":8080,"PublicPort":8081,"Type":"tcp"},{"PrivatePort":6881,"PublicPort":6881,"Type":"tcp"},{"PrivatePort":6881,"PublicPort":6881,"Type":"udp"}]},
  {"Id":"ccc","Names":["/old"],"Image":"busybox","State":"exited","Status":"Exited (0)","Labels":{},"Ports":[{"PrivatePort":80,"PublicPort":8080,"Type":"tcp"}]}
 ]`
 
@@ -48,7 +50,7 @@ func TestListActionSuggest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 3 || cs[0].Project != "" && cs[len(cs)-1].Project != "media" {
+	if len(cs) != 4 || cs[0].Project != "" && cs[len(cs)-1].Project != "media" {
 		t.Fatalf("list: %+v", cs)
 	}
 	var jf Container
@@ -78,7 +80,7 @@ func TestListActionSuggest(t *testing.T) {
 	}
 
 	sg := Suggest(cs, "192.168.1.50")
-	if len(sg) != 2 {
+	if len(sg) != 4 {
 		t.Fatalf("suggestions: %+v", sg)
 	}
 	got := map[string]Suggestion{}
@@ -87,6 +89,12 @@ func TestListActionSuggest(t *testing.T) {
 	}
 	if s := got["Jellyfin"]; s.URL != "http://192.168.1.50:8096" || s.Icon != "jellyfin" {
 		t.Errorf("jellyfin suggestion: %+v", s)
+	}
+	if s := got["Qbit"]; s.URL != "http://192.168.1.50:6881" || s.Port != 6881 {
+		t.Errorf("first port: %+v", s)
+	}
+	if s := got["Qbit :8081"]; s.URL != "http://192.168.1.50:8081" {
+		t.Errorf("second port: %+v", got)
 	}
 	if s := got["Radarr"]; s.URL != "https://radarr.lan" || s.Group != "Media" || s.Icon != "radarr" {
 		t.Errorf("label suggestion: %+v", s)

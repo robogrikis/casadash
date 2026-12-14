@@ -111,13 +111,40 @@ func TestPluginSuggestions(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	s.handleSuggestions(rec, httptest.NewRequest("GET", "/", nil))
-	var all []suggestion
-	_ = json.Unmarshal(rec.Body.Bytes(), &all)
+	var resp struct {
+		Items     []suggestion
+		Dismissed int
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	all := resp.Items
 	if len(all) != 1 || all[0].Key != "port:6969" || all[0].Source != "plugin" || all[0].From != "PS5" || all[0].Widget != id {
 		t.Errorf("all suggestions: %+v", all)
 	}
 	if code, _ := call(t, s.handleSuggestionDismiss, "POST", "/", map[string]string{"key": "x"}, "id", "nope"); code != 404 {
 		t.Errorf("dismiss on a missing widget: %d", code)
+	}
+
+	// one dismiss endpoint for both kinds, one restore for all
+	if code, _ := call(t, s.handleDismiss, "POST", "/", map[string]string{"key": "docker|host|qbit|http://192.168.1.x:6881"}); code != 200 {
+		t.Fatalf("docker dismiss: %d", code)
+	}
+	if code, _ := call(t, s.handleDismiss, "POST", "/", map[string]string{"widget": id, "key": "port:6969"}); code != 200 {
+		t.Fatalf("plugin dismiss: %d", code)
+	}
+	if !s.dismissedDocker(ctx)["docker|host|qbit|http://192.168.1.x:6881"] || len(s.loadPlugins(ctx).Widgets[0].Dismissed) != 1 {
+		t.Error("not dismissed")
+	}
+	rec = httptest.NewRecorder()
+	s.handleSuggestions(rec, httptest.NewRequest("GET", "/", nil))
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Dismissed != 2 || len(resp.Items) != 0 {
+		t.Errorf("after dismissing: %+v", resp)
+	}
+	if code, _ := call(t, s.handleRestoreAll, "DELETE", "/", nil); code != 200 {
+		t.Fatalf("restore all: %d", code)
+	}
+	if len(s.dismissedDocker(ctx)) != 0 || len(s.loadPlugins(ctx).Widgets[0].Dismissed) != 0 {
+		t.Error("restore all left some")
 	}
 
 	// without the grant the plugin runs, but every LAN call is refused

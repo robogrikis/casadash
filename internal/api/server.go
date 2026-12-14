@@ -184,6 +184,8 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
 	a("GET /api/docker/suggestions", s.handleDockerSuggest)
 	a("GET /api/suggestions", s.handleSuggestions)
+	a("POST /api/suggestions/dismiss", s.handleDismiss)
+	a("DELETE /api/suggestions/dismissed", s.handleRestoreAll)
 	a("POST /api/plugins/widgets/{id}/dismiss", s.handleSuggestionDismiss)
 	a("DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
 	a("GET /api/plugins", s.handlePluginsList)

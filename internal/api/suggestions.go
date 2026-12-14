@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -95,10 +96,26 @@ type suggestion struct {
 	Group       string `json:"group,omitempty"`
 	// From: the Docker endpoint, or the widget's title
 	From string `json:"from"`
-	// Docker: the container; plugins: the widget and the suggestion key
+	// Docker: the container; plugins: the widget. Key is for dismissing.
 	Container string `json:"container,omitempty"`
 	Widget    string `json:"widget,omitempty"`
-	Key       string `json:"key,omitempty"`
+	Key       string `json:"key"`
+}
+
+// dismissedState is stored under "suggestions": Docker suggestions the
+// admin dismissed (plugin ones are kept with their widget).
+type dismissedState struct {
+	Docker []string `json:"docker,omitempty"`
+}
+
+func (s *Server) dismissedDocker(ctx context.Context) map[string]bool {
+	var d dismissedState
+	_, _ = s.store.GetJSON(ctx, "suggestions", &d)
+	out := map[string]bool{}
+	for _, k := range d.Docker {
+		out[k] = true
+	}
+	return out
 }
 
 // handleSuggestions lists every suggested app: Docker's and the plugins'
@@ -111,11 +128,13 @@ func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 	if s.loadSettings(ctx).Widgets.Docker {
 		for _, sg := range s.dockerSuggestions(ctx, onDash) {
 			out = append(out, suggestion{Source: "docker", Name: sg.Name, URL: sg.URL, Icon: sg.Icon, Description: sg.Description,
-				Group: sg.Group, From: sg.Endpoint, Container: sg.Container})
+				Group: sg.Group, From: sg.Endpoint, Container: sg.Container, Key: sg.Key})
 		}
 	}
 	ps := s.loadPlugins(ctx)
+	hidden := len(s.dismissedDocker(ctx))
 	for _, wd := range ps.Widgets {
+		hidden += len(wd.Dismissed)
 		p := s.pluginPkg(ps, wd.Plugin)
 		if !wd.Enabled || p == nil || p.Manifest == nil || p.Manifest.Code == nil {
 			continue
@@ -131,7 +150,62 @@ func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 				From: from, Widget: wd.ID, Key: sg.Key})
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "dismissed": hidden})
+}
+
+// handleDismiss hides one suggestion: {"key"} for Docker, plus "widget"
+// for a plugin's.
+func (s *Server) handleDismiss(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Widget string `json:"widget"`
+		Key    string `json:"key"`
+	}
+	if err := readJSON(r, &body); err != nil || body.Key == "" || len(body.Key) > 600 {
+		httpErr(w, http.StatusBadRequest, "give the key of the suggestion")
+		return
+	}
+	if body.Widget != "" {
+		r.SetPathValue("id", body.Widget)
+		b, _ := json.Marshal(map[string]string{"key": body.Key})
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		s.handleSuggestionDismiss(w, r)
+		return
+	}
+	s.widgetMu.Lock()
+	defer s.widgetMu.Unlock()
+	var d dismissedState
+	_, _ = s.store.GetJSON(r.Context(), "suggestions", &d)
+	if !slices.Contains(d.Docker, body.Key) {
+		if len(d.Docker) >= 500 {
+			d.Docker = d.Docker[1:]
+		}
+		d.Docker = append(d.Docker, body.Key)
+	}
+	if err := s.store.SetJSON(r.Context(), "suggestions", d); err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleRestoreAll brings back every dismissed suggestion.
+func (s *Server) handleRestoreAll(w http.ResponseWriter, r *http.Request) {
+	s.widgetMu.Lock()
+	defer s.widgetMu.Unlock()
+	ctx := r.Context()
+	ps := s.loadPlugins(ctx)
+	for i := range ps.Widgets {
+		ps.Widgets[i].Dismissed = nil
+	}
+	err := s.savePlugins(ctx, ps)
+	if err == nil {
+		err = s.store.SetJSON(ctx, "suggestions", dismissedState{})
+	}
+	if err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleSuggestionDismiss(w http.ResponseWriter, r *http.Request) {
