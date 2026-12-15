@@ -87,7 +87,7 @@
   const who = (e: HistoryEntry) =>
     mine(e) ? 'You' : e.actor === 'you' ? 'The owner' : e.source === 'mcp' ? `${e.actor} (AI)` : e.actor || 'CasaDash'
   // editors undo their own changes; the owner undoes any
-  const mayUndo = (e: HistoryEntry) => store.isOwner || mine(e)
+  const mayUndo = (e: HistoryEntry) => store.isAdmin || mine(e)
 </script>
 
 <p class="muted small">
@@ -134,7 +134,7 @@
               </ul>
             {/if}
             <div class="row">
-              {#if store.isOwner}
+              {#if store.isAdmin}
                 <button class="btn small danger" disabled={busy} onclick={() => undo(e, true)}>
                   {blocked.conflicts.length ? `Undo this and ${blocked.conflicts.length} later` : 'Undo anyway'}
                 </button>
@@ -164,7 +164,7 @@
           <div>{p.reason}</div>
           <div class="muted small">{when(p.at)}</div>
         </div>
-        {#if store.isOwner}<button class="btn small" disabled={busy} onclick={() => restore(p)}>Go back</button>{/if}
+        {#if store.isAdmin}<button class="btn small" disabled={busy} onclick={() => restore(p)}>Go back</button>{/if}
       </li>
     {/each}
   </ul>

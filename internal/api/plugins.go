@@ -730,6 +730,7 @@ type widgetSummary struct {
 	UI      bool             `json:"ui,omitempty"`
 	Actions []plugins.Action `json:"actions,omitempty"`
 	Private bool             `json:"private,omitempty"`
+	Owner   int64            `json:"owner,omitempty"` // a user's own widget
 }
 
 func (s *Server) visibleWidgets(ps pluginState, v view, owner bool) []widgetSummary {
@@ -742,7 +743,7 @@ func (s *Server) visibleWidgets(ps pluginState, v view, owner bool) []widgetSumm
 		if m == nil || m.Widget == nil {
 			continue
 		}
-		ws := widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type, Private: wd.Private}
+		ws := widgetSummary{ID: wd.ID, Plugin: m.ID, Name: m.Name, Title: wd.Title, Icon: m.Icon, Type: m.Widget.Type, Private: wd.Private, Owner: wd.Owner}
 		if p := s.pluginPkg(ps, wd.Plugin); p != nil && p.UI != "" {
 			ws.UI = true
 		}

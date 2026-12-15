@@ -41,7 +41,7 @@
   }
   onMount(() => {
     load()
-    if (store.isOwner) loadCatalog()
+    if (store.can('plugins')) loadCatalog()
   })
   const REVIEW = 'https://github.com/robogrikis/casadash/blob/main/docs/plugin-review.md'
   const OFFICIAL = 'https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/'
@@ -338,7 +338,7 @@
 
   <h4>Part of CasaDash</h4>
   <div class="card">
-    {#if store.isOwner}
+    {#if store.isAdmin}
     <div class="bi">
       <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
     </div>
@@ -370,8 +370,8 @@
     {/each}
   </div>
 
-  {#if !store.isOwner}
-    <p class="muted small">Plugins and their widgets are managed by the owner.</p>
+  {#if !store.can('plugins')}
+    <p class="muted small">Plugins and their widgets are managed by the admins. Widgets you add here are yours: put them on your own pages.</p>
   {:else if !data}
     <p class="muted">Loading…</p>
   {:else}

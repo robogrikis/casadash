@@ -10,7 +10,7 @@
   let plugin = $derived(ref.startsWith('plugin:') ? store.state?.widgets.find((w) => w.id === ref.slice(7)) : undefined)
 </script>
 
-<div class="gw" class:editing={store.editing}>
+<div class="gw" class:editing={store.editHere}>
   {#if !visible}
     <section class="glass widget hidden">
       <p class="muted small">This widget is turned off or was removed. It is only shown while editing.</p>
@@ -20,7 +20,7 @@
   {:else if plugin}
     <PluginWidget w={plugin} />
   {/if}
-  {#if store.editing}
+  {#if store.editHere}
     <div class="cover" aria-hidden="true"></div>
     <div class="actions">
       <button class="mini" title="Move back to the sidebar" aria-label="Move widget back to the sidebar" onclick={onremove}><Icon name="trash" /></button>

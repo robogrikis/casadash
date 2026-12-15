@@ -32,7 +32,7 @@
   )
 </script>
 
-{#if store.editing}
+{#if store.editHere}
   <div class="tile editing size-{size}" class:wide class:big class:row class:chip {title}>
     <div class="actions">
       <button class="mini" onclick={onedit} aria-label="Edit {tile.name}"><Icon name="edit" /></button>

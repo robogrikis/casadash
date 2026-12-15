@@ -50,6 +50,36 @@ func (s *Server) cleanShared(ctx context.Context, in []string) ([]string, error)
 	return out, nil
 }
 
+// handleShareTargets: who a page can be shared with, for any signed-in
+// user: everyone logged in, each group and each user (names only).
+func (s *Server) handleShareTargets(w http.ResponseWriter, r *http.Request) {
+	type target struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	out := []target{{ID: "all", Name: "Everyone logged in"}}
+	// admins see every page anyway: only groups and users that don't
+	gs, _ := s.store.CustomGroups(r.Context())
+	for _, g := range append(slices.Clone(presetGroups), gs...) {
+		if !slices.Contains(g.Perms, PermSystem) {
+			out = append(out, target{ID: "g:" + g.ID, Name: "Group: " + g.Name})
+		}
+	}
+	me, _ := userFrom(r.Context())
+	us, _ := s.store.Users(r.Context())
+	for _, u := range us {
+		if u.ID == me.ID || u.Group == store.GroupOwner || slices.Contains(s.groupPerms(r.Context(), u.Group), PermSystem) {
+			continue
+		}
+		n := u.Name
+		if u.DisplayName != "" {
+			n = u.DisplayName + " (" + u.Name + ")"
+		}
+		out = append(out, target{ID: "u:" + strconv.FormatInt(u.ID, 10), Name: n})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // mayPublish: making a page visible to visitors needs Edit or System.
 func mayPublish(ctx context.Context) bool {
 	return canCtx(ctx, PermEdit) || canCtx(ctx, PermSystem)

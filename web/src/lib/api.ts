@@ -32,6 +32,10 @@ export interface Page {
   sidebar: boolean
   /** the page's own appearance settings; the rest follows Settings → Appearance */
   look?: PageLook
+  /** 0: the shared dashboard; otherwise the user whose own page it is */
+  owner: number
+  /** who else sees it: "u:<id>", "g:<group>" or "all" (every signed-in user) */
+  shared: string[]
 }
 
 /** what a page can set for itself (left out = same as the default) */
@@ -349,6 +353,8 @@ export interface PluginWidget {
   settings: Record<string, unknown>
   /** keys of suggested apps the admin dismissed */
   dismissed?: string[]
+  /** a user's own widget (0 or missing: the dashboard's) */
+  owner?: number
 }
 
 export interface PluginList {
@@ -379,6 +385,8 @@ export interface WidgetSummary {
   /** only sent to logged-in admins */
   actions?: PluginAction[]
   private?: boolean
+  /** a user's own widget */
+  owner?: number
 }
 
 export interface AboutInfo {
@@ -566,11 +574,17 @@ export interface RestorePoint {
   reason: string
 }
 
-export type Role = 'owner' | 'editor' | 'viewer'
+/** a permission switch */
+export type Perm = 'own_pages' | 'edit' | 'containers' | 'plugins' | 'users' | 'system' | 'tokens'
 
 export interface SignedIn {
+  id: number
   name: string
-  role: Role
+  /** the group's id: owner, admin, manager, user or a custom group */
+  group: string
+  perms: Perm[]
+  displayName?: string
+  avatar?: string
   /** session (password or SSO) or proxy */
   via: 'session' | 'proxy'
   /** has a password (else SSO or proxy only) */
@@ -582,14 +596,28 @@ export interface SignedIn {
 export interface User {
   id: number
   name: string
-  role: Role
+  group: string
   created: number
   password: boolean
   you: boolean
+  /** you may change or remove them */
+  managed: boolean
+  displayName?: string
+  avatar?: string
+}
+
+export interface UserGroup {
+  id: string
+  name: string
+  perms: Perm[]
+  preset: boolean
+  users: number
+  /** you may put people in it */
+  assignable: boolean
 }
 
 export interface SignInSettings {
-  proxy: { enabled: boolean; header: string; trusted: string[]; autoCreate: '' | 'viewer' | 'editor'; logoutUrl: string }
+  proxy: { enabled: boolean; header: string; trusted: string[]; autoCreate: string; logoutUrl: string }
   oidc: {
     enabled: boolean
     issuer: string
@@ -597,7 +625,7 @@ export interface SignInSettings {
     clientSecret: string
     label: string
     claim: 'preferred_username' | 'email'
-    autoCreate: '' | 'viewer' | 'editor'
+    autoCreate: string
     publicUrl: string
   }
 }

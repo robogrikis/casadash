@@ -189,6 +189,7 @@ func (s *Server) Handler() http.Handler {
 	need("", "POST /api/auth/password", s.handlePassword)
 	need("", "PUT /api/profile", s.handleProfile)
 	need("", "POST /api/report", s.handleReport)
+	need(anyOf(PermOwnPages, PermEdit), "GET /api/share", s.handleShareTargets)
 
 	// the shared look
 	need(anyOf(PermEdit, PermSystem), "GET /api/settings", s.handleGetSettings)

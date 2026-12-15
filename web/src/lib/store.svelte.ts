@@ -1,9 +1,11 @@
-import { api, type Appearance, type AppState, type HealthResult, type Tile } from './api'
+import { api, type Appearance, type AppState, type HealthResult, type Page, type Perm, type Tile } from './api'
 
 class Store {
   state = $state<AppState | null>(null)
   health = $state<Record<string, HealthResult>>({})
   editing = $state(false)
+  /** the page shown is one this user may change (set by App) */
+  pageEditable = $state(true)
   /** the page being shown (id); 0 until the state has loaded */
   pageId = $state(0)
   /** set by the appearance editor: show this page behind the drawer */
@@ -69,16 +71,37 @@ class Store {
     }
   }
 
-  /** the signed-in user's role: owner, editor, viewer, or "" for visitors */
-  get role() {
-    return this.state?.user?.role ?? (this.state?.authed ? 'owner' : '')
+  /** the signed-in user's switches; an install from before users had one admin */
+  get perms(): Perm[] {
+    const u = this.state?.user
+    if (u) return u.perms ?? []
+    return this.state?.authed ? ['own_pages', 'edit', 'containers', 'plugins', 'users', 'system', 'tokens'] : []
+  }
+  can(p: Perm) {
+    return this.isOwner || this.perms.includes(p)
+  }
+  get me() {
+    return this.state?.user?.id ?? 0
   }
   get isOwner() {
-    return this.role === 'owner'
+    return this.state?.user ? this.state.user.group === 'owner' : !!this.state?.authed
   }
-  /** owners and editors change the dashboard */
+  /** an admin: sees and manages the whole dashboard and CasaDash itself */
+  get isAdmin() {
+    return this.can('system')
+  }
+  /** edit mode, on a page this user may change */
+  get editHere() {
+    return this.editing && this.pageEditable
+  }
+  /** may switch to edit mode: the shared dashboard or their own pages */
   get canEdit() {
-    return this.role === 'owner' || this.role === 'editor'
+    return this.can('edit') || this.can('own_pages')
+  }
+  /** may change this page and what's on it (the server checks again) */
+  editsPage(p: Page | undefined) {
+    if (!p) return false
+    return p.owner ? p.owner === this.me && this.can('own_pages') : this.can('edit')
   }
 
   requireAuth(then: () => void) {

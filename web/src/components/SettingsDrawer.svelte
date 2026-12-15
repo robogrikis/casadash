@@ -21,12 +21,25 @@
 
   let s = $state<Settings | null>(null)
   type Tab = 'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'users' | 'history' | 'notify' | 'account' | 'about'
-  // the tabs this user may open: editors change the dashboard, viewers only their account
+  // the tabs this user may open, by their group's switches
   const allTabs: [Tab, string][] = [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['users', 'Users'], ['history', 'History'], ['notify', 'Notifications'], ['account', 'Account'], ['about', 'About']]
-  const editorTabs: Tab[] = ['look', 'media', 'plugins', 'history', 'account']
-  const tabs = $derived(store.isOwner ? allTabs : store.canEdit ? allTabs.filter(([k]) => editorTabs.includes(k)).map(([k, l]): [Tab, string] => [k, k === 'plugins' ? 'Widgets' : l]) : allTabs.filter(([k]) => k === 'account'))
+  const tabOpen: Record<Tab, () => boolean> = {
+    look: () => store.can('edit') || store.isAdmin,
+    media: () => store.can('edit') || store.isAdmin,
+    widgets: () => store.isAdmin,
+    plugins: () => store.canEdit || store.can('plugins'),
+    docker: () => store.isAdmin,
+    import: () => store.isAdmin,
+    tokens: () => store.can('tokens'),
+    users: () => store.can('users'),
+    history: () => store.canEdit || store.isAdmin,
+    notify: () => store.isAdmin,
+    account: () => true,
+    about: () => store.isAdmin,
+  }
+  const tabs = $derived(allTabs.filter(([k]) => tabOpen[k]()).map(([k, l]): [Tab, string] => [k, k === 'plugins' && !store.can('plugins') ? 'Widgets' : l]))
   // opened from the bell: straight to the right tab
-  let tab = $state<Tab>(store.canEdit ? (store.settingsTab as Tab) || 'look' : 'account')
+  let tab = $state<Tab>(((t: Tab) => (tabOpen[t]?.() ? t : tabOpen.look() ? 'look' : 'account'))((store.settingsTab as Tab) || 'look'))
   store.settingsTab = ''
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
@@ -80,7 +93,7 @@
   onMount(async () => {
     try {
       // viewers change only their own password: no settings to load
-      s = store.canEdit ? await api.get<Settings>('/api/settings') : ($state.snapshot(store.state!.settings) as Settings)
+      s = store.can('edit') || store.isAdmin ? await api.get<Settings>('/api/settings') : ($state.snapshot(store.state!.settings) as Settings)
     } catch (e) {
       store.toast((e as Error).message, 'err')
       onclose()
@@ -318,6 +331,28 @@
   }
 
   // ---- account ----
+  const groupLabel = (g: string) => ({ owner: 'Owner', admin: 'Admin', manager: 'Manager', user: 'User' })[g] ?? 'custom group'
+  let profile = $state({ displayName: store.state?.user?.displayName ?? '', avatar: store.state?.user?.avatar ?? '' })
+  let avatarInput = $state<HTMLInputElement>()!
+  async function uploadAvatar(e: Event) {
+    const input = e.target as HTMLInputElement
+    const f = input.files?.[0]
+    input.value = ''
+    if (!f) return
+    if (!f.type.startsWith('image/') || f.size > 2 << 20) {
+      store.toast('Choose an image of at most 2 MB', 'err')
+      return
+    }
+    const fd = new FormData()
+    fd.append('file', f)
+    const r = await fetch('/api/upload', { method: 'POST', body: fd, headers: { 'X-CasaDash': '1' } })
+    const data = (await r.json().catch(() => ({}))) as { url?: string; error?: string }
+    if (r.status === 201 && data.url) profile.avatar = data.url
+    else store.toast(data.error || `Upload failed (${r.status})`, 'err')
+  }
+  async function saveProfile() {
+    if (await store.run(() => api.put('/api/profile', profile), 'Profile saved')) await store.load()
+  }
   let pwCur = $state('')
   let pwNew = $state('')
   async function changePw() {
@@ -724,7 +759,7 @@
           if (s && days) s.history.days = days
         }}
       />
-      {#if store.isOwner}
+      {#if store.isAdmin}
       <label class="field">
         <span>Keep the history for</span>
         <select bind:value={s.history.days}>
@@ -742,9 +777,22 @@
       {@const u = store.state?.user}
       {#if u}
         <p class="muted small">
-          Signed in as <strong>{u.name}</strong> ({u.role}){u.via === 'proxy' ? ' through your reverse proxy' : ''}.
-          {#if u.role === 'viewer'}You can see private pages and apps; the owner can let you edit.{/if}
+          Signed in as <strong>{u.name}</strong> ({groupLabel(u.group)}){u.via === 'proxy' ? ' through your reverse proxy' : ''}.
+          {#if !store.canEdit}You see the pages shared with you; an admin can let you do more.{/if}
         </p>
+        <h4>Profile</h4>
+        <div class="row profile">
+          {#if profile.avatar}<img class="avatar" src={profile.avatar} alt="" />{:else}<span class="avatar blank"><Icon name="user" /></span>{/if}
+          <label class="field grow"><span>Display name (optional)</span><input type="text" bind:value={profile.displayName} maxlength="40" placeholder={u.name} /></label>
+        </div>
+        <div class="row">
+          {#if store.canEdit || store.isAdmin}
+            <button class="btn small" onclick={() => avatarInput.click()}><Icon name="upload" /> Picture</button>
+            <input type="file" accept="image/*" hidden bind:this={avatarInput} onchange={uploadAvatar} />
+          {/if}
+          {#if profile.avatar}<button class="btn small" onclick={() => (profile.avatar = '')}>Remove picture</button>{/if}
+          <button class="btn small primary" onclick={saveProfile}><Icon name="check" /> Save profile</button>
+        </div>
       {/if}
       {#if !u || u.password}
         <h4>Change password</h4>
@@ -773,6 +821,25 @@
 </Modal>
 
 <style>
+  .profile {
+    align-items: flex-end;
+  }
+  .avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex: none;
+    margin-bottom: 8px;
+  }
+  .avatar.blank {
+    display: grid;
+    place-items: center;
+    background: var(--surface-2, rgba(127, 127, 127, 0.2));
+  }
+  .grow {
+    flex: 1;
+  }
   .mono {
     font-family: ui-monospace, monospace;
     font-size: 12.5px;

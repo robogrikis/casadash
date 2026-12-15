@@ -19,6 +19,8 @@
   import TileCard from './components/TileCard.svelte'
   import TileEditor from './components/TileEditor.svelte'
   import VideoWallpaper from './components/VideoWallpaper.svelte'
+  import ReportModal from './components/ReportModal.svelte'
+  import ShareModal from './components/ShareModal.svelte'
   import { isVideo } from './lib/wallpaper'
   import { effective } from './lib/look'
   import { fade } from 'svelte/transition'
@@ -119,9 +121,15 @@
   // Widgets that can still be added to a group (edit mode).
   let addable = $derived.by(() => {
     const out: { ref: string; label: string }[] = []
-    if (st?.settings.widgets.host) out.push({ ref: 'host', label: 'Host stats' })
+    // as the server allows: plugin admins anything; otherwise host stats and
+    // the dashboard's widgets on its own pages (with Edit), your own widgets,
+    // and widgets visitors may see anyway
+    const all = store.can('plugins')
+    const shared = !page?.owner && store.can('edit')
+    if (st?.settings.widgets.host && (all || shared)) out.push({ ref: 'host', label: 'Host stats' })
     const seen: Record<string, number> = {}
     for (const w of st?.widgets ?? []) {
+      if (!all && (w.owner ? w.owner !== store.me : !shared && w.private)) continue
       const base = w.title || w.name || w.plugin
       seen[base] = (seen[base] ?? 0) + 1
       out.push({ ref: 'plugin:' + w.id, label: seen[base] > 1 ? `${base} (${seen[base]})` : base })
@@ -138,10 +146,10 @@
   }
   /** "N offline" tapped: show the hidden apps of this page */
   let showOffline = $state(false)
-  let offlineCount = $derived(store.editing ? 0 : layout.reduce((n, g) => n + g.tiles.filter(offline).length, 0))
+  let offlineCount = $derived(store.editHere ? 0 : layout.reduce((n, g) => n + g.tiles.filter(offline).length, 0))
 
   let filtered = $derived.by(() => {
-    if (store.editing) return layout // indexes must match layout for drag & drop
+    if (store.editHere) return layout // indexes must match layout for drag & drop
     const q = query.trim().toLowerCase()
     if (!q)
       return layout
@@ -352,14 +360,27 @@
   }
 
   // ---- page management (edit mode) ----
-  async function addPage() {
-    const name = prompt('Name of the new page')
+  async function addPage(own: boolean) {
+    const name = prompt(own ? 'Name of your new page' : 'Name of the new page')
     if (!name?.trim()) return
-    const p = await store.run(() => api.post<Page>('/api/pages', { name: name.trim() }), `Page "${name.trim()}" added: only you can see it until you tick "Visible without login"`)
+    const msg = own ? `Page "${name.trim()}" added: only you (and admins) can see it until you share it` : `Page "${name.trim()}" added: only logged-in users with access see it until you tick "Visible without login"`
+    const p = await store.run(() => api.post<Page>('/api/pages', { name: name.trim(), own }), msg)
     if (p) goto(p)
   }
   async function updatePage(p: Page, change: Partial<Page>) {
-    await store.run(() => api.put(`/api/pages/${p.id}`, { name: change.name ?? '', public: change.public, sidebar: change.sidebar }))
+    await store.run(() => api.put(`/api/pages/${p.id}`, { name: change.name ?? '', public: change.public, sidebar: change.sidebar, shared: change.shared }))
+  }
+  let reportOpen = $state(false)
+  // sharing: everyone logged in, groups or single users
+  let sharing = $state<{ page: Page; targets: { id: string; name: string }[]; chosen: string[] } | null>(null)
+  async function openShare(p: Page) {
+    const targets = await store.run(() => api.get<{ id: string; name: string }[]>('/api/share'))
+    if (targets) sharing = { page: p, targets, chosen: [...(p.shared ?? [])] }
+  }
+  async function saveShare() {
+    if (!sharing) return
+    await updatePage(sharing.page, { shared: sharing.chosen })
+    sharing = null
   }
   async function renamePage(p: Page, name: string) {
     name = name.trim()
@@ -408,6 +429,10 @@
     await store.run(() => api.del(`/api/tiles/${t.id}`), `Removed ${t.name}`)
   }
 
+  $effect(() => {
+    store.pageEditable = store.editsPage(page)
+  })
+
   // one edit-mode session is one entry in the change history
   $effect(() => {
     setBatch(store.editing ? 'edit-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) : '')
@@ -452,7 +477,10 @@
         </div>
       {/if}
       <div class="spacer"></div>
-      {#if store.isOwner}
+      {#if st.authed && !store.isAdmin}
+        <button class="icon-btn" title="Report a problem to the admin" aria-label="Report a problem" onclick={() => (reportOpen = true)}><Icon name="flag" /></button>
+      {/if}
+      {#if store.isAdmin}
         <!-- always there for the admin: the network scan lives in this panel -->
         <button class="icon-btn" title="Detected apps (Docker, plugins, network scan)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
         <NotifyBell />
@@ -463,8 +491,8 @@
         </button>
       {/if}
       <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="gear" /></button>
-      <button class="icon-btn" title={st.authed ? `Logged in${st.user && st.user.role !== 'owner' ? ' as ' + st.user.name : ''}` : 'Log in'} aria-label={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
-        <Icon name={st.authed ? 'unlock' : 'lock'} />
+      <button class="icon-btn" title={st.authed ? `Logged in${st.user ? ' as ' + (st.user.displayName || st.user.name) : ''}` : 'Log in'} aria-label={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
+        {#if st.user?.avatar}<img class="me" src={st.user.avatar} alt="" />{:else}<Icon name={st.authed ? 'unlock' : 'lock'} />{/if}
       </button>
     </header>
 
@@ -501,16 +529,26 @@
             }}
           >
             {p.name}
-            {#if st.authed && !p.public}<span class="lock" title="Only you can see this page"><Icon name="lock" /></span>{/if}
+            {#if st.authed && p.owner}<span class="lock" title={p.owner === store.me ? (p.shared?.length ? 'Your own page, shared' : 'Your own page: only you (and admins) see it') : 'Someone’s own page'}><Icon name={p.shared?.length ? 'share' : 'user'} /></span>
+            {:else if st.authed && !p.public}<span class="lock" title="Logged-in users only"><Icon name="lock" /></span>{/if}
           </a>
         {/each}
         {#if store.editing}
-          <button class="pagetab glass add" onclick={addPage}><Icon name="plus" /> Page</button>
+          {#if store.can('edit')}<button class="pagetab glass add" title="A page of the shared dashboard" onclick={() => addPage(false)}><Icon name="plus" /> Page</button>{/if}
+          {#if store.can('own_pages')}<button class="pagetab glass add" title="A page of your own: only you see it, unless you share it" onclick={() => addPage(true)}><Icon name="plus" /> My page</button>{/if}
         {/if}
       </nav>
     {/if}
 
-    {#if store.editing}
+    {#if store.editing && !store.editHere}
+      <div class="editbar glass">
+        <Icon name="lock" />
+        <span class="hint">This page isn’t yours to change.{store.can('own_pages') ? ' Make your own with + My page.' : ''}</span>
+        <span class="spacer"></span>
+        <button class="btn small primary" onclick={toggleEdit}>Done</button>
+      </div>
+    {/if}
+    {#if store.editHere}
       <div class="editbar glass">
         <Icon name="edit" />
         <span class="hint">Edit mode: drag to reorder or move between groups, drag a corner to resize.</span>
@@ -523,9 +561,12 @@
         {@const pi = pages.findIndex((p) => p.id === page!.id)}
         <div class="pagebar glass">
           <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Page name" />
-          <label class="check" title="Visitors who aren't logged in can see this page, with the addresses its apps and widgets link to. Apps and widgets marked private stay hidden.">
-            <input type="checkbox" checked={page.public} onchange={(e) => updatePage(page!, { public: (e.target as HTMLInputElement).checked })} /> Visible without login
-          </label>
+          {#if store.can('edit') || store.isAdmin}
+            <label class="check" title="Visitors who aren't logged in can see this page, with the addresses its apps and widgets link to. Apps and widgets marked private stay hidden.">
+              <input type="checkbox" checked={page.public} onchange={(e) => updatePage(page!, { public: (e.target as HTMLInputElement).checked })} /> Visible without login
+            </label>
+          {/if}
+          <button class="mini" title="Share this page with users or groups" onclick={() => openShare(page!)}><Icon name="share" />{page.shared?.length ? ' ' + page.shared.length : ''}</button>
           <label class="check" title="Show the column of widgets on this page">
             <input type="checkbox" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
           </label>
@@ -563,11 +604,11 @@
               <h2>{page.name} is empty</h2>
               <p class="muted">Add a group, then apps or widgets to it.</p>
             {/if}
-            {#if store.canEdit}
+            {#if store.canEdit && store.pageEditable}
               <div class="row">
                 <button class="btn primary" onclick={() => store.requireAuth(() => (store.tileEditor = { tile: {} }))}><Icon name="plus" /> Add app</button>
                 <button class="btn" onclick={addGroup}><Icon name="plus" /> Add group</button>
-                {#if store.isOwner}
+                {#if store.isAdmin}
                   <button class="btn" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="upload" /> Import from homepage</button>
                 {/if}
               </div>
@@ -578,7 +619,7 @@
         {#each filtered as g, gi (g.id)}
           <section class="group">
             <div class="ghead">
-              {#if store.editing}
+              {#if store.editHere}
                 <input class="gname-input" value={g.name} onchange={(e) => renameGroup(g, (e.target as HTMLInputElement).value)} aria-label="Group name" />
                 <button class="mini" title="Move up" onclick={() => moveGroup(gi, -1)} disabled={gi === 0}>↑</button>
                 <button class="mini" title="Move down" onclick={() => moveGroup(gi, 1)} disabled={gi === layout.length - 1}>↓</button>
@@ -599,7 +640,7 @@
                 {#if apps}<span class="count">{apps}</span>{/if}
               {/if}
             </div>
-            {#if store.editing}
+            {#if store.editHere}
               <div
                 class="grid"
                 class:list={g.layout === 'list'}
@@ -686,7 +727,9 @@
 {#if store.loginOpen}<LoginModal onclose={() => (store.loginOpen = false)} />{/if}
 {#if store.settingsOpen}<SettingsDrawer onclose={() => (store.settingsOpen = false)} />{/if}
 {#if store.dockerOpen}<DockerPanel onclose={() => (store.dockerOpen = false)} />{/if}
-{#if store.isOwner}<ActionRequests />{/if}
+{#if store.isAdmin}<ActionRequests />{/if}
+{#if reportOpen}<ReportModal page={page?.name ?? ''} onclose={() => (reportOpen = false)} />{/if}
+{#if sharing}<ShareModal name={sharing.page.name} targets={sharing.targets} bind:chosen={sharing.chosen} onsave={saveShare} onclose={() => (sharing = null)} />{/if}
 {#if store.tileEditor}
   <TileEditor tile={store.tileEditor.tile} groupId={store.tileEditor.groupId} onclose={() => (store.tileEditor = null)} />
 {/if}
@@ -698,6 +741,12 @@
 </div>
 
 <style>
+  .me {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
   .bg {
     position: fixed;
     z-index: -2;
