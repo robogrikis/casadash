@@ -48,8 +48,14 @@ type Group struct {
 	PageID   int64  `json:"pageId"`
 	Name     string `json:"name"`
 	Position int    `json:"position"`
-	Tiles    []Tile `json:"tiles"`
+	// Layout of its apps: "" = tiles, "list" = one per row with the
+	// description, "compact" = small icons with names
+	Layout string `json:"layout,omitempty"`
+	Tiles  []Tile `json:"tiles"`
 }
+
+// GroupLayout reports whether l is a layout a group can have.
+func GroupLayout(l string) bool { return l == "" || l == "list" || l == "compact" }
 
 type Tile struct {
 	ID          int64  `json:"id"`
@@ -142,6 +148,7 @@ func migrate(db *sql.DB) error {
 		{"tiles", "private", "INTEGER NOT NULL DEFAULT 0"},
 		{"tiles", "hide_down", "INTEGER NOT NULL DEFAULT 0"},
 		{"pages", "look", "TEXT NOT NULL DEFAULT ''"},
+		{"groups", "layout", "TEXT NOT NULL DEFAULT ''"},
 		{"groups", "page_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var n int
@@ -304,14 +311,14 @@ func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, public
 
 func (s *Store) Layout(ctx context.Context) ([]Group, error) {
 	groups := []Group{}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, page_id, name, position FROM groups ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, page_id, name, position, layout FROM groups ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
 	idx := map[int64]int{}
 	for rows.Next() {
 		var g Group
-		if err := rows.Scan(&g.ID, &g.PageID, &g.Name, &g.Position); err != nil {
+		if err := rows.Scan(&g.ID, &g.PageID, &g.Name, &g.Position, &g.Layout); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -363,6 +370,13 @@ func (s *Store) CreateGroup(ctx context.Context, pageID int64, name string) (Gro
 
 func (s *Store) RenameGroup(ctx context.Context, id int64, name string) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE groups SET name=? WHERE id=?`, name, id))
+}
+
+func (s *Store) SetGroupLayout(ctx context.Context, id int64, layout string) error {
+	if !GroupLayout(layout) {
+		return fmt.Errorf("unknown layout %q", layout)
+	}
+	return affected(s.db.ExecContext(ctx, `UPDATE groups SET layout=? WHERE id=?`, layout, id))
 }
 
 // MoveGroup puts a group, with its apps, last on another page.
@@ -527,7 +541,10 @@ func (s *Store) AppendGroups(ctx context.Context, pageID int64, groups []Group) 
 
 func insertGroups(ctx context.Context, tx *sql.Tx, pageID int64, groups []Group, start int) error {
 	for gi, g := range groups {
-		res, err := tx.ExecContext(ctx, `INSERT INTO groups(page_id, name, position) VALUES(?,?,?)`, pageID, g.Name, start+gi)
+		if !GroupLayout(g.Layout) {
+			g.Layout = ""
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO groups(page_id, name, position, layout) VALUES(?,?,?,?)`, pageID, g.Name, start+gi, g.Layout)
 		if err != nil {
 			return err
 		}

@@ -57,6 +57,8 @@ export interface Group {
   pageId: number
   name: string
   position: number
+  /** how its apps show: '' = tiles, list, compact */
+  layout?: '' | 'list' | 'compact'
   tiles: Tile[]
 }
 

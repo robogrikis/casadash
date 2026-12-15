@@ -374,9 +374,10 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 	}
 	want := argString(args, "page")
 	type mcpGroup struct {
-		ID   int64    `json:"id"`
-		Name string   `json:"name"`
-		Apps []mcpApp `json:"apps"`
+		ID     int64    `json:"id"`
+		Name   string   `json:"name"`
+		Layout string   `json:"layout"` // tiles, list or compact
+		Apps   []mcpApp `json:"apps"`
 	}
 	type mcpPage struct {
 		ID     int64      `json:"id"`
@@ -394,7 +395,7 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 			if g.PageID != p.ID {
 				continue
 			}
-			mg := mcpGroup{ID: g.ID, Name: g.Name, Apps: []mcpApp{}}
+			mg := mcpGroup{ID: g.ID, Name: g.Name, Layout: layoutWord(g.Layout), Apps: []mcpApp{}}
 			for _, t := range g.Tiles {
 				if t.Widget == "" {
 					mg.Apps = append(mg.Apps, mcpApp{ID: t.ID, Name: t.Name, URL: t.URL, Description: t.Description, Private: t.Private, HealthCheck: t.Ping, HideWhenDown: t.HideDown && t.Ping})

@@ -542,10 +542,23 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
-	var body struct{ Name string }
-	if err != nil || readJSON(r, &body) != nil || strings.TrimSpace(body.Name) == "" {
+	var body struct {
+		Name   string
+		Layout *string `json:"layout"`
+	}
+	if err != nil || readJSON(r, &body) != nil || strings.TrimSpace(body.Name) == "" && body.Layout == nil {
 		httpErr(w, http.StatusBadRequest, "name required")
 		return
+	}
+	if body.Layout != nil {
+		if !store.GroupLayout(*body.Layout) {
+			httpErr(w, http.StatusBadRequest, "layout is tiles (\"\"), list or compact")
+			return
+		}
+		if err := s.store.SetGroupLayout(r.Context(), id, *body.Layout); err != nil || strings.TrimSpace(body.Name) == "" {
+			s.storeResult(w, err)
+			return
+		}
 	}
 	s.storeResult(w, s.store.RenameGroup(r.Context(), id, strings.TrimSpace(body.Name)))
 }

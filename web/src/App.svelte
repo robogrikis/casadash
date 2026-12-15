@@ -160,9 +160,14 @@
     const m = /^(\d)x(\d)$/.exec(t.size ?? '')
     return m ? [Number(m[1]), Number(m[2])] : [1, 1]
   }
-  function span(t: Tile) {
+  function span(t: Tile, g?: Group) {
     const [w, h] = cellsOf(t)
+    // list and compact groups: apps take one cell, widgets the full width
+    if (g?.layout) return t.widget ? `grid-column: 1 / -1; height: ${h * rowH + (h - 1) * GAP}px` : ''
     return `grid-column: span ${Math.min(w, cols)}; grid-row: span ${h}`
+  }
+  async function setLayout(g: Group, layout: string) {
+    await store.run(() => api.put(`/api/groups/${g.id}`, { name: '', layout }))
   }
   function resizing(gi: number, ti: number, w: number, h: number) {
     dragging = true
@@ -550,6 +555,11 @@
                 <input class="gname-input" value={g.name} onchange={(e) => renameGroup(g, (e.target as HTMLInputElement).value)} aria-label="Group name" />
                 <button class="mini" title="Move up" onclick={() => moveGroup(gi, -1)} disabled={gi === 0}>↑</button>
                 <button class="mini" title="Move down" onclick={() => moveGroup(gi, 1)} disabled={gi === layout.length - 1}>↓</button>
+                <select class="glayout" value={g.layout ?? ''} title="How this group shows its apps" aria-label="Layout of {g.name}" onchange={(e) => setLayout(g, (e.target as HTMLSelectElement).value)}>
+                  <option value="">Tiles</option>
+                  <option value="list">List</option>
+                  <option value="compact">Compact</option>
+                </select>
                 <button class="mini danger" title="Delete group" onclick={() => deleteGroup(g)}><Icon name="trash" /></button>
               {:else}
                 {@const apps = g.tiles.filter((t) => !t.widget).length}
@@ -565,22 +575,24 @@
             {#if store.editing}
               <div
                 class="grid"
+                class:list={g.layout === 'list'}
+                class:compact={g.layout === 'compact'}
                 use:dndzone={{ items: layout[gi].tiles, flipDurationMs: FLIP, type: 'tile', dropTargetStyle: { outline: '2px dashed var(--accent)', borderRadius: '18px' } }}
                 onconsider={(e) => consider(gi, e)}
                 onfinalize={(e) => finalize(gi, e)}
               >
                 {#each layout[gi].tiles as t, ti (t.id)}
                   {@const [w, h] = cellsOf(t)}
-                  <div class="item" style={span(t)} animate:flip={{ duration: FLIP }}>
+                  <div class="item" style={span(t, g)} animate:flip={{ duration: FLIP }}>
                     {#if t.private || (t.widget && privateWidgets.has(t.widget))}
                       <span class="lockbadge" title="Only you can see this"><Icon name="lock" /></span>
                     {/if}
                     {#if t.widget}
                       <GridWidget ref={t.widget} visible={widgetVisible(t.widget)} onremove={() => unplaceWidget(t)} />
                     {:else}
-                      <TileCard tile={t} cells={[Math.min(w, cols), h]} onedit={() => (store.tileEditor = { tile: t })} ondelete={() => deleteTile(t)} />
+                      <TileCard tile={t} cells={[Math.min(w, cols), h]} layout={g.layout ?? ''} onedit={() => (store.tileEditor = { tile: t })} ondelete={() => deleteTile(t)} />
                     {/if}
-                    <ResizeHandle
+                    {#if !g.layout}<ResizeHandle
                       w={Math.min(w, cols)}
                       {h}
                       maxW={Math.min(4, cols)}
@@ -591,7 +603,7 @@
                       gap={GAP}
                       onchange={(nw, nh) => resizing(gi, ti, nw, nh)}
                       oncommit={() => commitSize(layout[gi].tiles[ti])}
-                    />
+                    />{/if}
                   </div>
                 {/each}
               </div>
@@ -614,14 +626,14 @@
                 {/if}
               </div>
             {:else if !device.folded.includes(g.id) || query.trim()}
-              <div class="grid">
+              <div class="grid" class:list={g.layout === 'list'} class:compact={g.layout === 'compact'}>
                 {#each g.tiles as t (t.id)}
                   {@const [w, h] = cellsOf(t)}
-                  <div class="item" style={span(t)}>
+                  <div class="item" style={span(t, g)}>
                     {#if t.widget}
                       <GridWidget ref={t.widget} visible={true} onremove={() => {}} />
                     {:else}
-                      <TileCard tile={t} cells={[Math.min(w, cols), h]} onedit={() => {}} ondelete={() => {}} />
+                      <TileCard tile={t} cells={[Math.min(w, cols), h]} layout={g.layout ?? ''} onedit={() => {}} ondelete={() => {}} />
                     {/if}
                   </div>
                 {/each}
@@ -920,6 +932,27 @@
   .mini :global(svg) {
     width: 14px;
     height: 14px;
+  }
+  .grid.list {
+    grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+    grid-auto-rows: auto;
+    gap: 8px;
+  }
+  .grid.list :global(.item) {
+    height: 46px;
+  }
+  .grid.compact {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    grid-auto-rows: auto;
+    gap: 8px;
+  }
+  .grid.compact :global(.item) {
+    height: 74px;
+  }
+  .glayout {
+    padding: 3px 6px;
+    font-size: 12px;
+    border-radius: 8px;
   }
   .grid {
     display: grid;

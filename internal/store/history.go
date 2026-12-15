@@ -233,9 +233,12 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 		}
 	}
 	for _, g := range c.Groups {
-		if err := exec(`INSERT INTO groups(id, page_id, name, position) VALUES(?,?,?,?)
-			ON CONFLICT(id) DO UPDATE SET page_id=excluded.page_id, name=excluded.name, position=excluded.position`,
-			g.ID, g.PageID, g.Name, g.Position); err != nil {
+		if !GroupLayout(g.Layout) {
+			g.Layout = ""
+		}
+		if err := exec(`INSERT INTO groups(id, page_id, name, position, layout) VALUES(?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET page_id=excluded.page_id, name=excluded.name, position=excluded.position, layout=excluded.layout`,
+			g.ID, g.PageID, g.Name, g.Position, g.Layout); err != nil {
 			return err
 		}
 	}
@@ -276,7 +279,7 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 
 // Groups lists groups without their tiles.
 func (s *Store) Groups(ctx context.Context) ([]Group, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, page_id, name, position FROM groups ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, page_id, name, position, layout FROM groups ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func (s *Store) Groups(ctx context.Context) ([]Group, error) {
 	var out []Group
 	for rows.Next() {
 		var g Group
-		if err := rows.Scan(&g.ID, &g.PageID, &g.Name, &g.Position); err != nil {
+		if err := rows.Scan(&g.ID, &g.PageID, &g.Name, &g.Position, &g.Layout); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

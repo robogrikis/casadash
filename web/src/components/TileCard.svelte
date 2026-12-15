@@ -9,18 +9,22 @@
     onedit,
     ondelete,
     cells = [1, 1],
-  }: { tile: Tile; onedit: () => void; ondelete: () => void; cells?: [number, number] } = $props()
+    layout = '',
+  }: { tile: Tile; onedit: () => void; ondelete: () => void; cells?: [number, number]; layout?: '' | 'list' | 'compact' } = $props()
 
   // 2x1 and wider: icon beside the text. Two rows or more: a bigger icon.
-  let wide = $derived(cells[0] >= 2 && cells[1] === 1)
-  let big = $derived(cells[1] >= 2 && cells[0] >= 2)
+  // A group shown as a list: one row per app; compact: small icon, name.
+  let row = $derived(layout === 'list')
+  let chip = $derived(layout === 'compact')
+  let wide = $derived(row || (!chip && cells[0] >= 2 && cells[1] === 1))
+  let big = $derived(!layout && cells[1] >= 2 && cells[0] >= 2)
 
   let h = $derived(store.health[String(tile.id)])
   // this page's look (a page can have its own tile size and descriptions)
   let look = $derived(store.look ?? store.state?.settings.appearance)
   let size = $derived(look?.tileSize ?? 'm')
-  let showDesc = $derived(look?.descriptions ?? true)
-  let iconPx = $derived((size === 's' ? 38 : size === 'l' ? 60 : 48) * (big ? 1.5 : 1))
+  let showDesc = $derived(!chip && (look?.descriptions ?? true))
+  let iconPx = $derived(chip ? (size === 's' ? 24 : size === 'l' ? 36 : 30) : row ? (size === 's' ? 26 : size === 'l' ? 40 : 32) : (size === 's' ? 38 : size === 'l' ? 60 : 48) * (big ? 1.5 : 1))
   let title = $derived(
     [tile.description, tile.url, h ? (h.up ? `up · ${h.code} · ${h.latencyMs} ms` : `down · ${h.error ?? h.code}`) : '']
       .filter(Boolean)
@@ -29,7 +33,7 @@
 </script>
 
 {#if store.editing}
-  <div class="tile editing size-{size}" class:wide class:big {title}>
+  <div class="tile editing size-{size}" class:wide class:big class:row class:chip {title}>
     <div class="actions">
       <button class="mini" onclick={onedit} aria-label="Edit {tile.name}"><Icon name="edit" /></button>
       <button class="mini danger" onclick={ondelete} aria-label="Delete {tile.name}"><Icon name="trash" /></button>
@@ -38,7 +42,7 @@
     <span class="text"><span class="name">{tile.name}</span></span>
   </div>
 {:else}
-  <a class="tile size-{size}" class:wide class:big href={tile.url || undefined} target={tile.newTab ? '_blank' : undefined} rel="noopener noreferrer" {title}>
+  <a class="tile size-{size}" class:wide class:big class:row class:chip href={tile.url || undefined} target={tile.newTab ? '_blank' : undefined} rel="noopener noreferrer" {title}>
     {#if tile.ping && h}
       <span class="dot status" class:up={h.up} class:down={!h.up}></span>
     {/if}
@@ -46,6 +50,7 @@
     <span class="text">
       <span class="name">{tile.name}</span>
       {#if showDesc && tile.description && (size !== 's' || wide || big)}
+        <!-- rows: the description on one line next to the name -->
         <span class="desc">{tile.description}</span>
       {/if}
     </span>
@@ -98,6 +103,59 @@
   }
   .tile.big {
     justify-content: center;
+  }
+  /* list: one row per app */
+  .tile.row {
+    padding: 6px 12px;
+    gap: 12px;
+    border-radius: 12px;
+  }
+  .tile.row .text {
+    flex: 1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+  .tile.row .name {
+    flex: none;
+    max-width: 60%;
+  }
+  .tile.row .desc {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tile.row .status {
+    position: static;
+    margin-left: auto;
+    order: 3;
+    flex: none;
+  }
+  .tile.row.editing .actions {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  /* compact: small icon, name under it */
+  .tile.chip {
+    padding: 8px 4px 6px;
+    gap: 4px;
+    justify-content: center;
+    border-radius: 12px;
+  }
+  .tile.chip .name {
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .tile.chip .status {
+    top: 6px;
+    right: 6px;
+  }
+  .tile.chip.editing .actions {
+    top: 2px;
+    right: 2px;
+    transform: scale(0.85);
   }
   .tile.big .name {
     font-size: 16px;

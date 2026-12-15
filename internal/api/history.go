@@ -327,6 +327,9 @@ func (n nameIdx) phrases(ch []change) []phrase {
 				if a.PageID != b.PageID {
 					add(fmt.Sprintf("moved group %q to page %q", a.Name, n.pages[a.PageID]), "moved", "group")
 				}
+				if a.Layout != b.Layout {
+					add(fmt.Sprintf("showed group %q as %s", a.Name, layoutWord(a.Layout)), "changed", "group")
+				}
 			}
 		case "tile":
 			var b, a store.Tile
@@ -1311,4 +1314,11 @@ func (s *Server) planUndo(ctx context.Context, args map[string]any) (*actionPlan
 			return out, nil
 		},
 	}, nil
+}
+
+func layoutWord(l string) string {
+	if l == "" {
+		return "tiles"
+	}
+	return l
 }

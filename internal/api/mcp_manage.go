@@ -103,12 +103,14 @@ func init() {
 		// groups
 		mcpTool{
 			Name: "update_group", Title: "Change group", Scope: store.ScopeActions,
-			Description: "Renames a group or moves it, with its apps, to another page (it goes last there)." + approval,
+			Description: "Renames a group, changes how its apps are shown (layout), or moves it, with its apps, to another page (it goes last there)." + approval,
 			Props: map[string]any{
 				"group":  strProp("The group (name or id; see list_apps)."),
 				"page":   strProp("The page the group is on, if several pages have a group with that name."),
 				"name":   strProp("The new name."),
 				"moveTo": strProp("The page to move the group to (name or id)."),
+				"layout": map[string]any{"type": "string", "enum": []string{"tiles", "list", "compact"},
+					"description": "tiles (the default), list (one app per row with its description) or compact (small icons with names)."},
 			},
 			Required: []string{"group"},
 			plan:     (*Server).planUpdateGroup,
@@ -621,8 +623,21 @@ func (s *Server) planUpdateGroup(ctx context.Context, args map[string]any) (*act
 	if o, ok := w.groupOn(target.ID, name); ok && o.ID != g.ID {
 		return nil, fmt.Errorf("page %q already has a group %q", target.Name, o.Name)
 	}
+	layout, setLayout := argString(args, "layout"), false
+	if _, ok := args["layout"]; ok {
+		if layout == "tiles" {
+			layout = ""
+		}
+		if !store.GroupLayout(layout) {
+			return nil, errors.New("layout is tiles, list or compact")
+		}
+		if layout != g.Layout {
+			setLayout = true
+			changes = append(changes, "show it as "+layoutWord(layout))
+		}
+	}
 	if len(changes) == 0 {
-		return nil, errors.New("nothing to change: give the new name or moveTo")
+		return nil, errors.New("nothing to change: give the new name, layout or moveTo")
 	}
 	id, from := g.ID, g.PageID
 	return &actionPlan{
@@ -637,6 +652,11 @@ func (s *Server) planUpdateGroup(ctx context.Context, args map[string]any) (*act
 			if target.ID != from {
 				if err := s.store.MoveGroup(ctx, id, target.ID); err != nil {
 					return nil, fmt.Errorf("moving the group: %w", err)
+				}
+			}
+			if setLayout {
+				if err := s.store.SetGroupLayout(ctx, id, layout); err != nil {
+					return nil, fmt.Errorf("changing the layout: %w", err)
 				}
 			}
 			return map[string]any{"group": map[string]any{"id": id, "name": name, "page": target.Name}}, nil

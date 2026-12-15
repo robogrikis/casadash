@@ -96,7 +96,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `propose_setup` | Propose many groups and apps at once, for you to review and tick off (see below). |
 | `scan_network` | Look for web pages on your network (see below). |
 | `create_page`, `update_page`, `delete_page`, `reorder_pages` | Make a page (private unless it says public), rename it, make it public or private, show or hide its side column, delete it with its groups and apps, or change the order (the first page is home). |
-| `update_group`, `delete_group`, `reorder_groups` | Rename a group, move it to another page, delete it with its apps, or change the order of a page's groups. |
+| `update_group`, `delete_group`, `reorder_groups` | Rename a group, change its layout (`tiles`, `list` or `compact`), move it to another page, delete it with its apps, or change the order of a page's groups. |
 | `reorder_apps` | Change the order of the apps in a group. |
 | `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo. With `page`, only that page's own look (plus whether the weather, search bar and host stats show there); `reset` puts settings of that page back to the default. |
 | `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
