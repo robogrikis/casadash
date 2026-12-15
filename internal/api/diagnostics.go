@@ -82,6 +82,7 @@ type diagDashboard struct {
 	DockerWidget bool   `json:"dockerWidget"`
 	Public       bool   `json:"publicWidgets"`
 	Wallpaper    string `json:"wallpaper"` // none | upload | url
+	APITokens    int    `json:"apiTokens"` // how many; never the tokens
 }
 
 type diagDocker struct {
@@ -229,6 +230,9 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 		if t.Private {
 			rep.Dashboard.PrivateTiles++
 		}
+	}
+	if toks, err := s.store.Tokens(ctx); err == nil {
+		rep.Dashboard.APITokens = len(toks)
 	}
 	if pages, err := s.store.Pages(ctx); err == nil {
 		rep.Dashboard.Pages = len(pages)

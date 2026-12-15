@@ -149,6 +149,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/icons", s.handleIcons)
 	m.HandleFunc("GET /uploads/", s.handleUploads)
 
+	// MCP clients, with an API token (see mcp.go)
+	m.HandleFunc("/mcp", s.handleMCP)
+	// nothing lives here; without this, OAuth discovery by MCP clients
+	// would get the web app's index page
+	m.HandleFunc("/.well-known/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
+
 	// admin
 	a := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireAuth(h)) }
 	a("GET /api/settings", s.handleGetSettings)
@@ -197,6 +203,9 @@ func (s *Server) Handler() http.Handler {
 	a("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
 	a("POST /api/plugins/test", s.handleWidgetTest)
 	a("POST /api/test/docker", s.handleTestDocker)
+	a("GET /api/tokens", s.handleTokenList)
+	a("POST /api/tokens", s.handleTokenCreate)
+	a("DELETE /api/tokens/{id}", s.handleTokenDelete)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
 	m.HandleFunc("/", s.handleStatic)

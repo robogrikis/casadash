@@ -123,6 +123,12 @@ func (s *Server) dismissedDocker(ctx context.Context) map[string]bool {
 func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	items, hidden := s.detectedApps(ctx)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "dismissed": hidden})
+}
+
+// detectedApps lists the open suggestions and counts the dismissed ones.
+func (s *Server) detectedApps(ctx context.Context) ([]suggestion, int) {
 	out := []suggestion{}
 	onDash := s.tileIndex(ctx)
 	if s.loadSettings(ctx).Widgets.Docker {
@@ -151,7 +157,7 @@ func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 				From: from, Widget: wd.ID, Key: sg.Key})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out, "dismissed": hidden})
+	return out, hidden
 }
 
 // pluginSuggests: some plugin widget's latest result, shown or hidden,

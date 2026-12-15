@@ -151,6 +151,7 @@ var (
 	reV4    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	reV6    = regexp.MustCompile(`(?i)(?:\b[0-9a-f]{1,4})?(?::[0-9a-f]{0,4}){2,7}`)
 	reLook  = regexp.MustCompile(`(?i)\blookup ([a-z0-9_.-]+)`)
+	reToken = regexp.MustCompile(`\bcdt_[a-z2-7]{6,}`) // CasaDash API tokens
 	reHome  = regexp.MustCompile(`(/home/|/Users/|\\Users\\)[^/\\\s"']+`)
 )
 
@@ -164,6 +165,7 @@ func (r *Redactor) Clean(s string) string {
 	for _, v := range secrets {
 		s = strings.ReplaceAll(s, v, "••••")
 	}
+	s = reToken.ReplaceAllString(s, "cdt_••••")
 	s = reEmail.ReplaceAllString(s, "<email>")
 	s = reHome.ReplaceAllString(s, "${1}<user>")
 	s = reURL.ReplaceAllStringFunc(s, func(m string) string {

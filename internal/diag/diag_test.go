@@ -34,9 +34,10 @@ func TestRedactor(t *testing.T) {
 		`node pve is up; pve. ok; pveproxy and x.pve.lan stay`,
 		`mail someone@example.org at 12:30:45, v1.2 and plugin.go:42`,
 		`data=/home/jdoe/casadash and C:\Users\jdoe\x`,
+		`Authorization: Bearer cdt_abcdefgh234567test`,
 	}, "\n")
 	out := r.Clean(in)
-	for _, leak := range []string{"pulse.example.lan", "192.168.1.20", "0123456789abcdef-test", "other.example.net", "203.0.113.9", "admin:pw", "fd00::1", "someone@example.org", "node pve ", "jdoe"} {
+	for _, leak := range []string{"pulse.example.lan", "192.168.1.20", "0123456789abcdef-test", "other.example.net", "203.0.113.9", "admin:pw", "fd00::1", "someone@example.org", "node pve ", "jdoe", "cdt_abcdefgh"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("%q leaked:\n%s", leak, out)
 		}
