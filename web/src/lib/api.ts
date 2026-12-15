@@ -350,7 +350,7 @@ export interface AboutInfo {
   go: string
   os: string
   started: string
-  latest: { version: string; url: string; published: string } | null
+  latest: { version: string; url: string; published: string; notes?: string } | null
   checked: string
   checkError: string
   newer: boolean
@@ -363,6 +363,23 @@ export interface AboutInfo {
   credits: string
   license: string
   plugins: { id: string; name: string; version: string; kind: string }[]
+  update: UpdateInfo
+}
+
+/** updating from the dashboard (installs made with install.sh) */
+export interface UpdateInfo {
+  kind: 'script' | 'docker' | 'manual'
+  running: boolean
+  status: {
+    state: 'running' | 'done' | 'failed' | 'rolledback'
+    from: string
+    to: string
+    step: string
+    message?: string
+    started: string
+    finished?: string
+    backup?: string
+  } | null
 }
 
 export interface WidgetResult {

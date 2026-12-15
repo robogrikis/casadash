@@ -1,0 +1,40 @@
+[Unit]
+Description=CasaDash update (runs when the dashboard asks for one)
+Documentation=https://github.com/robogrikis/casadash
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=CASADASH_ADDR=:3000
+Environment=CASADASH_DATA=/var/lib/casadash
+EnvironmentFile=-/etc/casadash/casadash.env
+ExecStart=/usr/local/bin/casadash update-run
+TimeoutStartSec=15min
+
+# Runs as root, because the CasaDash service itself is sandboxed and can't
+# replace its own binary or restart itself. It acts only on a request file
+# the dashboard writes, installs only a release newer than the one
+# installed, downloaded from the official GitHub release and checked
+# against its SHA256SUMS, and puts the old version back if the new one
+# doesn't start. It may write only the binary, the dashboard's data (to
+# back up and restore the database) and its own status folder.
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /var/lib/casadash /var/lib/casadash-update
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0022

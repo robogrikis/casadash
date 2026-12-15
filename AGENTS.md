@@ -19,11 +19,12 @@ A homelab dashboard configured entirely from the browser. One Go binary with an 
 | `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates), the WebAssembly sandbox for code plugins (`wasm.go`) |
 | `plugins/` | copies of the Light plugins that shipped inside CasaDash up to 0.7, embedded only to upgrade old installs and for the fresh-install RSS widget. The plugins themselves live in casadash-plugins |
 | `docs/plugins.md` | plugin design and manifest spec; `docs/plugin-review.md`: how users check a plugin; `docs/mcp.md`: connecting AI assistants |
+| `internal/updater` | `casadash update-run`: the root updater that installs a newer release when the dashboard asks |
 | `internal/diag` | diagnostics report helpers: recent log lines, redaction of addresses and secrets |
 | `internal/health`, `hoststats`, `importer` | health pings, `/proc` stats, homepage YAML import |
 | `internal/webui/dist` | built UI, embedded (only `.gitkeep` is committed) |
 | `web/` | Svelte 5 (runes) + Vite + TypeScript |
-| `contrib/` | `install.sh`, `proxmox-lxc.sh`, systemd unit, agent compose |
+| `contrib/` | `install.sh`, `proxmox-lxc.sh`, systemd units (dashboard, updater and its path unit), agent compose |
 
 ## Build and check
 
@@ -34,7 +35,9 @@ cd web && npm ci && npm run check && npm run build && cd ..
 gofmt -l cmd internal          # must print nothing
 go vet ./... && go test ./...
 bash -n contrib/install.sh && bash -n contrib/proxmox-lxc.sh
-bash contrib/install.sh --print-unit | diff - contrib/casadash.service   # keep these two in sync
+bash contrib/install.sh --print-unit | diff - contrib/casadash.service   # keep these in sync
+bash contrib/install.sh --print-update-unit | diff - contrib/casadash-update.service
+bash contrib/install.sh --print-update-path | diff - contrib/casadash-update.path
 ```
 
 For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and check it in a browser. Say what you could not test, for example scripts that need a real Proxmox host.
@@ -72,6 +75,7 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 - Light plugin actions send only their declared `request`, built from settings (never fetched data), to allowed hosts. Widget actions are rate-limited per widget (`actionsPerMinute`); keep the limit and its test.
 - The Docker agent allows exactly: `GET /_ping`, `GET /containers/json`, `POST /containers/{id}/start|stop|restart`. Don't widen it casually: anything that can create, exec, mount or delete is root on the host. Any change needs tests proving that denied calls never reach Docker.
 - The systemd units are sandboxed. Don't loosen them without a reason written in a comment.
+- Updating from the dashboard (`internal/updater`, `internal/api/update.go`): the sandboxed service only writes a request file into its data folder; `casadash-update.path` starts the root `casadash-update.service`, which runs `casadash update-run`. Keep it that way: never give the main service a way to run anything as root. The updater accepts only a version newer than the installed one, downloads only from the official release and checks it against `SHA256SUMS`, reads the request without following links, backs up the database and keeps the old binary before replacing it, and rolls back by itself if the new version doesn't answer. Keep `TestUpdate` and `TestUpdateAPI` passing.
 - Scripts that run as root must stay readable, show what they will do, and ask before destructive steps.
 
 **Code**

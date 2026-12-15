@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/robogrikis/casadash/internal/health"
 	"github.com/robogrikis/casadash/internal/hoststats"
 	"github.com/robogrikis/casadash/internal/store"
+	"github.com/robogrikis/casadash/internal/updater"
 	"github.com/robogrikis/casadash/internal/webui"
 )
 
@@ -42,6 +44,15 @@ func main() {
 		switch os.Args[1] {
 		case "agent":
 			runAgent(os.Args[2:])
+			return
+		case "update-run":
+			// started by casadash-update.service (root) when the dashboard
+			// asks for an update; see internal/updater
+			c := updater.Config{DataDir: env("CASADASH_DATA", "/var/lib/casadash"), Arch: runtime.GOARCH,
+				HealthURL: updater.HealthURLFor(env("CASADASH_ADDR", ":3000"))}
+			if err := updater.Run(context.Background(), c); err != nil {
+				os.Exit(1)
+			}
 			return
 		case "token":
 			b := make([]byte, 24)
@@ -109,7 +120,7 @@ func main() {
 	srv, err := api.New(api.Options{
 		Store: st, Pinger: pinger, Host: hoststats.New(*procPath, *diskPath),
 		DataDir: *dataDir, Web: webui.FS(), SecureCookie: *secure, Version: version, Logs: logs,
-		Starter: true,
+		Starter: true, UpdaterDir: env("CASADASH_UPDATER_DIR", "/var/lib/casadash-update"),
 	})
 	if err != nil {
 		slog.Error("init", "err", err)

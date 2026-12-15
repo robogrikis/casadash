@@ -227,6 +227,9 @@ func newNotifier() *notifier {
 func (s *Server) notify(ctx context.Context, n store.Notification) {
 	ns := s.loadSettings(ctx)
 	src := ns.Notify.source(n.Source)
+	if n.Source == "update" { // an update the admin started: always in the bell
+		src = NotifySource{On: true, Push: ns.Notify.Releases.Push}
+	}
 	if !src.On {
 		return
 	}
@@ -321,6 +324,7 @@ func (s *Server) push(ctx context.Context, d NotifyDest, n store.Notification) e
 // RunNotifier watches health checks, tokens, detected apps and (if on)
 // releases. main starts it; tests call notifyRound.
 func (s *Server) RunNotifier(ctx context.Context) {
+	s.noticeUpdate(ctx) // the result of an update that restarted CasaDash
 	t := time.NewTicker(notifyEvery)
 	defer t.Stop()
 	for {

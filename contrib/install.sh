@@ -21,6 +21,9 @@ REPO="${CASADASH_REPO:-robogrikis/casadash}"
 ROOT="${CASADASH_TEST_ROOT:-}"
 BIN="$ROOT/usr/local/bin/casadash"
 UNIT="$ROOT/etc/systemd/system/casadash.service"
+UPD_UNIT="$ROOT/etc/systemd/system/casadash-update.service"
+UPD_PATH="$ROOT/etc/systemd/system/casadash-update.path"
+UPD_DIR="$ROOT/var/lib/casadash-update"
 ETC="$ROOT/etc/casadash"
 DATA="$ROOT/var/lib/casadash"
 USER_NAME=casadash
@@ -142,6 +145,66 @@ WantedBy=multi-user.target
 UNIT
 }
 
+update_unit_file() {
+	cat <<'UNIT'
+[Unit]
+Description=CasaDash update (runs when the dashboard asks for one)
+Documentation=https://github.com/robogrikis/casadash
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=CASADASH_ADDR=:3000
+Environment=CASADASH_DATA=/var/lib/casadash
+EnvironmentFile=-/etc/casadash/casadash.env
+ExecStart=/usr/local/bin/casadash update-run
+TimeoutStartSec=15min
+
+# Runs as root, because the CasaDash service itself is sandboxed and can't
+# replace its own binary or restart itself. It acts only on a request file
+# the dashboard writes, installs only a release newer than the one
+# installed, downloaded from the official GitHub release and checked
+# against its SHA256SUMS, and puts the old version back if the new one
+# doesn't start. It may write only the binary, the dashboard's data (to
+# back up and restore the database) and its own status folder.
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /var/lib/casadash /var/lib/casadash-update
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0022
+UNIT
+}
+
+update_path_file() {
+	cat <<'UNIT'
+[Unit]
+Description=Start a CasaDash update when the dashboard asks for one
+Documentation=https://github.com/robogrikis/casadash
+
+[Path]
+PathExists=/var/lib/casadash/update-request
+Unit=casadash-update.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
 usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
@@ -155,6 +218,8 @@ while [ $# -gt 0 ]; do
 	--agent) AGENT=1; shift ;;
 	--print-unit) unit_file; exit 0 ;;
 	--print-agent-unit) agent_unit_file; exit 0 ;;
+	--print-update-unit) update_unit_file; exit 0 ;;
+	--print-update-path) update_path_file; exit 0 ;;
 	-h | --help) usage 0 ;;
 	*) warn "unknown option: $1"; usage 1 ;;
 	esac
@@ -179,13 +244,14 @@ if [ "$UNINSTALL" -eq 1 ] && [ "$AGENT" -eq 1 ]; then
 fi
 if [ "$UNINSTALL" -eq 1 ]; then
 	log "Stopping and removing CasaDash"
+	systemctl_ disable --now casadash-update.path 2>/dev/null || true
 	systemctl_ disable --now casadash.service 2>/dev/null || true
-	rm -f "$UNIT"
+	rm -f "$UNIT" "$UPD_UNIT" "$UPD_PATH" "$UPD_DIR/enabled"
 	[ -f "$AGENT_UNIT" ] || rm -f "$BIN" # keep the binary if the agent is installed too
 	systemctl_ daemon-reload || true
 	if [ "$PURGE" -eq 1 ]; then
-		log "Purging data and config ($DATA, $ETC)"
-		rm -rf "$DATA" "$ETC"
+		log "Purging data, config and update backups ($DATA, $ETC, $UPD_DIR)"
+		rm -rf "$DATA" "$ETC" "$UPD_DIR"
 		testing || userdel "$USER_NAME" 2>/dev/null || true
 	else
 		log "Kept data in $DATA (use --purge to delete it)"
@@ -367,6 +433,22 @@ if ! cmp -s "$UNIT.new" "$UNIT" 2>/dev/null; then
 else
 	rm -f "$UNIT.new"
 fi
+
+# updating from the dashboard: a root unit, started through a path unit
+# when the (sandboxed) dashboard writes an update request
+mkdir -p "$UPD_DIR"
+chmod 0755 "$UPD_DIR" # root-owned: status readable by the dashboard, backups inside are 0700
+update_unit_file >"$UPD_UNIT.new"
+update_path_file >"$UPD_PATH.new"
+if ! cmp -s "$UPD_UNIT.new" "$UPD_UNIT" 2>/dev/null || ! cmp -s "$UPD_PATH.new" "$UPD_PATH" 2>/dev/null; then
+	mv -f "$UPD_UNIT.new" "$UPD_UNIT"
+	mv -f "$UPD_PATH.new" "$UPD_PATH"
+	systemctl_ daemon-reload
+else
+	rm -f "$UPD_UNIT.new" "$UPD_PATH.new"
+fi
+touch "$UPD_DIR/enabled"
+systemctl_ enable --quiet --now casadash-update.path
 
 if [ "$CHANGED" -eq 1 ]; then
 	systemctl_ enable --quiet casadash.service

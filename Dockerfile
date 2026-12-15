@@ -29,7 +29,7 @@ COPY LICENSE /LICENSE
 LABEL org.opencontainers.image.title="CasaDash" \
       org.opencontainers.image.source="https://github.com/robogrikis/casadash" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
-ENV CASADASH_ADDR=:3000 CASADASH_DATA=/data
+ENV CASADASH_ADDR=:3000 CASADASH_DATA=/data CASADASH_IN_DOCKER=1
 VOLUME /data
 EXPOSE 3000
 USER nonroot:nonroot

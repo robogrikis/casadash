@@ -18,8 +18,12 @@ jobs:
       - run: npm ci && npm run check && npm run build
         working-directory: web
       - run: go vet ./... && go test ./...
-      - name: install.sh embeds the same unit as contrib/casadash.service
-        run: bash -n contrib/install.sh && bash -n contrib/proxmox-lxc.sh && bash contrib/install.sh --print-unit | diff - contrib/casadash.service
+      - name: install.sh embeds the same units as contrib/
+        run: |
+          bash -n contrib/install.sh && bash -n contrib/proxmox-lxc.sh
+          bash contrib/install.sh --print-unit | diff - contrib/casadash.service
+          bash contrib/install.sh --print-update-unit | diff - contrib/casadash-update.service
+          bash contrib/install.sh --print-update-path | diff - contrib/casadash-update.path
 
   image:
     needs: test

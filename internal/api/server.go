@@ -83,6 +83,7 @@ type Server struct {
 	releaseURL string // GitHub API for the latest release (About page)
 	releases   releaseCache
 	notifier   *notifier
+	updaterDir string
 
 	weatherURL, geoURL string // Open-Meteo (tests point them elsewhere)
 	weather            weatherCache
@@ -109,6 +110,8 @@ type Options struct {
 	// Starter: on a fresh install, add one RSS widget with CasaDash's
 	// release notes (the command sets it; tests leave it off).
 	Starter bool
+	// UpdaterDir: where the root updater keeps its status (internal/updater)
+	UpdaterDir string
 }
 
 func New(o Options) (*Server, error) {
@@ -133,7 +136,7 @@ func New(o Options) (*Server, error) {
 		secure: o.SecureCookie, docker: map[string]*docker.Client{}, catalogs: map[string]*catalogCache{},
 		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
 		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI, iconClient: http.DefaultClient,
-		scanDial: tcpOpen, scanNets: ownNetworks, notifier: newNotifier(),
+		scanDial: tcpOpen, scanNets: ownNetworks, notifier: newNotifier(), updaterDir: o.UpdaterDir,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -227,6 +230,8 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/scan", s.handleScanStart)
 	a("GET /api/actions", s.handleActionList)
 	a("POST /api/actions/{id}/{decision}", s.handleActionDecide)
+	a("GET /api/update", s.handleUpdateStatus)
+	a("POST /api/update", s.handleUpdate)
 	a("GET /api/notifications", s.handleNotifications)
 	a("POST /api/notifications/read", s.handleNotificationsRead)
 	a("DELETE /api/notifications", s.handleNotificationsClear)

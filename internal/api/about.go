@@ -29,6 +29,7 @@ type releaseInfo struct {
 	Version   string    `json:"version"`
 	URL       string    `json:"url"`
 	Published time.Time `json:"published"`
+	Notes     string    `json:"notes,omitempty"` // the release notes, as plain text
 }
 
 type releaseCache struct {
@@ -65,6 +66,7 @@ func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
 		"review":      repoURL + "/blob/main/docs/plugin-review.md",
 		"credits":     repoURL + "/blob/main/CREDITS.md",
 		"license":     "AGPL-3.0-or-later",
+		"update":      s.updateInfo(),
 	}
 	ps := s.loadPlugins(ctx)
 	plugs := []aboutPlugin{}
@@ -115,6 +117,7 @@ func fetchLatestRelease(ctx context.Context, api string) (*releaseInfo, error) {
 		Tag       string    `json:"tag_name"`
 		URL       string    `json:"html_url"`
 		Published time.Time `json:"published_at"`
+		Body      string    `json:"body"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil || doc.Tag == "" {
 		return nil, fmt.Errorf("unexpected answer from GitHub")
@@ -122,7 +125,7 @@ func fetchLatestRelease(ctx context.Context, api string) (*releaseInfo, error) {
 	if !strings.HasPrefix(doc.URL, repoURL+"/") {
 		doc.URL = repoURL + "/releases"
 	}
-	return &releaseInfo{Version: doc.Tag, URL: doc.URL, Published: doc.Published}, nil
+	return &releaseInfo{Version: doc.Tag, URL: doc.URL, Published: doc.Published, Notes: clip(doc.Body, 20000)}, nil
 }
 
 // newerVersion reports whether release a (e.g. "v0.7.0") is newer than the

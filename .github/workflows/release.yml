@@ -33,7 +33,7 @@ jobs:
               -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" \
               -o dist/casadash-linux-$arch ./cmd/casadash
           done
-          cp contrib/install.sh contrib/proxmox-lxc.sh contrib/casadash.service dist/
+          cp contrib/install.sh contrib/proxmox-lxc.sh contrib/casadash.service contrib/casadash-update.service contrib/casadash-update.path dist/
           cd dist && sha256sum casadash-linux-* > SHA256SUMS
 
       - name: Publish release

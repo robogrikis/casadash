@@ -1,0 +1,10 @@
+[Unit]
+Description=Start a CasaDash update when the dashboard asks for one
+Documentation=https://github.com/robogrikis/casadash
+
+[Path]
+PathExists=/var/lib/casadash/update-request
+Unit=casadash-update.service
+
+[Install]
+WantedBy=multi-user.target
