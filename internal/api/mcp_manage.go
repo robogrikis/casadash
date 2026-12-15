@@ -1178,9 +1178,10 @@ func (s *Server) mcpListPlugins(ctx context.Context, _ map[string]any) (map[stri
 			builtIn = append(builtIn, map[string]any{"id": p.Manifest.ID, "name": p.Manifest.Name, "version": p.Manifest.Version, "description": p.Manifest.Description})
 		}
 	}
-	m := linksManifest // part of CasaDash: always there, nothing to install
-	installed = append(installed, map[string]any{"id": m.ID, "name": m.Name, "version": m.Version, "description": m.Description,
-		"kind": "built-in", "verified": true, "settings": settingFields(m), "widgets": count[m.ID]})
+	for _, m := range builtinManifests { // part of CasaDash: always there, nothing to install
+		installed = append(installed, map[string]any{"id": m.ID, "name": m.Name, "version": m.Version, "description": m.Description,
+			"kind": "built-in", "verified": true, "settings": settingFields(m), "widgets": count[m.ID]})
+	}
 	return map[string]any{"installed": installed, "builtInNotInstalled": builtIn}, nil
 }
 
@@ -1216,8 +1217,8 @@ func (s *Server) findInstalled(ps pluginState, name string) (*plugins.Manifest, 
 	if name == "" {
 		return nil, errors.New("say which plugin (its id or name; see list_plugins)")
 	}
-	if name == linksID || strings.EqualFold(name, linksManifest.Name) {
-		return linksManifest, nil
+	if m := builtinManifest(name); m != nil {
+		return m, nil
 	}
 	for _, ip := range ps.Installed {
 		if p := s.pkg(ip); p != nil && (ip.ID == name || strings.EqualFold(p.Manifest.Name, name)) {
@@ -1319,8 +1320,8 @@ func (s *Server) planUninstallPlugin(ctx context.Context, args map[string]any) (
 	ps := s.loadPlugins(ctx)
 	want := argString(args, "plugin")
 	id, name := "", want
-	if want == linksID || strings.EqualFold(want, linksManifest.Name) {
-		return nil, errors.New("the Links widget is part of CasaDash: remove its widgets with remove_widget instead")
+	if m := builtinManifest(want); m != nil {
+		return nil, fmt.Errorf("the %s widget is part of CasaDash: remove its widgets with remove_widget instead", m.Name)
 	}
 	if m, err := s.findInstalled(ps, want); err == nil {
 		id, name = m.ID, m.Name

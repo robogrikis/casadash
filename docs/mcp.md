@@ -101,7 +101,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo. With `page`, only that page's own look (plus whether the weather, search bar and host stats show there); `reset` puts settings of that page back to the default. |
 | `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
 | `install_plugin`, `uninstall_plugin` | Install a plugin built into CasaDash or from the official catalog, or uninstall one with its widgets. **Always waits for your approval**, even for a token that may change things without asking. |
-| `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. The built-in **Links** widget (plugin `links`, always there) takes `{"links": [{"name", "url", "icon"}]}`, http(s) addresses only. |
+| `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. CasaDash's own widgets are always there: **Links** (plugin `links`, settings `{"links": [{"name", "url", "icon"}]}`, http(s) only), **Notes** (`notes`, `{"text": "Markdown"}`) and **Embed** (`embed`, `{"url", "height", "scripts"}`). |
 | `undo_change` | Undo a change from the history (with `withLater`, also later changes to the same things). |
 | `action_status` | Check what happened to a request. |
 

@@ -162,7 +162,7 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 		red.Address(st.Pulse.URL)
 		red.Secret(st.Pulse.Token)
 	}
-	for _, a := range linkAddresses(s.loadPlugins(ctx)) {
+	for _, a := range widgetAddresses(s.loadPlugins(ctx)) {
 		red.Address(a)
 	}
 	red.Address(st.Appearance.Wallpaper)

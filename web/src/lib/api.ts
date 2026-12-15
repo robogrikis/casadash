@@ -265,7 +265,7 @@ export const api = {
 export interface PluginField {
   key: string
   label: string
-  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret' | 'links'
+  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret' | 'links' | 'note'
   required?: boolean
   default?: unknown
   help?: string
@@ -411,7 +411,7 @@ export interface UpdateInfo {
 }
 
 export interface WidgetResult {
-  type: 'list' | 'stats' | 'auto' | 'links'
+  type: 'list' | 'stats' | 'auto' | 'links' | 'notes' | 'embed'
   title?: string
   link?: string
   items?: { title: string; link?: string; meta?: string; icon?: string }[]

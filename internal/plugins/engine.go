@@ -155,8 +155,8 @@ func NewEngine(userAgent string) *Engine {
 // per widget happens at a time: while it runs, others get the previous
 // result, or wait for it if there is none.
 func (e *Engine) Get(ctx context.Context, cacheKey string, m *Manifest, settings map[string]any) *Result {
-	if m.Widget != nil && m.Widget.Type == "links" { // the built-in Links widget: nothing to fetch
-		res := LinksResult(settings)
+	if m.Widget != nil && BuiltinType(m.Widget.Type) { // CasaDash's own widgets: nothing to fetch
+		res := BuiltinResult(m.Widget.Type, settings)
 		res.Fetched = e.Now()
 		return res
 	}
@@ -285,8 +285,8 @@ func settingsHash(m *Manifest, s map[string]any) string {
 
 // Run fetches and renders once, without caching.
 func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
-	if m.Widget != nil && m.Widget.Type == "links" {
-		res := LinksResult(settings)
+	if m.Widget != nil && BuiltinType(m.Widget.Type) {
+		res := BuiltinResult(m.Widget.Type, settings)
 		res.Fetched = e.Now()
 		return res, nil
 	}

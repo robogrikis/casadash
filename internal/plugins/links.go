@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -82,4 +83,37 @@ func clipText(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// MaxNote is the longest text a Notes widget holds.
+const MaxNote = 20000
+
+// BuiltinType: widget types of CasaDash's own widgets (links, notes,
+// embed). They fetch nothing: what they show comes from their settings.
+func BuiltinType(t string) bool { return t == "links" || t == "notes" || t == "embed" }
+
+// BuiltinResult: what a built-in widget shows.
+func BuiltinResult(typ string, settings map[string]any) *Result {
+	switch typ {
+	case "notes":
+		text, _ := settings["text"].(string)
+		b, _ := json.Marshal(map[string]any{"text": text})
+		return &Result{Type: "notes", Data: b}
+	case "embed":
+		u, _ := settings["url"].(string)
+		if !isWebURL(u) {
+			u = ""
+		}
+		h, _ := toFloat(settings["height"])
+		if h < 80 || h > 1500 {
+			h = 320
+		}
+		scripts, ok := settings["scripts"].(bool)
+		if !ok {
+			scripts = true
+		}
+		b, _ := json.Marshal(map[string]any{"height": int(h), "scripts": scripts})
+		return &Result{Type: "embed", Link: u, Data: b}
+	}
+	return LinksResult(settings)
 }

@@ -157,8 +157,8 @@ func (m *Manifest) Validate() error {
 	if !versionRe.MatchString(m.Version) {
 		bad("version must look like 1.2.3")
 	}
-	if m.ID == "links" {
-		bad("id links is taken by CasaDash's own Links widget")
+	if m.ID == "links" || m.ID == "notes" || m.ID == "embed" {
+		bad("id %s is taken by one of CasaDash's own widgets", m.ID)
 	}
 	if len(m.Description) > 300 {
 		bad("description is too long (max 300)")
@@ -384,6 +384,17 @@ func (m *Manifest) CleanSettings(in map[string]any) (map[string]any, error) {
 				continue
 			}
 			out[f.Key] = l
+		case "note": // the built-in Notes widget: plain text (Markdown)
+			s, isText := v.(string)
+			if !isText {
+				errs = append(errs, f.Label+" must be text")
+				continue
+			}
+			if len(s) > MaxNote {
+				errs = append(errs, fmt.Sprintf("%s is too long (at most %d characters)", f.Label, MaxNote))
+				continue
+			}
+			out[f.Key] = strings.ReplaceAll(s, "\r\n", "\n")
 		default:
 			s := strings.TrimSpace(fmt.Sprint(v))
 			if len(s) > 2000 {

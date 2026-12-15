@@ -10,6 +10,8 @@ class Store {
   showPage = $state(0)
   /** the look of the page being shown: its own settings on top of the default */
   look = $state<Appearance | null>(null)
+  /** counts widget saves: widgets reload their data when it changes */
+  widgetRev = $state(0)
   error = $state('')
   toasts = $state<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 

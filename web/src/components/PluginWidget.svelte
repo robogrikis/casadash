@@ -10,6 +10,7 @@
   import { store } from '../lib/store.svelte'
   import { every, friendlyError, level } from '../lib/util'
   import AppIcon from './AppIcon.svelte'
+  import { markdown } from '../lib/markdown'
 
   let { w }: { w: WidgetSummary } = $props()
   let res = $state<WidgetResult | null>(null)
@@ -103,6 +104,14 @@
     tick()
   }
 
+  // a widget was saved: reload (skips the first run; onMount loads)
+  let seenRev = store.widgetRev
+  $effect(() => {
+    if (store.widgetRev !== seenRev) {
+      seenRev = store.widgetRev
+      tick()
+    }
+  })
   onMount(() => {
     tick()
     const stop = every(tick, 30_000)
@@ -130,6 +139,31 @@
 
   let title = $derived(w.title || res?.title || w.name || w.plugin)
   let problem = $derived(err || res?.error || '')
+  // Notes and Embed (CasaDash's own widgets): what they show is in data
+  let note = $derived(res?.type === 'notes' ? String((res.data as { text?: string })?.text ?? '') : '')
+  let embed = $derived.by(() => {
+    if (res?.type !== 'embed' || !res.link) return null
+    const d = (res.data ?? {}) as { height?: number; scripts?: boolean }
+    let u: URL
+    try {
+      u = new URL(res.link)
+    } catch {
+      return null
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    // never this dashboard itself: scripts with its own origin would leave the sandbox
+    if (u.origin === location.origin) return { src: '', height: 0, sandbox: '', self: true }
+    return {
+      src: u.href,
+      height: d.height ?? 320,
+      // scripts and its own logins (same-origin is the embedded site's origin, never CasaDash's);
+      // never allow-top-navigation: it can't take over the dashboard
+      // scripts off: same-origin alone is harmless (no script can use it) and lets the page load its own images
+      sandbox: d.scripts === false ? 'allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox',
+      self: false,
+    }
+  })
+
 </script>
 
 <section class="glass widget plugin">
@@ -181,7 +215,32 @@
         {/each}
       </div>
     {/if}
-    {#if res.type === 'links'}
+    {#if res.type === 'notes'}
+      {#if note.trim()}
+        <div class="note">{@html markdown(note)}</div>
+      {:else}
+        <p class="muted small">Nothing written yet.</p>
+      {/if}
+    {:else if res.type === 'embed'}
+      {#if !embed}
+        <p class="muted small">No address set.</p>
+      {:else if embed.self}
+        <p class="muted small">This widget can't show CasaDash itself.</p>
+      {:else}
+        {#key embed.src + embed.sandbox}
+          <iframe
+            class="embed"
+            src={embed.src}
+            sandbox={embed.sandbox}
+            referrerpolicy="no-referrer"
+            loading="lazy"
+            allow=""
+            title={title}
+            style="--h: {embed.height}px"
+          ></iframe>
+        {/key}
+      {/if}
+    {:else if res.type === 'links'}
       {#if !res.items?.length}<p class="muted small">No links yet.</p>{/if}
       <ul class="links">
         {#each res.items ?? [] as it, i (i)}
@@ -301,6 +360,47 @@
   }
   li a:hover {
     color: var(--accent);
+  }
+  /* Notes: Markdown, escaped first (lib/markdown.ts) */
+  .note {
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .note :global(p),
+  .note :global(ul),
+  .note :global(ol) {
+    margin: 0 0 6px;
+  }
+  .note :global(ul),
+  .note :global(ol) {
+    padding-left: 18px;
+  }
+  .note :global(h1),
+  .note :global(h2),
+  .note :global(h3),
+  .note :global(h4) {
+    font-size: 14px;
+    margin: 8px 0 4px;
+  }
+  .note :global(code) {
+    font-size: 12px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--input);
+  }
+  /* Embed: the page's own height in the side column; in a group it fills the cell */
+  .embed {
+    display: block;
+    width: 100%;
+    height: var(--h);
+    border: 0;
+    border-radius: 10px;
+    background: var(--input);
+  }
+  :global(.gw) .embed {
+    height: 100%;
+    min-height: 60px;
   }
   /* Links: one compact row per link */
   ul.links li {

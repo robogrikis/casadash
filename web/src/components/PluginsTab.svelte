@@ -225,7 +225,10 @@
       () => (e.id ? api.put(`/api/plugins/widgets/${e.id}`, body()) : api.post('/api/plugins/widgets', body())),
       e.id ? 'Widget saved' : 'Widget added to the sidebar',
     )
-    if (r) edit = null
+    if (r) {
+      edit = null
+      store.widgetRev++ // show the new settings now, not at the next refresh
+    }
   }
   const toggle = (w: PluginWidget) => act(() => api.put(`/api/plugins/widgets/${w.id}`, { title: w.title, enabled: !w.enabled }))
   function removeWidget(w: PluginWidget) {
@@ -254,6 +257,12 @@
   {#each m.settings ?? [] as f (f.key)}
     {#if f.type === 'bool'}
       <label class="check"><input type="checkbox" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
+    {:else if f.type === 'note'}
+      <label class="field">
+        <span>{f.label}</span>
+        <textarea rows="10" maxlength="20000" bind:value={edit.values[f.key]} placeholder="- Renew the domain in March&#10;- **Backup** the NAS"></textarea>
+        {#if f.help}<small>{f.help}</small>{/if}
+      </label>
     {:else if f.type === 'links'}
       <div class="field">
         <span>{f.label}</span>
@@ -342,7 +351,11 @@
         {#each widgetsOf(m.id) as w (w.id)}
           <div class="wrow">
             <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
-            <span class="wt">{w.title || m.name} <span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span></span>
+            <span class="wt"
+              >{w.title || m.name}
+              {#if m.id === 'links'}<span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span>{/if}
+              {#if m.id === 'embed'}<span class="muted small">· {w.settings.url}</span>{/if}</span
+            >
             {#if w.private}<span class="muted" title="Only you (logged in) see this widget"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
             <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
