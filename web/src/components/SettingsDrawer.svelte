@@ -541,7 +541,7 @@
       </label>
       <p class="muted small">At most the last 500 changes. Restore points are kept 30 days. Click <strong>Save</strong> after changing this.</p>
     {:else if tab === 'notify'}
-      <NotifyTab bind:n={s.notify} />
+      <NotifyTab bind:n={s.notify} timeFormat={s.appearance.timeFormat} />
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>

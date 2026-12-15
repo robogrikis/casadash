@@ -108,3 +108,18 @@ export function timeZones(): string[] {
     return ['UTC', 'Europe/London', 'Europe/Berlin', 'Europe/Helsinki', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo']
   }
 }
+
+/** "22:30" shown in the dashboard's time format: "22:30" or "10:30 PM" */
+export function clockLabel(hhmm: string, timeFormat?: string): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  const d = new Date(Date.UTC(2000, 0, 1, h || 0, m || 0))
+  return formatTime(d, { timeZone: 'UTC', timeFormat })
+}
+
+/** every half hour of the day, plus extra (a stored value off the grid) */
+export function halfHours(extra: string[] = []): string[] {
+  const out: string[] = []
+  for (let i = 0; i < 48; i++) out.push(`${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
+  for (const e of extra) if (/^\d\d:\d\d$/.test(e) && !out.includes(e)) out.push(e)
+  return out.sort()
+}

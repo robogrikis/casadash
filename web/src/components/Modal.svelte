@@ -86,6 +86,9 @@
     flex: 1;
     padding: 6px 22px 18px;
     overflow-y: auto;
+    /* never sideways: long names wrap, wide lists scroll in their own box */
+    overflow-x: hidden;
+    overflow-wrap: anywhere;
   }
   footer {
     display: flex;

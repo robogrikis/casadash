@@ -4,9 +4,12 @@
   // masked; leaving the mask keeps the stored value.
   import { api, ApiError, type NotifyDest, type NotifySettings } from '../lib/api'
   import { store } from '../lib/store.svelte'
+  import { clockLabel, halfHours } from '../lib/time'
   import Icon from './Icon.svelte'
 
-  let { n = $bindable() }: { n: NotifySettings } = $props()
+  // timeFormat: Appearance → time format, so quiet hours read like the clock
+  let { n = $bindable(), timeFormat = '' }: { n: NotifySettings; timeFormat?: string } = $props()
+  let times = $derived(halfHours([n.quiet.from, n.quiet.to]))
 
   type Src = 'health' | 'actions' | 'ai' | 'detected' | 'tokens' | 'releases'
   const sources: [Src, string, string][] = [
@@ -18,14 +21,12 @@
     ['releases', 'New CasaDash and plugin versions', 'CasaDash then asks GitHub every 12 hours on its own. Off unless you turn it on.'],
   ]
 
-  let groups = $derived(
-    (store.state?.groups ?? []).map((g) => ({
-      id: g.id,
-      name: g.name,
-      page: store.state?.pages.find((p) => p.id === g.pageId)?.name ?? '',
-    })),
+  // groups by page, in the dashboard's order
+  let pages = $derived(
+    (store.state?.pages ?? [])
+      .map((p) => ({ id: p.id, name: p.name, groups: (store.state?.groups ?? []).filter((g) => g.pageId === p.id) }))
+      .filter((p) => p.groups.length),
   )
-  let multiPage = $derived((store.state?.pages.length ?? 0) > 1)
   function skip(id: number, on: boolean) {
     n.healthSkip = on ? [...n.healthSkip, id] : n.healthSkip.filter((x) => x !== id)
   }
@@ -70,15 +71,18 @@
   </tbody>
 </table>
 
-{#if n.health.on && groups.length}
+{#if n.health.on && pages.length}
   <h4>Apps that are down</h4>
   <p class="muted small">Untick a group to stop notifications about its apps (for example a console that is often off). Only apps with a health check are watched.</p>
   <div class="groups">
-    {#each groups as g (g.id)}
-      <label class="check">
-        <input type="checkbox" checked={!n.healthSkip.includes(g.id)} onchange={(e) => skip(g.id, !(e.target as HTMLInputElement).checked)} />
-        {g.name}{#if multiPage}<span class="muted"> · {g.page}</span>{/if}
-      </label>
+    {#each pages as p (p.id)}
+      {#if pages.length > 1}<div class="page muted small">{p.name}</div>{/if}
+      {#each p.groups as g (g.id)}
+        <label class="check group" title={g.name}>
+          <input type="checkbox" checked={!n.healthSkip.includes(g.id)} onchange={(e) => skip(g.id, !(e.target as HTMLInputElement).checked)} />
+          <span class="name">{g.name}</span>
+        </label>
+      {/each}
     {/each}
   </div>
 {/if}
@@ -130,9 +134,13 @@
 <h4>Quiet hours</h4>
 <label class="check"><input type="checkbox" bind:checked={n.quiet.on} /> Don't push between</label>
 <div class="row">
-  <input type="time" bind:value={n.quiet.from} disabled={!n.quiet.on} aria-label="Quiet from" />
+  <select bind:value={n.quiet.from} disabled={!n.quiet.on} aria-label="Quiet from">
+    {#each times as t (t)}<option value={t}>{clockLabel(t, timeFormat)}</option>{/each}
+  </select>
   <span>and</span>
-  <input type="time" bind:value={n.quiet.to} disabled={!n.quiet.on} aria-label="Quiet until" />
+  <select bind:value={n.quiet.to} disabled={!n.quiet.on} aria-label="Quiet until">
+    {#each times as t (t)}<option value={t}>{clockLabel(t, timeFormat)}</option>{/each}
+  </select>
 </div>
 <p class="muted small">In the dashboard's time zone. The bell still collects everything. Click <strong>Save</strong> after changing anything here.</p>
 
@@ -160,10 +168,37 @@
   .sources td + td {
     text-align: center;
   }
+  /* one group per line; long names wrap, even without spaces, and
+     anything still too wide scrolls inside the list, not the drawer */
   .groups {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 2px 12px;
+    display: flex;
+    flex-direction: column;
+    max-height: 260px;
+    overflow: auto;
+    padding: 4px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--glass-border);
+  }
+  .page {
+    margin: 8px 0 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .page:first-child {
+    margin-top: 2px;
+  }
+  .group {
+    align-items: flex-start;
+    margin-bottom: 6px;
+    min-width: 0;
+  }
+  .group input {
+    flex: none;
+    margin-top: 1px;
+  }
+  .name {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .dest {
     display: flex;
@@ -189,10 +224,10 @@
   .dest {
     min-width: 0;
   }
-  input[type='time'] {
+  .row select {
     width: auto;
   }
-  :global(.muted) :global(svg) {
+  p.muted :global(svg) {
     width: 14px;
     height: 14px;
     vertical-align: -2px;
