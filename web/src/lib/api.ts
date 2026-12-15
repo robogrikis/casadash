@@ -17,6 +17,8 @@ export interface Tile {
   private?: boolean
   /** hidden from the normal view while its health check says it is down */
   hideDown?: boolean
+  /** custom CSS, checked by the server; "&" stands for the tile */
+  css?: string
 }
 
 /** A dashboard page; the first one is the home page. */
@@ -69,6 +71,8 @@ export interface Appearance {
   accent: string
   theme: 'dark' | 'light'
   tileSize: 's' | 'm' | 'l'
+  /** custom CSS for every app tile (themes carry it) */
+  tileCss?: string
   descriptions: boolean
   clock: boolean
   greeting: string

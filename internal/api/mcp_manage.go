@@ -166,7 +166,9 @@ func init() {
 				"greeting":     strProp("The greeting text; empty for Good morning / afternoon / evening."),
 				"brand":        boolProp("Show the logo and title at the top left."),
 				"logo":         strProp("The logo: an icon name (see find_icon), an image address or /uploads/...; empty for CasaDash's."),
-				"page":         strProp("Only this page (name or id): it gets its own value for these settings."),
+				"tileCss": strProp("Without page only: custom CSS for every app tile, e.g. \"border-radius: 6px; background: #1d2b3a\" or " +
+					"\"&:hover { transform: scale(1.04) }\". Selectors: " + TileSelectors + ". No url(), @-rules or position. Empty removes it."),
+				"page": strProp("Only this page (name or id): it gets its own value for these settings."),
 				"reset": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"description": "With page: settings that go back to the default, e.g. [\"wallpaper\", \"theme\"], or [\"all\"]."},
 				"weather":   boolProp("With page: show the weather on that page (when it's on in the settings)."),
@@ -932,6 +934,14 @@ func (s *Server) applyAppearance(st *Settings, args map[string]any) ([]string, e
 		ap.Logo = v
 		ch = append(ch, fmt.Sprintf("logo %q", v))
 	}
+	if _, ok := args["tileCss"]; ok {
+		c, err := cleanTileCSS(clip(argString(args, "tileCss"), MaxTileCSS+1))
+		if err != nil {
+			return nil, fmt.Errorf("tileCss: %w", err)
+		}
+		ap.TileCSS = c
+		ch = append(ch, "tile style")
+	}
 	return ch, nil
 }
 
@@ -952,7 +962,7 @@ func (s *Server) saveAppearance(ctx context.Context, args map[string]any) (map[s
 func appearanceInfo(st Settings) map[string]any {
 	ap := st.Appearance
 	return map[string]any{
-		"title": st.Title, "theme": ap.Theme, "accent": ap.Accent, "wallpaper": ap.Wallpaper, "blur": ap.Blur, "dim": ap.Dim,
+		"title": st.Title, "theme": ap.Theme, "accent": ap.Accent, "wallpaper": ap.Wallpaper, "blur": ap.Blur, "dim": ap.Dim, "tileCss": ap.TileCSS,
 		"tileSize": ap.TileSize, "descriptions": ap.Descriptions, "clock": ap.Clock, "showGreeting": ap.ShowGreeting,
 		"greeting": ap.Greeting, "brand": ap.Brand, "logo": ap.Logo,
 	}
@@ -976,6 +986,9 @@ func (s *Server) mcpGetAppearance(ctx context.Context, _ map[string]any) (map[st
 
 func (s *Server) planSetAppearance(ctx context.Context, args map[string]any) (*actionPlan, error) {
 	if argString(args, "page") != "" {
+		if _, ok := args["tileCss"]; ok {
+			return nil, errors.New("tileCss is the same on every page: leave out page")
+		}
 		return s.planPageLook(ctx, args)
 	}
 	for _, k := range append([]string{"reset"}, pageShownArgs...) {

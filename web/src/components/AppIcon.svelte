@@ -25,11 +25,11 @@
 </script>
 
 {#if src && !failed}
-  <span class="wrap" class:glyph={isGlyph(icon)} style="--s:{size}px">
+  <span class="wrap appicon" class:glyph={isGlyph(icon)} style="--s:{size}px">
     <img {src} alt="" loading="lazy" {onerror} draggable="false" />
   </span>
 {:else}
-  <span class="letter" style="--s:{size}px; background:{hue(name)}">{initials(name)}</span>
+  <span class="letter appicon" style="--s:{size}px; background:{hue(name)}">{initials(name)}</span>
 {/if}
 
 <style>

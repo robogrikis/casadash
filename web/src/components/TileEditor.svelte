@@ -26,7 +26,10 @@
     visible: !(tile.private ?? false),
     groupId: tile.groupId ?? groupId ?? groups[0]?.id ?? 0,
     size: tile.size || '1x1',
+    css: tile.css ?? '',
   })
+  // svelte-ignore state_referenced_locally
+  let cssOpen = $state(!!tile.css)
   const sizes = [
     ['1x1', 'Small (1×1)'],
     ['2x1', 'Wide (2×1)'],
@@ -132,6 +135,21 @@
         <input type="url" bind:value={form.statusUrl} placeholder="Defaults to the app URL (use an internal address if the public one is behind auth)" />
       </label>
     {/if}
+    <details class="css" bind:open={cssOpen}>
+      <summary>Custom CSS</summary>
+      <textarea
+        rows="5"
+        spellcheck="false"
+        maxlength="4000"
+        bind:value={form.css}
+        placeholder={'background: linear-gradient(135deg, #1d2b3a, #2c4058);\n&:hover { transform: scale(1.04) }\n& .name { font-weight: 700 }'}
+      ></textarea>
+      <p class="muted small hint">
+        Styles only this tile, outside edit mode. Plain declarations style the tile itself; or use <code>&amp;:hover</code>,
+        <code>&amp;::after</code>, <code>&amp; .appicon</code>, <code>&amp; .name</code>, <code>&amp; .desc</code> or <code>&amp; .status</code>. No
+        <code>url()</code>, <code>@import</code> or <code>position</code>: a tile can't load files or cover the page.
+      </p>
+    </details>
   </form>
   {#snippet footer()}
     <button class="btn" type="button" onclick={onclose}>Cancel</button>
@@ -140,6 +158,16 @@
 </Modal>
 
 <style>
+  .css summary {
+    cursor: pointer;
+    font-size: 13px;
+    margin: 4px 0 6px;
+  }
+  .css textarea {
+    width: 100%;
+    font-family: ui-monospace, monospace;
+    font-size: 12.5px;
+  }
   .two {
     display: grid;
     grid-template-columns: 1fr 1fr;

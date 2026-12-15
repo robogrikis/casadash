@@ -144,6 +144,47 @@
     saving = false
   }
 
+  // themes as files: export the default look, or check and apply one
+  type ThemeCheck = { name: string; description: string; changes: string[]; imageHosts: string[] }
+  let themeFile = $state<unknown>(null)
+  let themeInfo = $state<ThemeCheck | null>(null)
+  let themeWallpaper = $state(true)
+  let themeName = $state('')
+  async function exportTheme() {
+    const t = await store.run(() => api.get<{ name: string }>('/api/theme?name=' + encodeURIComponent(themeName.trim())))
+    if (!t) return
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(t, null, 2) + '\n'], { type: 'application/json' }))
+    a.download = (t.name || 'casadash-theme').replace(/[^\w .-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.casadash-theme.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  }
+  async function pickTheme(e: Event) {
+    const input = e.target as HTMLInputElement
+    const f = input.files?.[0]
+    input.value = ''
+    if (!f) return
+    if (f.size > 64 * 1024) return store.toast('That file is too big for a theme', 'err')
+    try {
+      themeFile = JSON.parse(await f.text())
+    } catch {
+      return store.toast("That file isn't a theme (not JSON)", 'err')
+    }
+    const r = await store.run(() => api.post<ThemeCheck>('/api/theme/check', themeFile))
+    if (r) {
+      themeInfo = r
+      themeWallpaper = r.imageHosts.length === 0
+    }
+  }
+  async function applyTheme() {
+    const r = await store.run(() => api.post<Settings>('/api/theme', { theme: themeFile, wallpaper: themeWallpaper }), `Theme applied: ${themeInfo?.name || 'theme'}`)
+    if (r) {
+      s = r
+      themeInfo = null
+      themeFile = null
+    }
+  }
+
   // weather: find a place by name (the server asks Open-Meteo)
   let placeQ = $state('')
   let places = $state<Place[]>([])
@@ -434,6 +475,42 @@
         For new apps, including detected ones and those added by an AI assistant. Only apps with an online status check; edit mode still shows
         them.
       </p>
+      <label class="field">
+        <span>Tile style (custom CSS for every app tile)</span>
+        <textarea class="mono" rows="4" spellcheck="false" maxlength="4000" bind:value={A.tileCss} placeholder={'border-radius: 6px;\n&:hover { transform: scale(1.03) }'}></textarea>
+      </label>
+      <p class="muted small">
+        Plain declarations style each tile; <code>&amp;:hover</code>, <code>&amp; .appicon</code>, <code>&amp; .name</code>, <code>&amp; .desc</code>,
+        <code>&amp; .status</code> and <code>&amp;::after</code> reach its parts. An app's own CSS (in its editor) comes on top. No <code>url()</code>,
+        <code>@import</code> or <code>position</code>. Not applied in edit mode.
+      </p>
+      <h4>Themes</h4>
+      <p class="muted small">
+        A theme file holds the theme, accent, wallpaper (unless it's from your media library), blur, dim, tile size, descriptions and tile
+        style. Share it, or keep it to switch back later.
+      </p>
+      <div class="row themes">
+        <input type="text" bind:value={themeName} placeholder="Theme name" maxlength="60" />
+        <button class="btn" onclick={exportTheme}><Icon name="download" /> Export</button>
+        <label class="btn"><Icon name="upload" /> Apply a theme file…<input type="file" accept=".json,application/json" hidden onchange={pickTheme} /></label>
+      </div>
+      {#if themeInfo}
+        <div class="glass themecheck">
+          <strong>{themeInfo.name || 'Theme'}</strong>
+          {#if themeInfo.description}<p class="muted small">{themeInfo.description}</p>{/if}
+          <p class="small">Changes: {themeInfo.changes.join(', ')}. It replaces the default look for every page; the history can undo it. Unsaved changes in this tab are dropped.</p>
+          {#if themeInfo.imageHosts.length}
+            <label class="check">
+              <input type="checkbox" bind:checked={themeWallpaper} /> Use its wallpaper, an image from {themeInfo.imageHosts.join(', ')}
+            </label>
+            <p class="muted small">Browsers (visitors' too) would load it straight from that site, which then sees their address.</p>
+          {/if}
+          <div class="row">
+            <button class="btn" onclick={() => (themeInfo = null)}>Cancel</button>
+            <button class="btn primary" onclick={applyTheme}>Apply theme</button>
+          </div>
+        </div>
+      {/if}
       {/if}
       <h4>Clock, date and weather</h4>
       <label class="check"><input type="checkbox" bind:checked={A.clock} /> Show clock and date {@render own('clock')}</label>
@@ -669,6 +746,27 @@
 </Modal>
 
 <style>
+  .mono {
+    font-family: ui-monospace, monospace;
+    font-size: 12.5px;
+    width: 100%;
+  }
+  .themes {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .themes input[type='text'] {
+    flex: 1;
+    min-width: 140px;
+  }
+  .themecheck {
+    padding: 12px 14px;
+    border-radius: 14px;
+    margin: 8px 0;
+  }
+  .themecheck p {
+    margin: 6px 0;
+  }
   .scope {
     margin: 2px 0 6px;
     padding: 8px 10px 2px;

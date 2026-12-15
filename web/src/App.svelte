@@ -50,6 +50,27 @@
   $effect(() => {
     store.look = ap ?? null
   })
+  // Custom tile CSS: the dashboard's tile style (a theme's), then each
+  // tile's own. The server checked it (internal/api/tilecss.go): "&" only
+  // starts a selector, so it becomes the tile's selector here. Only links
+  // (not the edit-mode tiles) carry data-tile, so edit mode is never styled.
+  let tileCss = $derived.by(() => {
+    const st = store.state
+    if (!st) return ''
+    const parts: string[] = []
+    if (ap?.tileCss) parts.push(ap.tileCss.replaceAll('&', 'a.tile[data-tile]'))
+    for (const t of st.groups.flatMap((g) => g.tiles)) if (t.css) parts.push(t.css.replaceAll('&', `a.tile[data-tile="${t.id}"]`))
+    return parts.join('\n')
+  })
+  $effect(() => {
+    let el = document.getElementById('casadash-tile-css') as HTMLStyleElement | null
+    if (!el) {
+      el = document.createElement('style')
+      el.id = 'casadash-tile-css'
+      document.head.append(el)
+    }
+    el.textContent = tileCss // text, never HTML
+  })
   let searchOn = $derived(!!st?.settings.search.enabled && page?.look?.search !== false)
   // the next and previous pages' image wallpapers load early, for the fade
   $effect(() => {

@@ -56,6 +56,8 @@ type Appearance struct {
 	Brand        bool   `json:"brand"`        // logo and title at the top left
 	Logo         string `json:"logo"`         // icon like a tile's; "" = CasaDash's
 	ShowGreeting bool   `json:"showGreeting"` // greeting under the clock
+	// TileCSS: custom CSS for every app tile (internal/api/tilecss.go); themes carry it
+	TileCSS string `json:"tileCss"`
 }
 
 // Weather shows the current weather next to the date, from Open-Meteo
@@ -235,6 +237,11 @@ func (st *Settings) normalize(prev Settings) {
 	ap.Fallback = strings.TrimSpace(ap.Fallback)
 	if len(ap.Fallback) > 500 || videoExt(ap.Fallback) {
 		ap.Fallback = "" // the fallback is for when video doesn't play
+	}
+	if c, err := cleanTileCSS(ap.TileCSS); err == nil {
+		ap.TileCSS = c
+	} else {
+		ap.TileCSS = "" // the API refuses it first; a bad backup loses only this
 	}
 	ap.Logo = strings.TrimSpace(ap.Logo)
 	if len(ap.Logo) > 500 {

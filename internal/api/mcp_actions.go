@@ -28,6 +28,8 @@ func appProps(extra map[string]any) map[string]any {
 		"healthCheck": boolProp("Check every so often whether the link answers (up/down dot)."),
 		"private":     boolProp("Show it only to the logged-in admin, never to visitors."),
 		"newTab":      boolProp("Open the link in a new tab."),
+		"css": strProp("Custom CSS for this tile only, e.g. \"background: #1d2b3a; border-radius: 4px\" or \"&:hover { transform: scale(1.05) }\". " +
+			"Selectors: " + TileSelectors + ". No url(), @-rules or position. Empty removes it."),
 		"hideWhenDown": boolProp("Hide the app from the dashboard while its health check says it's down (after 2 failed checks), and show it " +
 			"again when it answers; edit mode still shows it. Only with healthCheck. For things that are often off, such as a console. " +
 			"New apps get the user's default from Settings when left out."),
@@ -208,11 +210,14 @@ func applyApp(t *store.Tile, args map[string]any) []string {
 	for _, f := range []struct {
 		key   string
 		field *string
-	}{{"name", &t.Name}, {"url", &t.URL}, {"description", &t.Description}, {"icon", &t.Icon}} {
+	}{{"name", &t.Name}, {"url", &t.URL}, {"description", &t.Description}, {"icon", &t.Icon}, {"css", &t.CSS}} {
 		if _, ok := args[f.key]; !ok {
 			continue
 		}
 		v := clip(argString(args, f.key), 500)
+		if f.key == "css" {
+			v = clip(argString(args, f.key), MaxTileCSS+1) // too long: validTile says so
+		}
 		if v != *f.field {
 			changed = append(changed, fmt.Sprintf("%s: %q → %q", f.key, *f.field, v))
 			*f.field = v
@@ -232,7 +237,7 @@ func applyApp(t *store.Tile, args map[string]any) []string {
 
 func tileInfo(t store.Tile) map[string]any {
 	return map[string]any{"id": t.ID, "name": t.Name, "url": t.URL, "icon": t.Icon, "description": t.Description,
-		"healthCheck": t.Ping, "private": t.Private, "newTab": t.NewTab, "hideWhenDown": t.HideDown}
+		"healthCheck": t.Ping, "private": t.Private, "newTab": t.NewTab, "hideWhenDown": t.HideDown, "css": t.CSS}
 }
 
 // createApp adds a checked tile and starts its health check.

@@ -395,7 +395,7 @@ func (n nameIdx) phrases(ch []change) []phrase {
 			_ = json.Unmarshal(c.After, &a)
 			f := changedFields(mustRaw(b.Appearance), mustRaw(a.Appearance), map[string]string{"tileSize": "tile size", "showGreeting": "greeting",
 				"timeZone": "time zone", "timeFormat": "time format", "dateFormat": "date format", "dateCustom": "date format", "videoPaused": "video",
-				"fallback": "wallpaper", "brand": "logo"})
+				"fallback": "wallpaper", "brand": "logo", "tileCss": "tile style"})
 			if a.Title != b.Title {
 				f = append([]string{"title"}, f...)
 			}

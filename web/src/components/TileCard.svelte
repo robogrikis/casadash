@@ -42,7 +42,7 @@
     <span class="text"><span class="name">{tile.name}</span></span>
   </div>
 {:else}
-  <a class="tile size-{size}" class:wide class:big class:row class:chip href={tile.url || undefined} target={tile.newTab ? '_blank' : undefined} rel="noopener noreferrer" {title}>
+  <a class="tile size-{size}" data-tile={tile.id} class:wide class:big class:row class:chip href={tile.url || undefined} target={tile.newTab ? '_blank' : undefined} rel="noopener noreferrer" {title}>
     {#if tile.ping && h}
       <span class="dot status" class:up={h.up} class:down={!h.up}></span>
     {/if}

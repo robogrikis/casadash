@@ -178,6 +178,9 @@ func (s *Server) Handler() http.Handler {
 	rec := func(p string, h http.HandlerFunc) { a(p, s.recorded(h, "")) }
 	risky := func(p, reason string, h http.HandlerFunc) { a(p, s.recorded(h, reason)) }
 	rec("PUT /api/settings", s.handlePutSettings)
+	a("GET /api/theme", s.handleThemeExport)
+	a("POST /api/theme/check", s.handleThemeCheck)
+	rec("POST /api/theme", s.handleThemeApply)
 	a("POST /api/auth/password", s.handlePassword)
 	rec("POST /api/groups", s.handleCreateGroup)
 	rec("PUT /api/groups/{id}", s.handleRenameGroup)
@@ -504,6 +507,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if _, err := cleanTileCSS(st.Appearance.TileCSS); err != nil {
+		httpErr(w, http.StatusBadRequest, "tile style: "+err.Error())
+		return
+	}
 	prev := s.loadSettings(r.Context())
 	st.normalize(prev)
 	if err := s.store.SetJSON(r.Context(), "settings", st); err != nil {
@@ -604,8 +611,11 @@ func validTile(t *store.Tile) error {
 		if !widgetRe.MatchString(t.Widget) {
 			return fmt.Errorf("unknown widget %q", t.Widget)
 		}
-		t.URL, t.StatusURL, t.Ping, t.Icon, t.Description, t.HideDown = "", "", false, "", "", false
+		t.URL, t.StatusURL, t.Ping, t.Icon, t.Description, t.HideDown, t.CSS = "", "", false, "", "", false, ""
 		return nil
+	}
+	if t.CSS, err = cleanTileCSS(t.CSS); err != nil {
+		return err
 	}
 	if !t.Ping {
 		t.HideDown = false // nothing tells it's down
