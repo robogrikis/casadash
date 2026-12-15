@@ -54,6 +54,8 @@ type APIToken struct {
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	LastUsed *time.Time `json:"lastUsed,omitempty"`
+	// UserID: whose token it is; it never does more than that user may.
+	UserID int64 `json:"userId"`
 }
 
 // Expired reports whether the token is past its expiry.
@@ -76,20 +78,20 @@ func hashToken(tok string) string {
 
 // CreateToken makes a token and returns it with its record. The plain
 // token is not stored anywhere: the caller shows it once.
-func (s *Store) CreateToken(ctx context.Context, name string, scopes []string, expires *time.Time) (string, APIToken, error) {
+func (s *Store) CreateToken(ctx context.Context, userID int64, name string, scopes []string, expires *time.Time) (string, APIToken, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", APIToken{}, err
 	}
 	plain := TokenPrefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
 	now := time.Now().Truncate(time.Second)
-	t := APIToken{Name: name, Prefix: plain[:len(TokenPrefix)+6], Scopes: scopes, Created: now, Expires: expires}
+	t := APIToken{Name: name, Prefix: plain[:len(TokenPrefix)+6], Scopes: scopes, Created: now, Expires: expires, UserID: userID}
 	var exp int64
 	if expires != nil {
 		exp = expires.Unix()
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(name, prefix, hash, scopes, created, expires) VALUES(?,?,?,?,?,?)`,
-		name, t.Prefix, hashToken(plain), strings.Join(scopes, " "), now.Unix(), exp)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(name, prefix, hash, scopes, created, expires, user_id) VALUES(?,?,?,?,?,?,?)`,
+		name, t.Prefix, hashToken(plain), strings.Join(scopes, " "), now.Unix(), exp, userID)
 	if err != nil {
 		return "", APIToken{}, fmt.Errorf("saving token: %w", err)
 	}
@@ -97,13 +99,13 @@ func (s *Store) CreateToken(ctx context.Context, name string, scopes []string, e
 	return plain, t, nil
 }
 
-const tokenCols = `id, name, prefix, scopes, created, expires, last_used`
+const tokenCols = `id, name, prefix, scopes, created, expires, last_used, user_id`
 
 func scanToken(sc interface{ Scan(...any) error }) (APIToken, error) {
 	var t APIToken
 	var scopes string
 	var created, exp, used int64
-	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &scopes, &created, &exp, &used); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &scopes, &created, &exp, &used, &t.UserID); err != nil {
 		return t, err
 	}
 	t.Scopes = strings.Fields(scopes)

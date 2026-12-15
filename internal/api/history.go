@@ -1087,6 +1087,19 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if more {
 		list = list[:page]
 	}
+	if !canCtx(r.Context(), PermSystem) {
+		// without System: your own changes only (others' may name pages
+		// you can't see); no restore points
+		me := whoName(r.Context())
+		mine := list[:0]
+		for _, e := range list {
+			if e.Actor == me && (e.Source == "browser" || e.Source == "undo") {
+				mine = append(mine, e)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": s.historyViews(r.Context(), mine), "more": more, "restorePoints": []store.RestorePoint{}})
+		return
+	}
 	points, err := s.store.RestorePoints(r.Context())
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
@@ -1105,14 +1118,14 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 		WithLater bool `json:"withLater"`
 	}
 	_ = readJSON(r, &body)
-	if !isOwnerCtx(r.Context()) {
-		// editors undo their own changes, one at a time
+	if !canCtx(r.Context(), PermSystem) {
+		// without System: your own changes, one at a time
 		me := whoName(r.Context())
 		if he, err := s.store.HistoryEntry(r.Context(), id); err != nil || he.Actor != me || (he.Source != "browser" && he.Source != "undo") {
-			httpErr(w, http.StatusForbidden, "you can undo your own changes; ask the owner to undo others")
+			httpErr(w, http.StatusForbidden, "you can undo your own changes; ask an admin to undo others")
 			return
 		} else if body.WithLater {
-			httpErr(w, http.StatusForbidden, "only the owner can undo several changes at once")
+			httpErr(w, http.StatusForbidden, "only admins can undo several changes at once")
 			return
 		}
 	}
@@ -1136,7 +1149,7 @@ func (s *Server) handleRestorePoint(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	e, warnings, err := s.restoreTo(r.Context(), id, "you", "restore")
+	e, warnings, err := s.restoreTo(r.Context(), id, whoName(r.Context()), "restore")
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		httpErr(w, http.StatusNotFound, "no such restore point")
@@ -1223,8 +1236,8 @@ func (s *Server) trackPlan(t *mcpTool, tok store.APIToken, p *actionPlan) *actio
 func init() {
 	mcpTools = append(mcpTools, mcpTool{
 		Name: "list_history", Title: "Change history",
-		Description: "Recent changes to the dashboard, newest first: who made them (\"you\" is the user in the browser, otherwise an API " +
-			"token's name), what changed in plain words, and whether each can still be undone (see undo_change).",
+		Description: "Recent changes to the dashboard, newest first: who made them (a CasaDash user's name for changes made in the browser, " +
+			"\"you\" for the owner before CasaDash 0.19, otherwise an API token's name), what changed in plain words, and whether each can still be undone (see undo_change).",
 		Props: map[string]any{"limit": numProp("How many changes, 1 to 50. Default 20.")},
 		run:   (*Server).mcpListHistory,
 	})

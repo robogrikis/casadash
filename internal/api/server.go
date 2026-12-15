@@ -173,91 +173,120 @@ func (s *Server) Handler() http.Handler {
 	// would get the web app's index page
 	m.HandleFunc("/.well-known/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
 
-	// admin
-	a := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireRole(store.RoleOwner, h)) }
-	viewer := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireRole(store.RoleViewer, h)) }
-	// editors change the dashboard: pages, groups, apps, the appearance and
-	// CasaDash's own widgets (the handlers refuse plugin widgets to them)
-	ed := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireRole(store.RoleEditor, h)) }
-	ed("GET /api/settings", s.handleGetSettings)
+	// signed in: each route needs a permission switch (perms.go); handlers
+	// also check the page, group, app or widget itself (access.go)
+	need := func(perm, p string, h http.HandlerFunc) { m.Handle(p, s.requirePerm(perm, h)) }
+	a := func(p string, h http.HandlerFunc) { need(store.GroupOwner, p, h) } // the owner's alone
 	// changes to the dashboard are recorded in the history (history.go);
 	// risky ones take a restore point first
-	rec := func(p string, h http.HandlerFunc) { a(p, s.recorded(h, "")) }
-	recE := func(p string, h http.HandlerFunc) { ed(p, s.recorded(h, "")) }
-	risky := func(p, reason string, h http.HandlerFunc) { a(p, s.recorded(h, reason)) }
-	riskyE := func(p, reason string, h http.HandlerFunc) { ed(p, s.recorded(h, reason)) }
-	recE("PUT /api/settings", s.handlePutSettings)
-	ed("GET /api/theme", s.handleThemeExport)
-	ed("POST /api/theme/check", s.handleThemeCheck)
-	recE("POST /api/theme", s.handleThemeApply)
-	viewer("POST /api/auth/password", s.handlePassword)
-	a("GET /api/users", s.handleUsers)
-	a("POST /api/users", s.handleUserCreate)
-	a("PUT /api/users/{id}", s.handleUserUpdate)
-	a("DELETE /api/users/{id}", s.handleUserDelete)
+	rec := func(perm, p string, h http.HandlerFunc) { need(perm, p, s.recorded(h, "")) }
+	risky := func(perm, p, reason string, h http.HandlerFunc) { need(perm, p, s.recorded(h, reason)) }
+	dash := anyOf(PermEdit, PermOwnPages) // the shared dashboard, or one's own pages
+	widgets := anyOf(PermEdit, PermOwnPages, PermPlugins)
+	media := anyOf(PermEdit, PermOwnPages, PermSystem)
+
+	// everyone signed in
+	need("", "POST /api/auth/password", s.handlePassword)
+	need("", "PUT /api/profile", s.handleProfile)
+	need("", "POST /api/report", s.handleReport)
+
+	// the shared look
+	need(anyOf(PermEdit, PermSystem), "GET /api/settings", s.handleGetSettings)
+	rec(anyOf(PermEdit, PermSystem), "PUT /api/settings", s.handlePutSettings)
+	need(PermEdit, "GET /api/theme", s.handleThemeExport)
+	need(PermEdit, "POST /api/theme/check", s.handleThemeCheck)
+	rec(PermEdit, "POST /api/theme", s.handleThemeApply)
+
+	// pages, groups and apps (the handlers check which page)
+	rec(dash, "POST /api/pages", s.handleCreatePage)
+	rec(dash, "PUT /api/pages/order", s.handlePageOrder)
+	rec(dash, "PUT /api/pages/{id}", s.pageGate("page", s.handleUpdatePage))
+	risky(anyOf(PermEdit, PermOwnPages, PermSystem), "DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
+	rec(dash, "POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
+	rec(dash, "POST /api/groups", s.handleCreateGroup)
+	rec(dash, "PUT /api/groups/{id}", s.pageGate("group", s.handleRenameGroup))
+	rec(dash, "DELETE /api/groups/{id}", s.pageGate("group", s.handleDeleteGroup))
+	rec(dash, "POST /api/tiles", s.handleCreateTile)
+	rec(dash, "PUT /api/tiles/{id}", s.pageGate("tile", s.handleUpdateTile))
+	rec(dash, "DELETE /api/tiles/{id}", s.pageGate("tile", s.handleDeleteTile))
+	rec(dash, "PUT /api/tiles/{id}/size", s.pageGate("tile", s.handleTileSize))
+	rec(dash, "PUT /api/order", s.handleOrder)
+
+	// widgets (the handlers check which one)
+	need(widgets, "GET /api/plugins", s.handlePluginsList)
+	rec(widgets, "POST /api/plugins/widgets", s.handleWidgetCreate)
+	rec(widgets, "PUT /api/plugins/widgets/order", s.handleWidgetOrder)
+	rec(widgets, "PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
+	rec(anyOf(PermEdit, PermOwnPages, PermPlugins, PermSystem), "DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
+	need(widgets, "POST /api/plugins/test", s.handleWidgetTest)
+
+	// pictures: wallpapers, icons, avatars
+	need(media, "POST /api/upload", s.handleUpload)
+	need(media, "GET /api/uploads", s.handleUploadList)
+	need(anyOf(PermEdit, PermSystem), "DELETE /api/uploads/{name}", s.handleUploadDelete)
+	need(anyOf(PermEdit, PermSystem), "POST /api/uploads/{name}/mute", s.handleUploadMute)
+
+	// history: everyone with pages sees their own changes; System sees all
+	need(anyOf(PermEdit, PermOwnPages, PermSystem), "GET /api/history", s.handleHistory)
+	need(anyOf(PermEdit, PermOwnPages, PermSystem), "POST /api/history/{id}/undo", s.handleUndo)
+	need(PermSystem, "POST /api/history/points", s.handleSaveRestorePoint)
+	need(PermSystem, "POST /api/history/points/{id}/restore", s.handleRestorePoint)
+
+	// plugins
+	need(PermPlugins, "POST /api/widgets/plugin/{id}/action", s.handleWidgetAction)
+	need(PermPlugins, "GET /api/plugins/catalog", s.handlePluginCatalog)
+	need(PermPlugins, "PUT /api/plugins/repos", s.handlePluginRepos)
+	need(PermPlugins, "POST /api/plugins", s.handlePluginInstall)
+	rec(PermPlugins, "DELETE /api/plugins/{id}", s.handlePluginUninstall)
+	need(PermPlugins, "GET /api/suggestions", s.handleSuggestions)
+	need(PermPlugins, "POST /api/suggestions/dismiss", s.handleDismiss)
+	need(PermPlugins, "DELETE /api/suggestions/dismissed", s.handleRestoreAll)
+	need(PermPlugins, "POST /api/plugins/widgets/{id}/dismiss", s.handleSuggestionDismiss)
+	need(PermPlugins, "DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
+
+	// containers
+	need(anyOf(PermContainers, PermSystem), "GET /api/docker", s.handleDockerList)
+	need(PermContainers, "POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
+	need(PermSystem, "GET /api/docker/suggestions", s.handleDockerSuggest)
+	need(PermSystem, "POST /api/test/docker", s.handleTestDocker)
+
+	// users and groups (owner protection and no escalation: users.go, perms.go)
+	need(PermUsers, "GET /api/users", s.handleUsers)
+	need(PermUsers, "POST /api/users", s.handleUserCreate)
+	need(PermUsers, "PUT /api/users/{id}", s.handleUserUpdate)
+	need(PermUsers, "DELETE /api/users/{id}", s.handleUserDelete)
+	a("POST /api/users/{id}/owner", s.handleOwnerTransfer)
+	need(PermUsers, "GET /api/usergroups", s.handleGroups)
+	need(PermUsers, "POST /api/usergroups", s.handleGroupSave)
+	need(PermUsers, "PUT /api/usergroups/{id}", s.handleGroupSave)
+	need(PermUsers, "DELETE /api/usergroups/{id}", s.handleGroupDelete)
+	// sign-in settings decide who becomes whom: the owner's alone
 	a("GET /api/signin", s.handleSignInGet)
 	a("PUT /api/signin", s.handleSignInPut)
-	recE("POST /api/groups", s.handleCreateGroup)
-	recE("PUT /api/groups/{id}", s.handleRenameGroup)
-	recE("DELETE /api/groups/{id}", s.handleDeleteGroup)
-	recE("POST /api/tiles", s.handleCreateTile)
-	recE("PUT /api/tiles/{id}", s.handleUpdateTile)
-	recE("DELETE /api/tiles/{id}", s.handleDeleteTile)
-	recE("PUT /api/tiles/{id}/size", s.handleTileSize)
-	a("POST /api/widgets/plugin/{id}/action", s.handleWidgetAction)
-	a("GET /api/plugins/catalog", s.handlePluginCatalog)
-	a("PUT /api/plugins/repos", s.handlePluginRepos)
-	recE("PUT /api/order", s.handleOrder)
-	ed("POST /api/upload", s.handleUpload)
-	ed("GET /api/uploads", s.handleUploadList)
-	ed("DELETE /api/uploads/{name}", s.handleUploadDelete)
-	ed("POST /api/uploads/{name}/mute", s.handleUploadMute)
-	a("GET /api/weather/places", s.handleWeatherPlaces)
-	risky("POST /api/import/homepage", "Before importing a homepage config", s.handleImportHomepage)
-	recE("POST /api/pages", s.handleCreatePage)
-	recE("PUT /api/pages/order", s.handlePageOrder)
-	recE("PUT /api/pages/{id}", s.handleUpdatePage)
-	riskyE("DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
-	recE("POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
-	a("GET /api/export", s.handleExport)
-	a("GET /api/diagnostics", s.handleDiagnostics)
-	a("GET /api/about", s.handleAbout)
-	risky("POST /api/import/backup", "Before restoring a backup", s.handleImportBackup)
-	a("GET /api/docker", s.handleDockerList)
-	a("POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
-	a("GET /api/docker/suggestions", s.handleDockerSuggest)
-	a("GET /api/suggestions", s.handleSuggestions)
-	a("POST /api/suggestions/dismiss", s.handleDismiss)
-	a("DELETE /api/suggestions/dismissed", s.handleRestoreAll)
-	a("POST /api/plugins/widgets/{id}/dismiss", s.handleSuggestionDismiss)
-	a("DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
-	ed("GET /api/plugins", s.handlePluginsList)
-	a("POST /api/plugins", s.handlePluginInstall)
-	rec("DELETE /api/plugins/{id}", s.handlePluginUninstall)
-	recE("POST /api/plugins/widgets", s.handleWidgetCreate)
-	recE("PUT /api/plugins/widgets/order", s.handleWidgetOrder)
-	recE("PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
-	recE("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
-	ed("POST /api/plugins/test", s.handleWidgetTest)
-	a("POST /api/test/docker", s.handleTestDocker)
-	a("GET /api/tokens", s.handleTokenList)
-	a("POST /api/tokens", s.handleTokenCreate)
-	a("PUT /api/tokens/{id}", s.handleTokenUpdate)
-	a("DELETE /api/tokens/{id}", s.handleTokenDelete)
-	a("GET /api/scan", s.handleScanStatus)
-	a("POST /api/scan", s.handleScanStart)
-	a("GET /api/actions", s.handleActionList)
-	a("POST /api/actions/{id}/{decision}", s.handleActionDecide)
-	a("GET /api/update", s.handleUpdateStatus)
-	a("POST /api/update", s.handleUpdate)
-	a("GET /api/notifications", s.handleNotifications)
-	a("POST /api/notifications/read", s.handleNotificationsRead)
-	a("DELETE /api/notifications", s.handleNotificationsClear)
-	a("POST /api/notifications/test", s.handleNotifyTest)
-	ed("GET /api/history", s.handleHistory)
-	ed("POST /api/history/{id}/undo", s.handleUndo)
-	ed("POST /api/history/points", s.handleSaveRestorePoint)
-	a("POST /api/history/points/{id}/restore", s.handleRestorePoint)
+
+	// API tokens: a user's own (tokens.go), never more than that user may do
+	need(PermTokens, "GET /api/tokens", s.handleTokenList)
+	need(PermTokens, "POST /api/tokens", s.handleTokenCreate)
+	need(PermTokens, "PUT /api/tokens/{id}", s.handleTokenUpdate)
+	need(PermTokens, "DELETE /api/tokens/{id}", s.handleTokenDelete)
+	need(PermSystem, "GET /api/actions", s.handleActionList)
+	need(PermSystem, "POST /api/actions/{id}/{decision}", s.handleActionDecide)
+
+	// the system
+	need(PermSystem, "GET /api/weather/places", s.handleWeatherPlaces)
+	risky(PermSystem, "POST /api/import/homepage", "Before importing a homepage config", s.handleImportHomepage)
+	need(PermSystem, "GET /api/export", s.handleExport)
+	need(PermSystem, "GET /api/diagnostics", s.handleDiagnostics)
+	need(PermSystem, "GET /api/about", s.handleAbout)
+	risky(PermSystem, "POST /api/import/backup", "Before restoring a backup", s.handleImportBackup)
+	need(PermSystem, "GET /api/scan", s.handleScanStatus)
+	need(PermSystem, "POST /api/scan", s.handleScanStart)
+	need(PermSystem, "GET /api/update", s.handleUpdateStatus)
+	need(PermSystem, "POST /api/update", s.handleUpdate)
+	need(PermSystem, "GET /api/notifications", s.handleNotifications)
+	need(PermSystem, "POST /api/notifications/read", s.handleNotificationsRead)
+	need(PermSystem, "DELETE /api/notifications", s.handleNotificationsClear)
+	need(PermSystem, "POST /api/notifications/test", s.handleNotifyTest)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
 	m.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
@@ -312,9 +341,13 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.loadSettings(ctx)
 	me, authed := s.identify(r)
-	owner := authed && me.Role == store.RoleOwner
+	var who *identity
+	if authed {
+		who = &me
+	}
+	pluginAdmin := authed && me.can(PermPlugins)
 	ps := s.loadPlugins(ctx)
-	v := s.viewFor(ctx, authed, st, ps, pages, groups)
+	v := s.viewFor(ctx, who, st, ps, pages, groups)
 
 	// visitors get only what they may see
 	visPages := []store.Page{}
@@ -337,7 +370,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		g.Tiles = tiles
 		visGroups = append(visGroups, g)
 	}
-	widgets := s.visibleWidgets(ps, v, owner)
+	widgets := s.visibleWidgets(ps, v, pluginAdmin)
 	placed := []string{}
 	for ref := range v.placed {
 		if v.widget(ref) {
@@ -354,7 +387,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"hostVisible": st.Widgets.Host && v.widget("host"),
 		"authed":      authed,
 		"user":        stateUser(me, authed, s.loadSignIn(ctx)),
-		"suggests":    owner && s.pluginSuggests(r.Context(), ps),
+		"suggests":    pluginAdmin && s.pluginSuggests(r.Context(), ps),
 		"sso":         ssoButton(s.loadSignIn(ctx)),
 		"needsSetup":  !s.authConfigured(r.Context()),
 		"dockerEndpoints": func() []map[string]string {
@@ -381,7 +414,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	st := s.loadSettings(r.Context())
-	if !isOwnerCtx(r.Context()) {
+	if !canCtx(r.Context(), PermSystem) {
 		writeJSON(w, http.StatusOK, editorSettings(st))
 		return
 	}
@@ -399,8 +432,8 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prev := s.loadSettings(r.Context())
-	if !isOwnerCtx(r.Context()) {
-		// editors change the title and the appearance only
+	if !canCtx(r.Context(), PermSystem) {
+		// without System: the title and the appearance only
 		title, look := st.Title, st.Appearance
 		st = prev
 		st.Title, st.Appearance = title, look
@@ -413,7 +446,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.docker = map[string]*docker.Client{}
 	s.mu.Unlock()
-	if !isOwnerCtx(r.Context()) {
+	if !canCtx(r.Context(), PermSystem) {
 		writeJSON(w, http.StatusOK, editorSettings(st))
 		return
 	}
@@ -432,8 +465,8 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pageID, ok := s.pageOrHome(r.Context(), body.PageID)
-	if !ok {
-		httpErr(w, http.StatusBadRequest, "page not found")
+	if !ok || !s.mayEditPage(r.Context(), pageID) {
+		httpErr(w, http.StatusNotFound, errNoPage)
 		return
 	}
 	g, err := s.store.CreateGroup(r.Context(), pageID, strings.TrimSpace(body.Name))
@@ -538,6 +571,10 @@ func (s *Server) handleCreateTile(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if code, msg := s.tileRights(r.Context(), t); code != 0 {
+		httpErr(w, code, msg)
+		return
+	}
 	t, err := s.store.CreateTile(r.Context(), t)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
@@ -557,6 +594,10 @@ func (s *Server) handleUpdateTile(w http.ResponseWriter, r *http.Request) {
 	t.ID = id
 	if err := validTile(&t); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if code, msg := s.tileRights(r.Context(), t); code != 0 {
+		httpErr(w, code, msg)
 		return
 	}
 	s.storeResult(w, s.store.UpdateTile(r.Context(), t))
@@ -595,7 +636,33 @@ func (s *Server) handleOrder(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// every group named, and every app moved, must be on a page this user may change
+	for _, g := range o {
+		if !s.mayEditGroup(r.Context(), g.GroupID) {
+			httpErr(w, http.StatusNotFound, "group not found, or not yours to change")
+			return
+		}
+		for _, id := range g.TileIDs {
+			if !s.mayEditTile(r.Context(), id) {
+				httpErr(w, http.StatusNotFound, "app not found, or not yours to change")
+				return
+			}
+		}
+	}
 	s.storeResult(w, s.store.SetOrder(r.Context(), o))
+}
+
+// tileRights: the group the app goes into is on a page the user may
+// change, and they may place the widget there. A status and message when not.
+func (s *Server) tileRights(ctx context.Context, t store.Tile) (int, string) {
+	pageID, ok := s.groupPage(ctx, t.GroupID)
+	if !ok || !s.mayEditPage(ctx, pageID) {
+		return http.StatusNotFound, "group not found, or not yours to change"
+	}
+	if !s.mayPlaceWidget(ctx, t.Widget, pageID) {
+		return http.StatusForbidden, "you can't place that widget here"
+	}
+	return 0, ""
 }
 
 func (s *Server) storeResult(w http.ResponseWriter, err error) {
@@ -796,6 +863,18 @@ type backup struct {
 	Groups   []store.Group `json:"groups"`
 	Settings Settings      `json:"settings"`
 	Plugins  *pluginState  `json:"plugins,omitempty"` // without secrets
+	// Users and their groups (0.19 and newer): names, groups and profiles,
+	// never password hashes, sessions or API tokens.
+	Users      []backupUser        `json:"users,omitempty"`
+	UserGroups []store.CustomGroup `json:"userGroups,omitempty"`
+}
+
+type backupUser struct {
+	ID          int64  `json:"id"` // as pages and widgets refer to them in this file
+	Name        string `json:"name"`
+	Group       string `json:"group"`
+	DisplayName string `json:"displayName,omitempty"`
+	Avatar      string `json:"avatar,omitempty"`
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
@@ -817,7 +896,13 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, backup{Version: 1, Exported: time.Now(), Pages: pages, Groups: groups, Settings: st, Plugins: &ps})
+	b := backup{Version: 1, Exported: time.Now(), Pages: pages, Groups: groups, Settings: st, Plugins: &ps}
+	us, _ := s.store.Users(r.Context())
+	for _, u := range us {
+		b.Users = append(b.Users, backupUser{ID: u.ID, Name: u.Name, Group: u.Group, DisplayName: u.DisplayName, Avatar: u.Avatar})
+	}
+	b.UserGroups, _ = s.store.CustomGroups(r.Context())
+	writeJSON(w, http.StatusOK, b)
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
@@ -839,6 +924,21 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		b.Pages[i].Look = cleanLook(b.Pages[i].Look)
 		if b.Pages[i].Name = clip(b.Pages[i].Name, 40); b.Pages[i].Name == "" {
 			b.Pages[i].Name = "Page"
+		}
+	}
+	// users first: pages and widgets refer to them
+	ids, err := s.importUsers(r, b)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	for i := range b.Pages {
+		b.Pages[i].Owner = ids[b.Pages[i].Owner] // unknown users: the shared dashboard
+		b.Pages[i].Shared, _ = s.cleanShared(r.Context(), remapShares(b.Pages[i].Shared, ids))
+	}
+	if b.Plugins != nil {
+		for i := range b.Plugins.Widgets {
+			b.Plugins.Widgets[i].Owner = ids[b.Plugins.Widgets[i].Owner]
 		}
 	}
 	if err := s.store.ReplaceLayout(r.Context(), b.Pages, b.Groups); err != nil {
@@ -919,4 +1019,87 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	http.ServeFileFS(w, r, s.web, p)
+}
+
+// importUsers brings back a backup's custom groups and users, and maps the
+// backup's user ids to this install's. It never changes who the owner is or
+// their password: the backup's owner is this install's owner. Users that
+// don't exist here are made without a password (the admin gives them one,
+// or they sign in with single sign-on); existing ones keep theirs. Nobody
+// gets a group the importing admin couldn't give.
+func (s *Server) importUsers(r *http.Request, b backup) (map[int64]int64, error) {
+	ctx := r.Context()
+	me, signed := userFrom(ctx)
+	ids := map[int64]int64{0: 0}
+	for _, g := range b.UserGroups {
+		perms, err := cleanPerms(g.Perms)
+		if err != nil || isPreset(g.ID) || !strings.HasPrefix(g.ID, "g") || len(g.ID) > 20 {
+			continue
+		}
+		if signed && !me.isOwner() && !subset(perms, me.Perms) {
+			continue
+		}
+		g.Perms, g.Name = perms, clip(strings.TrimSpace(g.Name), 40)
+		if g.Name == "" {
+			continue
+		}
+		if _, err := s.store.SaveCustomGroup(ctx, g); errors.Is(err, store.ErrNotFound) {
+			_ = s.store.InsertCustomGroup(ctx, g)
+		}
+	}
+	owner, err := s.store.Owner(ctx)
+	if err != nil {
+		return nil, errors.New("set up CasaDash before restoring a backup")
+	}
+	for _, bu := range b.Users {
+		if bu.Group == store.GroupOwner {
+			ids[bu.ID] = owner.ID
+			continue
+		}
+		name, err := cleanUserName(bu.Name)
+		if err != nil {
+			continue
+		}
+		group := bu.Group
+		if !s.groupExists(ctx, group) || signed && !s.mayAssign(ctx, me, group) {
+			group = store.GroupUser
+		}
+		avatar := bu.Avatar
+		if avatar != "" && !(strings.HasPrefix(avatar, "/uploads/") && uploadName.MatchString(strings.TrimPrefix(avatar, "/uploads/")) && !videoExt(avatar)) {
+			avatar = ""
+		}
+		u, err := s.store.UserByName(ctx, name)
+		switch {
+		case err == nil && u.Group == store.GroupOwner:
+			// the owner here has the name of a user in the backup: keep the owner
+		case err == nil:
+			if !signed || s.mayManage(ctx, me, u) {
+				u.Group, u.DisplayName, u.Avatar = group, clip(bu.DisplayName, 40), avatar
+				_ = s.store.UpdateUser(ctx, u)
+			}
+		default:
+			u, err = s.store.CreateUser(ctx, store.User{Name: name, Group: group, DisplayName: clip(bu.DisplayName, 40), Avatar: avatar})
+			if err != nil {
+				continue
+			}
+		}
+		ids[bu.ID] = u.ID
+	}
+	return ids, nil
+}
+
+// remapShares rewrites "u:<backup id>" to this install's ids.
+func remapShares(sh []string, ids map[int64]int64) []string {
+	out := []string{}
+	for _, x := range sh {
+		if strings.HasPrefix(x, "u:") {
+			old, err := strconv.ParseInt(strings.TrimPrefix(x, "u:"), 10, 64)
+			if err != nil || ids[old] == 0 {
+				continue
+			}
+			x = "u:" + strconv.FormatInt(ids[old], 10)
+		}
+		out = append(out, x)
+	}
+	return out
 }

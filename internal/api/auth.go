@@ -1,19 +1,16 @@
 package api
 
-// Logging in. CasaDash has users (internal/store/users.go): the owner (the
-// admin made at setup, all rights), editors (change the dashboard: pages,
-// groups, apps, CasaDash's own widgets, the appearance) and viewers (see
-// what logged-in users see, change nothing). Every route is owner-only
-// unless it says otherwise (requireRole), so a new endpoint is safe by
-// default. A user is known from a session cookie (password or SSO login),
-// or from a header set by a trusted reverse proxy (proxyauth.go). Writes
-// always need the X-CasaDash header (CSRF guard), however the user signed in.
+// Logging in. CasaDash has users (internal/store/users.go), each in a group
+// of permission switches (perms.go). A user is known from a session cookie
+// (password or single sign-on), or from a header set by a trusted reverse
+// proxy (signin.go). Every route says which switch it needs (requirePerm);
+// unlisted ones are the owner's, so a new endpoint is safe by default.
+// Writes always need the X-CasaDash header (CSRF guard), however the user
+// signed in.
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -21,10 +18,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// identity: who made a request, and how they signed in.
+// identity: who made a request, how they signed in and what they may do.
 type identity struct {
 	store.User
-	Via string // "session" (password or SSO) or "proxy"
+	Via   string   // "session" (password or SSO) or "proxy"
+	Perms []string // the switches of their group
 }
 
 type ctxKey int
@@ -35,7 +33,7 @@ func withUser(ctx context.Context, id identity) context.Context {
 	return context.WithValue(ctx, userKey, id)
 }
 
-// userFrom: the signed-in user of a request that passed requireRole.
+// userFrom: the signed-in user of a request that passed requirePerm.
 func userFrom(ctx context.Context) (identity, bool) {
 	id, ok := ctx.Value(userKey).(identity)
 	return id, ok
@@ -48,32 +46,45 @@ func (s *Server) identify(r *http.Request) (identity, bool) {
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, ok := s.store.SessionUser(r.Context(), c.Value); ok {
-			return identity{User: u, Via: "session"}, true
+			return s.identityOf(r.Context(), u, "session"), true
 		}
 	}
 	if u, ok := s.proxyUser(r); ok {
-		return identity{User: u, Via: "proxy"}, true
+		return s.identityOf(r.Context(), u, "proxy"), true
 	}
 	return identity{}, false
 }
 
-// isAuthed: a signed-in user of any role (they see private pages and apps).
+func (s *Server) identityOf(ctx context.Context, u store.User, via string) identity {
+	return identity{User: u, Via: via, Perms: s.groupPerms(ctx, u.Group)}
+}
+
+// isAuthed: a signed-in user of any group.
 func (s *Server) isAuthed(r *http.Request) bool {
 	_, ok := s.identify(r)
 	return ok
 }
 
-// isOwner: the request comes from the owner.
-func (s *Server) isOwner(r *http.Request) bool {
-	id, ok := s.identify(r)
-	return ok && id.Role == store.RoleOwner
+// anyOf: a requirePerm argument meaning "one of these switches".
+func anyOf(perms ...string) string { return "any:" + joinPerms(perms) }
+
+func joinPerms(p []string) string {
+	out := ""
+	for i, x := range p {
+		if i > 0 {
+			out += ","
+		}
+		out += x
+	}
+	return out
 }
 
-// requireRole lets a request through only from a user with at least that
-// role, and for writes only with the X-CasaDash header. Browsers can't send
+// requirePerm lets a request through only from a user holding the switch
+// ("" = any signed-in user, "owner" = the owner only, anyOf(...) = one of
+// them), and for writes only with the X-CasaDash header. Browsers can't send
 // custom headers cross-site without a CORS preflight (which we never allow),
 // so this blocks CSRF also when a proxy or SSO signed the user in.
-func (s *Server) requireRole(min string, h http.HandlerFunc) http.Handler {
+func (s *Server) requirePerm(perm string, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := s.identify(r)
 		if !ok {
@@ -84,17 +95,46 @@ func (s *Server) requireRole(min string, h http.HandlerFunc) http.Handler {
 			httpErr(w, http.StatusForbidden, "missing X-CasaDash header")
 			return
 		}
-		if store.RoleRank(id.Role) < store.RoleRank(min) {
-			httpErr(w, http.StatusForbidden, "your account ("+id.Role+") can't do this; ask the owner")
+		if !id.allows(perm) {
+			httpErr(w, http.StatusForbidden, "your account can't do this; ask an admin")
 			return
 		}
 		h(w, r.WithContext(withUser(r.Context(), id)))
 	})
 }
 
-// whoName: how the history names the user of a request ("you" for the owner).
+func (id identity) allows(perm string) bool {
+	switch {
+	case perm == "":
+		return true
+	case perm == store.GroupOwner:
+		return id.isOwner()
+	case len(perm) > 4 && perm[:4] == "any:":
+		for _, p := range splitPerms(perm[4:]) {
+			if id.can(p) {
+				return true
+			}
+		}
+		return false
+	}
+	return id.can(perm)
+}
+
+func splitPerms(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(s); i++ {
+		if i == len(s) || s[i] == ',' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return out
+}
+
+// whoName: how the history names the user of a request.
 func whoName(ctx context.Context) string {
-	if id, ok := userFrom(ctx); ok && id.Role != store.RoleOwner {
+	if id, ok := userFrom(ctx); ok {
 		return id.Name
 	}
 	return "you"
@@ -152,7 +192,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	u, err := s.store.CreateUser(r.Context(), store.User{Name: "admin", Role: store.RoleOwner, Hash: h})
+	u, err := s.store.CreateUser(r.Context(), store.User{Name: "admin", Group: store.GroupOwner, Hash: h})
 	if err == nil {
 		err = s.setOwnerHash(r.Context(), h)
 	}
@@ -239,7 +279,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	if u.Hash, err = hashPassword(body.New); err == nil {
 		err = s.store.UpdateUser(r.Context(), u)
 	}
-	if err == nil && u.Role == store.RoleOwner {
+	if err == nil && u.Group == store.GroupOwner {
 		err = s.setOwnerHash(r.Context(), u.Hash)
 	}
 	if err != nil {
@@ -253,200 +293,28 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 
 // ---------- users (owner only) ----------
 
-var userNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._@+-]{0,63}$`)
-
-func cleanUserName(n string) (string, error) {
-	n = strings.ToLower(strings.TrimSpace(n))
-	if !userNameRe.MatchString(n) {
-		return "", errors.New("a name is 1 to 64 letters, digits and . _ @ + - (an email address works)")
-	}
-	return n, nil
-}
-
-type userInfo struct {
-	store.User
-	Password bool `json:"password"` // has a password (else SSO or proxy only)
-	You      bool `json:"you"`
-}
-
-func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
-	me, _ := userFrom(r.Context())
-	us, err := s.store.Users(r.Context())
-	if err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out := []userInfo{}
-	for _, u := range us {
-		out = append(out, userInfo{User: u, Password: u.Hash != "", You: u.ID == me.ID})
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-type userBody struct {
-	Name     *string `json:"name"`
-	Role     *string `json:"role"`
-	Password *string `json:"password"` // "" removes it (SSO or proxy only)
-}
-
-func (b userBody) apply(u *store.User, isNew bool) error {
-	if b.Name != nil {
-		n, err := cleanUserName(*b.Name)
-		if err != nil {
-			return err
-		}
-		u.Name = n
-	}
-	if b.Role != nil {
-		if u.Role == store.RoleOwner && *b.Role != store.RoleOwner {
-			return errors.New("the owner stays the owner")
-		}
-		if u.Role != store.RoleOwner && *b.Role != store.RoleEditor && *b.Role != store.RoleViewer {
-			return errors.New("role is editor or viewer")
-		}
-		u.Role = *b.Role
-	}
-	if isNew && u.Role == "" {
-		return errors.New("role is editor or viewer")
-	}
-	if b.Password != nil {
-		switch {
-		case *b.Password == "" && u.Role == store.RoleOwner:
-			return errors.New("the owner keeps a password")
-		case *b.Password == "":
-			u.Hash = ""
-		case len(*b.Password) < 8:
-			return errors.New("a password is at least 8 characters")
-		default:
-			h, err := hashPassword(*b.Password)
-			if err != nil {
-				return err
-			}
-			u.Hash = h
-		}
-	}
-	return nil
-}
-
-func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
-	var b userBody
-	if err := readJSON(r, &b); err != nil || b.Name == nil {
-		httpErr(w, http.StatusBadRequest, "name and role required")
-		return
-	}
-	var u store.User
-	if err := b.apply(&u, true); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	u, err := s.store.CreateUser(r.Context(), u)
-	if errors.Is(err, store.ErrNameTaken) {
-		httpErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	if err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, userInfo{User: u, Password: u.Hash != ""})
-}
-
-func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r)
-	if err != nil {
-		httpErr(w, http.StatusBadRequest, "bad id")
-		return
-	}
-	u, err := s.store.UserByID(r.Context(), id)
-	if err != nil {
-		s.storeResult(w, err)
-		return
-	}
-	var b userBody
-	if err := readJSON(r, &b); err != nil {
-		httpErr(w, http.StatusBadRequest, "bad request")
-		return
-	}
-	before := u
-	if err := b.apply(&u, false); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.store.UpdateUser(r.Context(), u); err != nil {
-		if errors.Is(err, store.ErrNameTaken) {
-			httpErr(w, http.StatusConflict, err.Error())
-			return
-		}
-		s.storeResult(w, err)
-		return
-	}
-	if u.Role == store.RoleOwner && u.Hash != before.Hash {
-		_ = s.setOwnerHash(r.Context(), u.Hash)
-	}
-	// a new password or name signs them out everywhere (the owner who
-	// changed their own stays signed in here)
-	if u.Hash != before.Hash || u.Name != before.Name {
-		_ = s.store.DeleteUserSessions(r.Context(), u.ID)
-		if me, _ := userFrom(r.Context()); me.ID == u.ID && me.Via == "session" {
-			_ = s.startSession(w, r, u.ID)
-		}
-	}
-	writeJSON(w, http.StatusOK, userInfo{User: u, Password: u.Hash != ""})
-}
-
-func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r)
-	if err != nil {
-		httpErr(w, http.StatusBadRequest, "bad id")
-		return
-	}
-	u, err := s.store.UserByID(r.Context(), id)
-	if err != nil {
-		s.storeResult(w, err)
-		return
-	}
-	if u.Role == store.RoleOwner {
-		httpErr(w, http.StatusBadRequest, "the owner can't be removed")
-		return
-	}
-	s.storeResult(w, s.store.DeleteUser(r.Context(), id))
-}
-
-// ---------- what editors may touch ----------
-
-// isOwnerCtx: the request is the owner's. A context without a user is
-// CasaDash calling a handler itself (an MCP request the owner approved, or a
-// test): every HTTP route goes through requireRole, which always sets one.
-func isOwnerCtx(ctx context.Context) bool {
-	id, ok := userFrom(ctx)
-	return !ok || id.Role == store.RoleOwner
-}
-
-// mayUseWidget: owners manage every widget; editors only CasaDash's own
-// (Links, Notes, Embed), which hold no secrets and fetch nothing.
-func mayUseWidget(ctx context.Context, plugin string) bool {
-	return isOwnerCtx(ctx) || builtinPkgs[plugin] != nil
-}
-
-const errOwnerWidget = "only the owner can change plugin widgets"
-
-// editorSettings: what an editor sees of the settings, the title and the
-// appearance (no Docker hosts, notifications, weather place or other
-// owner settings).
-func editorSettings(st Settings) Settings {
-	return Settings{Title: st.Title, Appearance: st.Appearance, Docker: []DockerEndpoint{}}
-}
-
 // stateUser: who is signed in, for the browser (nil for visitors).
 func stateUser(id identity, authed bool, si SignIn) map[string]any {
 	if !authed {
 		return nil
 	}
-	out := map[string]any{"name": id.Name, "role": id.Role, "via": id.Via, "password": id.Hash != ""}
+	out := map[string]any{"id": id.ID, "name": id.Name, "group": id.Group, "perms": id.allPerms(), "via": id.Via, "password": id.Hash != "",
+		"displayName": id.DisplayName, "avatar": id.Avatar}
 	if id.Via == "proxy" && si.Proxy.LogoutURL != "" {
 		out["logoutUrl"] = si.Proxy.LogoutURL
 	}
 	return out
+}
+
+// allPerms: the switches as the browser sees them (the owner has all).
+func (id identity) allPerms() []string {
+	if id.isOwner() {
+		return allPerms
+	}
+	if id.Perms == nil {
+		return []string{}
+	}
+	return id.Perms
 }
 
 // ssoButton: the label of the single sign-on button, "" when it's off.

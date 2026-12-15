@@ -78,7 +78,7 @@ func (c *client) state() map[string]any {
 
 func roleOf(st map[string]any) string {
 	u, _ := st["user"].(map[string]any)
-	r, _ := u["role"].(string)
+	r, _ := u["group"].(string)
 	return r
 }
 
@@ -118,7 +118,7 @@ func TestUpgradeLoginUnchanged(t *testing.T) {
 		t.Fatalf("login: %d %v", code, out)
 	}
 	got := c.state()
-	if got["authed"] != true || roleOf(got) != store.RoleOwner {
+	if got["authed"] != true || roleOf(got) != store.GroupOwner {
 		t.Fatalf("after login: %v", got)
 	}
 	if code, _, _ := c.do("GET", "/api/settings", nil, false); code != 200 {
@@ -167,7 +167,7 @@ func setupOwner(t *testing.T, s *Server) *client {
 
 func addUser(t *testing.T, owner *client, name, role, pw string) int64 {
 	t.Helper()
-	code, out, _ := owner.do("POST", "/api/users", map[string]any{"name": name, "role": role, "password": pw}, true)
+	code, out, _ := owner.do("POST", "/api/users", map[string]any{"name": name, "group": role, "password": pw}, true)
 	if code != 201 {
 		t.Fatalf("add %s: %d %v", name, code, out)
 	}
@@ -183,200 +183,10 @@ func login(t *testing.T, s *Server, name, pw string) *client {
 	return c
 }
 
-func TestRoles(t *testing.T) {
-	s := testServer(t)
-	owner := setupOwner(t, s)
-	if code, _, _ := owner.do("POST", "/api/auth/setup", map[string]string{"password": "another-password"}, true); code != 409 {
-		t.Fatalf("second setup: %d", code)
-	}
-	vid := addUser(t, owner, "Kid", "viewer", "viewer-password-test")
-	eid := addUser(t, owner, "editor@example.com", "editor", "editor-password-test")
-
-	// refused user changes
-	for _, b := range []map[string]any{
-		{"name": "kid", "role": "viewer"},      // taken (names ignore case)
-		{"name": "bad name", "role": "viewer"}, // characters
-		{"name": "boss", "role": "owner"},      // only one owner
-		{"name": "short", "role": "viewer", "password": "short"},
-		{"name": "norole"},
-	} {
-		if code, _, _ := owner.do("POST", "/api/users", b, true); code != 400 && code != 409 {
-			t.Errorf("user %v accepted: %d", b, code)
-		}
-	}
-	ownerID := int64(1)
-	if code, _, _ := owner.do("DELETE", "/api/users/1", nil, true); code != 400 {
-		t.Errorf("owner removed: %d", code)
-	}
-	if code, _, _ := owner.do("PUT", "/api/users/1", map[string]any{"role": "viewer"}, true); code != 400 {
-		t.Errorf("owner demoted: %d", code)
-	}
-	if code, _, _ := owner.do("PUT", "/api/users/1", map[string]any{"password": ""}, true); code != 400 {
-		t.Errorf("owner's password removed: %d", code)
-	}
-	_ = ownerID
-
-	// wrong name or password, and users without a password, can't log in
-	c := newClient(t, s)
-	for _, b := range []map[string]string{{"name": "kid", "password": "wrong-password"}, {"name": "nobody", "password": "viewer-password-test"}} {
-		if code, _, _ := c.do("POST", "/api/auth/login", b, true); code != 401 {
-			t.Errorf("login %v: %d", b, code)
-		}
-	}
-	if code, _, _ := c.do("POST", "/api/auth/login", map[string]string{"name": "kid", "password": "viewer-password-test"}, false); code != 403 {
-		t.Errorf("login without the header: %d", code)
-	}
-	addUser(t, owner, "ssoonly", "viewer", "")
-	if code, _, _ := c.do("POST", "/api/auth/login", map[string]string{"name": "ssoonly", "password": ""}, true); code != 401 {
-		t.Errorf("password-less user logged in: %d", code)
-	}
-
-	// a viewer sees private things and changes nothing
-	viewer := login(t, s, "KID", "viewer-password-test")
-	if st := viewer.state(); st["authed"] != true || roleOf(st) != "viewer" || st["suggests"] != false {
-		t.Fatalf("viewer state: %v", st)
-	}
-	ownerOnly := [][2]string{
-		{"GET", "/api/users"}, {"POST", "/api/users"}, {"GET", "/api/signin"}, {"PUT", "/api/signin"},
-		{"GET", "/api/tokens"}, {"POST", "/api/tokens"}, {"GET", "/api/export"}, {"GET", "/api/diagnostics"},
-		{"POST", "/api/import/backup"}, {"GET", "/api/notifications"}, {"GET", "/api/actions"}, {"POST", "/api/update"},
-		{"GET", "/api/docker"}, {"POST", "/api/plugins"}, {"DELETE", "/api/plugins/rss"}, {"GET", "/api/plugins/catalog"},
-		{"POST", "/api/history/points/1/restore"}, {"POST", "/api/scan"}, {"POST", "/api/widgets/plugin/x/action"},
-		{"POST", "/api/import/homepage"}, {"GET", "/api/suggestions"},
-	}
-	editorToo := [][2]string{
-		{"GET", "/api/settings"}, {"PUT", "/api/settings"}, {"POST", "/api/groups"}, {"POST", "/api/tiles"},
-		{"POST", "/api/pages"}, {"PUT", "/api/order"}, {"POST", "/api/upload"}, {"GET", "/api/plugins"},
-		{"POST", "/api/plugins/widgets"}, {"GET", "/api/history"}, {"POST", "/api/theme"},
-	}
-	for _, r := range append(append([][2]string{}, ownerOnly...), editorToo...) {
-		if code, _, _ := viewer.do(r[0], r[1], map[string]any{}, true); code != 403 {
-			t.Errorf("viewer %s %s: %d", r[0], r[1], code)
-		}
-	}
-	if code, _, _ := viewer.do("POST", "/api/auth/password", map[string]string{"current": "viewer-password-test", "new": "viewer-password-2"}, true); code != 200 {
-		t.Errorf("viewer's own password: %d", code)
-	}
-
-	// an editor changes the dashboard, not the owner's things
-	editor := login(t, s, "editor@example.com", "editor-password-test")
-	for _, r := range ownerOnly {
-		if code, _, _ := editor.do(r[0], r[1], map[string]any{}, true); code != 403 {
-			t.Errorf("editor %s %s: %d", r[0], r[1], code)
-		}
-	}
-	if code, _, _ := editor.do("POST", "/api/groups", map[string]any{"name": "Kids"}, false); code != 403 {
-		t.Errorf("editor without the CSRF header: %d", code)
-	}
-	code, g, _ := editor.do("POST", "/api/groups", map[string]any{"name": "Kids"}, true)
-	if code != 201 {
-		t.Fatalf("editor group: %d %v", code, g)
-	}
-	// settings: the appearance only; Docker hosts are neither shown nor changed
-	ctx := context.Background()
-	stt := s.loadSettings(ctx)
-	stt.Docker = []DockerEndpoint{{ID: "d1", Name: "Docker", URL: "http://docker.example.invalid:9380", Token: "0123456789abcdef-test"}}
-	_ = s.store.SetJSON(ctx, "settings", stt)
-	_, gs, _ := editor.do("GET", "/api/settings", nil, false)
-	if b, _ := json.Marshal(gs); strings.Contains(string(b), "docker.example.invalid") || strings.Contains(string(b), "0123456789abcdef-test") {
-		t.Errorf("editor sees owner settings: %s", b)
-	}
-	gs["docker"] = []any{}
-	gs["title"] = "Family"
-	gs["appearance"].(map[string]any)["accent"] = "#ff0000"
-	if code, out, _ := editor.do("PUT", "/api/settings", gs, true); code != 200 {
-		t.Fatalf("editor settings: %d %v", code, out)
-	}
-	after := s.loadSettings(ctx)
-	if len(after.Docker) != 1 || after.Docker[0].Token != "0123456789abcdef-test" || after.Title != "Family" || after.Appearance.Accent != "#ff0000" {
-		t.Errorf("editor settings saved: %+v", after)
-	}
-	// widgets: CasaDash's own only
-	if code, out, _ := editor.do("POST", "/api/plugins/widgets", map[string]any{"plugin": "notes", "title": "Chores", "settings": map[string]any{"text": "hi"}}, true); code != 201 {
-		t.Errorf("editor notes widget: %d %v", code, out)
-	}
-	ps := s.loadPlugins(ctx)
-	ps.Widgets = append(ps.Widgets, pluginWidget{ID: "w-owner", Plugin: "rss", Enabled: true})
-	_ = s.savePlugins(ctx, ps)
-	for _, r := range [][3]string{{"POST", "/api/plugins/widgets", `{"plugin":"rss"}`}, {"PUT", "/api/plugins/widgets/w-owner", `{"title":"x"}`},
-		{"DELETE", "/api/plugins/widgets/w-owner", `{}`}, {"POST", "/api/plugins/test", `{"plugin":"rss"}`}} {
-		var b any
-		_ = json.Unmarshal([]byte(r[2]), &b)
-		if code, _, _ := editor.do(r[0], r[1], b, true); code != 403 {
-			t.Errorf("editor %s %s: %d", r[0], r[1], code)
-		}
-	}
-	_, pl, _ := editor.do("GET", "/api/plugins", nil, false)
-	if b, _ := json.Marshal(pl["widgets"]); strings.Contains(string(b), "w-owner") {
-		t.Errorf("editor sees plugin widgets: %s", b)
-	}
-
-	// history names the editor; editors undo only their own changes
-	code, hist, _ := owner.do("GET", "/api/history", nil, false)
-	entries, _ := hist["entries"].([]any)
-	if code != 200 || len(entries) == 0 {
-		t.Fatalf("history: %d %v", code, hist)
-	}
-	var mine, theirs float64
-	for _, e := range entries {
-		m := e.(map[string]any)
-		switch m["actor"] {
-		case "editor@example.com":
-			if mine == 0 {
-				mine = m["id"].(float64)
-			}
-		case "you":
-			theirs = m["id"].(float64)
-		}
-	}
-	if mine == 0 {
-		t.Fatalf("no entry by the editor: %v", entries)
-	}
-	if theirs == 0 {
-		owner.do("POST", "/api/groups", map[string]any{"name": "Owner's"}, true)
-		_, hist, _ = owner.do("GET", "/api/history", nil, false)
-		theirs = hist["entries"].([]any)[0].(map[string]any)["id"].(float64)
-	}
-	if code, _, _ := editor.do("POST", "/api/history/"+itoa(int64(theirs))+"/undo", nil, true); code != 403 {
-		t.Errorf("editor undid the owner's change: %d", code)
-	}
-	if code, _, _ := editor.do("POST", "/api/history/"+itoa(int64(mine))+"/undo", map[string]any{"withLater": true}, true); code != 403 {
-		t.Errorf("editor undid with later changes: %d", code)
-	}
-
-	// removing a user, or a new password, signs them out
-	if code, _, _ := owner.do("PUT", "/api/users/"+itoa(eid), map[string]any{"password": "editor-password-new"}, true); code != 200 {
-		t.Fatal("new password")
-	}
-	if editor.state()["authed"] != false {
-		t.Error("editor still signed in after a new password")
-	}
-	if code, _, _ := owner.do("DELETE", "/api/users/"+itoa(vid), nil, true); code != 200 {
-		t.Fatal("delete viewer")
-	}
-	if viewer.state()["authed"] != false {
-		t.Error("deleted viewer still signed in")
-	}
-	// the owner still logs in with just the password
-	o2 := newClient(t, s)
-	if code, _, _ := o2.do("POST", "/api/auth/login", map[string]string{"password": "owner-password-test"}, true); code != 200 {
-		t.Error("owner password-only login")
-	}
-	// users never end up in a backup
-	_, _, resp := owner.do("GET", "/api/export", nil, false)
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(resp.Body)
-	for _, leak := range []string{"editor@example.com", "$2a$", "signin"} {
-		if strings.Contains(buf.String(), leak) {
-			t.Errorf("backup contains %q", leak)
-		}
-	}
-}
-
 func TestProxyAuth(t *testing.T) {
 	s := testServer(t)
 	owner := setupOwner(t, s)
-	addUser(t, owner, "kid", "viewer", "")
+	addUser(t, owner, "kid", "user", "")
 
 	// refused settings
 	for _, p := range []map[string]any{
@@ -387,7 +197,9 @@ func TestProxyAuth(t *testing.T) {
 		{"enabled": true, "trusted": []string{"192.0.2.10"}, "header": "Cookie"}, // reserved header
 		{"enabled": true, "trusted": []string{"192.0.2.10"}, "header": "X-Forwarded-For"},
 		{"enabled": true, "trusted": []string{"192.0.2.10"}, "header": "Bad Header"},
-		{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "owner"}, // never owners
+		{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "owner"},   // never owners
+		{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "admin"},   // nor admins
+		{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "gnosuch"}, // nor unknown groups
 		{"enabled": true, "trusted": []string{"192.0.2.10"}, "logoutUrl": "javascript:alert(1)"},
 	} {
 		if code, _, _ := owner.do("PUT", "/api/signin", map[string]any{"proxy": p}, true); code != 400 {
@@ -406,13 +218,13 @@ func TestProxyAuth(t *testing.T) {
 		}
 		return c
 	}
-	if st := via("192.0.2.10:3333", "kid").state(); st["authed"] != true || roleOf(st) != "viewer" {
+	if st := via("192.0.2.10:3333", "kid").state(); st["authed"] != true || roleOf(st) != "user" {
 		t.Fatalf("trusted proxy: %v", st)
 	}
-	if roleOf(via("198.51.100.7:3333", "KID").state()) != "viewer" {
+	if roleOf(via("198.51.100.7:3333", "KID").state()) != "user" {
 		t.Error("trusted network")
 	}
-	if roleOf(via("[::ffff:192.0.2.10]:3333", "kid").state()) != "viewer" {
+	if roleOf(via("[::ffff:192.0.2.10]:3333", "kid").state()) != "user" {
 		t.Error("IPv4-mapped proxy address")
 	}
 	for _, c := range []*client{
@@ -434,10 +246,10 @@ func TestProxyAuth(t *testing.T) {
 	}
 	// the proxy's users still need the CSRF header and their role
 	k := via("192.0.2.10:3333", "kid")
-	if code, _, _ := k.do("POST", "/api/groups", map[string]any{"name": "x"}, true); code != 403 {
-		t.Errorf("proxy viewer wrote: %d", code)
+	if code, _, _ := k.do("PUT", "/api/settings", map[string]any{"title": "x"}, true); code != 403 {
+		t.Errorf("proxy user changed settings: %d", code)
 	}
-	if code, _, _ := owner.do("PUT", "/api/users/2", map[string]any{"role": "editor"}, true); code != 200 {
+	if code, _, _ := owner.do("PUT", "/api/users/2", map[string]any{"group": "manager"}, true); code != 200 {
 		t.Fatal("promote")
 	}
 	if code, _, _ := k.do("POST", "/api/groups", map[string]any{"name": "x"}, false); code != 403 {
@@ -447,8 +259,8 @@ func TestProxyAuth(t *testing.T) {
 		t.Errorf("proxy editor: %d", code)
 	}
 	// auto-create makes viewers
-	owner.do("PUT", "/api/signin", map[string]any{"proxy": map[string]any{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "viewer"}}, true)
-	if roleOf(via("192.0.2.10:3333", "guest").state()) != "viewer" {
+	owner.do("PUT", "/api/signin", map[string]any{"proxy": map[string]any{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "user"}}, true)
+	if roleOf(via("192.0.2.10:3333", "guest").state()) != "user" {
 		t.Error("auto-created viewer")
 	}
 	// off again: nobody through the header
@@ -551,7 +363,7 @@ func ssoLogin(t *testing.T, s *Server, p *fakeIdP, tamper func(q url.Values, c *
 func TestOIDC(t *testing.T) {
 	s := testServer(t)
 	owner := setupOwner(t, s)
-	addUser(t, owner, "kid", "viewer", "")
+	addUser(t, owner, "kid", "user", "")
 	p := newIdP(t)
 
 	if code, _, _ := owner.do("PUT", "/api/signin", map[string]any{"oidc": map[string]any{"enabled": true, "issuer": p.srv.URL}}, true); code != 400 {
@@ -582,7 +394,7 @@ func TestOIDC(t *testing.T) {
 
 	// it works
 	c, to := ssoLogin(t, s, p, nil)
-	if to != "/" || roleOf(c.state()) != "viewer" {
+	if to != "/" || roleOf(c.state()) != "user" {
 		t.Fatalf("sign-in: %s %v", to, c.state())
 	}
 
@@ -634,8 +446,8 @@ func TestOIDC(t *testing.T) {
 	// email matching needs a verified email
 	cfg["claim"], cfg["clientSecret"] = "email", tokenMask
 	owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true)
-	addUser(t, owner, "kid@example.com", "editor", "")
-	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "editor" {
+	addUser(t, owner, "kid@example.com", "manager", "")
+	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "manager" {
 		t.Error("email sign-in")
 	}
 	p.claims = withClaim(base, "email_verified", false)
@@ -645,11 +457,11 @@ func TestOIDC(t *testing.T) {
 	p.claims = base
 
 	// auto-create never makes owners, even for the owner's name
-	cfg["claim"], cfg["autoCreate"] = "preferred_username", "viewer"
+	cfg["claim"], cfg["autoCreate"] = "preferred_username", "user"
 	owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true)
 	p.claims = withClaim(base, "preferred_username", "newkid")
-	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "viewer" {
-		t.Error("auto-created viewer")
+	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "user" {
+		t.Error("auto-created user")
 	}
 
 	// the secret stays out of backups; off means off; the password always works

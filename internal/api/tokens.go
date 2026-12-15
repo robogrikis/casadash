@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -18,12 +19,40 @@ import (
 const maxTokens = 50
 
 func (s *Server) handleTokenList(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.Tokens(r.Context())
+	list, err := s.myTokens(r.Context())
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+// myTokens: the owner sees every token (with whose it is), everyone else
+// only their own.
+func (s *Server) myTokens(ctx context.Context) ([]store.APIToken, error) {
+	list, err := s.store.Tokens(ctx)
+	me, signed := userFrom(ctx)
+	if err != nil || !signed || me.isOwner() {
+		return list, err
+	}
+	mine := []store.APIToken{}
+	for _, t := range list {
+		if t.UserID == me.ID {
+			mine = append(mine, t)
+		}
+	}
+	return mine, nil
+}
+
+// ownToken: the token is one the caller may change (see myTokens).
+func (s *Server) ownToken(ctx context.Context, id int64) bool {
+	list, _ := s.myTokens(ctx)
+	for _, t := range list {
+		if t.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +91,8 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	plain, tok, err := s.store.CreateToken(r.Context(), name, scopes, exp)
+	me, _ := userFrom(r.Context())
+	plain, tok, err := s.store.CreateToken(r.Context(), me.ID, name, scopes, exp)
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -100,7 +130,7 @@ func (s *Server) handleTokenUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cur *store.APIToken
-	list, err := s.store.Tokens(r.Context())
+	list, err := s.myTokens(r.Context())
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -142,6 +172,10 @@ func (s *Server) handleTokenDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	if !s.ownToken(r.Context(), id) {
+		httpErr(w, http.StatusNotFound, "no such token")
 		return
 	}
 	s.storeResult(w, s.store.DeleteToken(r.Context(), id))

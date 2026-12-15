@@ -61,11 +61,14 @@ func (ip installedPlugin) granted(perm string) bool {
 }
 
 type pluginWidget struct {
-	ID       string         `json:"id"`
-	Plugin   string         `json:"plugin"`
-	Title    string         `json:"title"`
-	Enabled  bool           `json:"enabled"`
-	Private  bool           `json:"private,omitempty"` // shown only to the logged-in admin
+	ID      string `json:"id"`
+	Plugin  string `json:"plugin"`
+	Title   string `json:"title"`
+	Enabled bool   `json:"enabled"`
+	Private bool   `json:"private,omitempty"` // shown only to the logged-in admin
+	// Owner: the user whose own widget it is (0: the shared dashboard's).
+	// Only CasaDash's own widgets (Links, Notes, Embed) can belong to a user.
+	Owner    int64          `json:"owner,omitempty"`
 	Settings map[string]any `json:"settings"`
 	// State is what the plugin asked to get back on its next run.
 	State json.RawMessage `json:"state,omitempty"`
@@ -229,11 +232,11 @@ type pluginView struct {
 
 func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	ps := s.loadPlugins(r.Context())
-	if !isOwnerCtx(r.Context()) {
-		// editors: CasaDash's own widgets only
+	if !canCtx(r.Context(), PermPlugins) {
+		// without Plugins: the widgets of CasaDash's own kinds this user may change
 		widgets := []pluginWidget{}
 		for _, wd := range ps.Widgets {
-			if builtinPkgs[wd.Plugin] != nil {
+			if builtinPkgs[wd.Plugin] != nil && mayChangeWidget(r.Context(), wd) {
 				widgets = append(widgets, wd)
 			}
 		}
@@ -506,6 +509,8 @@ type widgetBody struct {
 	Enabled  *bool          `json:"enabled"`
 	Private  *bool          `json:"private"`
 	Settings map[string]any `json:"settings"`
+	// Own: a widget of the caller's own (always so without Edit or Plugins)
+	Own bool `json:"own"`
 }
 
 func newWidgetID() string {
@@ -521,8 +526,9 @@ func (s *Server) handleWidgetCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ps := s.loadPlugins(r.Context())
-	if !mayUseWidget(r.Context(), body.Plugin) {
-		httpErr(w, http.StatusForbidden, errOwnerWidget)
+	owner, ok := newWidgetOwner(r.Context(), body.Plugin, body.Own)
+	if !ok {
+		httpErr(w, http.StatusForbidden, "you can't add this kind of widget")
 		return
 	}
 	m := s.manifestFor(ps, body.Plugin)
@@ -535,7 +541,7 @@ func (s *Server) handleWidgetCreate(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	wd := pluginWidget{ID: newWidgetID(), Plugin: m.ID, Title: clip(body.Title, 60), Enabled: true, Settings: clean}
+	wd := pluginWidget{ID: newWidgetID(), Plugin: m.ID, Title: clip(body.Title, 60), Enabled: true, Settings: clean, Owner: owner}
 	if body.Private != nil {
 		wd.Private = *body.Private
 	}
@@ -561,8 +567,8 @@ func (s *Server) handleWidgetUpdate(w http.ResponseWriter, r *http.Request) {
 		if wd.ID != id {
 			continue
 		}
-		if !mayUseWidget(r.Context(), wd.Plugin) {
-			httpErr(w, http.StatusForbidden, errOwnerWidget)
+		if !mayChangeWidget(r.Context(), *wd) {
+			httpErr(w, http.StatusForbidden, errWidgetRights)
 			return
 		}
 		m := s.manifestFor(ps, wd.Plugin)
@@ -602,8 +608,8 @@ func (s *Server) handleWidgetDelete(w http.ResponseWriter, r *http.Request) {
 	ps := s.loadPlugins(r.Context())
 	id := r.PathValue("id")
 	for _, wd := range ps.Widgets {
-		if wd.ID == id && !mayUseWidget(r.Context(), wd.Plugin) {
-			httpErr(w, http.StatusForbidden, errOwnerWidget)
+		if wd.ID == id && !mayRemoveWidget(r.Context(), wd) {
+			httpErr(w, http.StatusForbidden, errWidgetRights)
 			return
 		}
 	}
@@ -671,11 +677,19 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !mayUseWidget(r.Context(), body.Plugin) {
-		httpErr(w, http.StatusForbidden, errOwnerWidget)
+	ps := s.loadPlugins(r.Context())
+	if _, ok := newWidgetOwner(r.Context(), body.Plugin, true); !ok {
+		httpErr(w, http.StatusForbidden, "you can't add this kind of widget")
 		return
 	}
-	ps := s.loadPlugins(r.Context())
+	// testing changes to a saved widget: only one you may change (its
+	// secret settings are used for the test)
+	for _, wd := range ps.Widgets {
+		if body.ID != "" && wd.ID == body.ID && (!mayChangeWidget(r.Context(), wd) || wd.Plugin != body.Plugin) {
+			httpErr(w, http.StatusForbidden, errWidgetRights)
+			return
+		}
+	}
 	m := s.manifestFor(ps, body.Plugin)
 	if m == nil {
 		httpErr(w, http.StatusBadRequest, "plugin not installed")
@@ -836,7 +850,7 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 	res := s.plugEng.Get(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
 	s.keepState(r.Context(), wd, res.State)
 	out := *res
-	if s.isOwner(r) {
+	if id, ok := s.identify(r); ok && id.can(PermPlugins) {
 		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
 	} else {
 		// Suggestions are for the admin. Errors name the addresses behind

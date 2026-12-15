@@ -136,95 +136,7 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 		host = s.host.Read()
 	}
 
-	// Everything the user typed that can name a machine is an address to
-	// hide; everything secret is a value to hide.
-	red := diag.NewRedactor()
-	red.Address(r.Host)
-	red.Address(host.Hostname)
-	if h, err := os.Hostname(); err == nil {
-		red.Address(h)
-	}
-	for _, t := range tiles {
-		red.Address(t.URL)
-		red.Address(t.StatusURL)
-	}
-	for _, d := range st.Docker {
-		red.Address(d.URL)
-		red.Address(d.HostAddr)
-		red.Address(d.ManageURL)
-		red.Secret(d.Token)
-	}
-	for _, d := range st.Notify.Dests {
-		red.Secret(d.URL) // webhook addresses carry their key
-		red.Secret(d.Token)
-	}
-	if st.Pulse != nil {
-		red.Address(st.Pulse.URL)
-		red.Secret(st.Pulse.Token)
-	}
-	for _, a := range widgetAddresses(s.loadPlugins(ctx)) {
-		red.Address(a)
-	}
-	// sign-in (signin.go): the provider and the client secret; user names
-	// can be email addresses
-	si := s.loadSignIn(ctx)
-	red.Address(si.OIDC.Issuer)
-	red.Address(si.OIDC.PublicURL)
-	red.Address(si.Proxy.LogoutURL)
-	red.Secret(si.OIDC.ClientSecret)
-	red.Secret(si.OIDC.ClientID)
-	if us, err := s.store.Users(ctx); err == nil {
-		for _, u := range us {
-			if len(u.Name) >= 3 && u.Name != "admin" {
-				red.Secret(u.Name)
-			}
-		}
-	}
-	red.Address(st.Appearance.Wallpaper)
-	red.Address(st.Appearance.Fallback)
-	if pages, err := s.store.Pages(ctx); err == nil {
-		for _, p := range pages {
-			if l := lookOf(p); l.Wallpaper != nil {
-				red.Address(*l.Wallpaper)
-			}
-			if l := lookOf(p); l.Fallback != nil {
-				red.Address(*l.Fallback)
-			}
-		}
-	}
-	red.Address(st.Appearance.Logo)
-	if len(st.Weather.Place) >= 3 {
-		red.Secret(st.Weather.Place) // where you live
-	}
-	red.Address(st.Search.Provider)
-	for _, p := range ps.Installed {
-		red.Address(p.Source)
-	}
-	for _, p := range append(s.natives[:len(s.natives):len(s.natives)], s.legacy...) {
-		if p.Manifest != nil {
-			for _, h := range p.Manifest.Permissions.Hosts {
-				red.Keep(h)
-			}
-		}
-	}
-	for _, wd := range ps.Widgets {
-		m := s.manifestFor(ps, wd.Plugin)
-		if m == nil {
-			continue
-		}
-		for _, h := range m.Permissions.Hosts {
-			red.Keep(h)
-		}
-		for _, f := range m.Settings {
-			v, _ := wd.Settings[f.Key].(string)
-			switch f.Type {
-			case "secret":
-				red.Secret(v)
-			case "url", "text":
-				red.Address(v)
-			}
-		}
-	}
+	red := s.redactor(r)
 
 	rep := diagReport{
 		About:     "CasaDash diagnostics. Names are left out, and addresses, emails, passwords and keys are replaced by placeholders such as <host-1>. Please check it before you share it.",
@@ -416,4 +328,111 @@ func procMem() (rss, peak uint64) {
 		}
 	}
 	return rss, peak
+}
+
+// redactor knows every address and secret of this dashboard: the
+// diagnostics report and bug reports pass text through it.
+func (s *Server) redactor(r *http.Request) *diag.Redactor {
+	ctx := r.Context()
+	st := s.loadSettings(ctx)
+	ps := s.loadPlugins(ctx)
+	tiles, _ := s.store.Tiles(ctx)
+	var host hoststats.Stats
+	if s.host != nil {
+		host = s.host.Read()
+	}
+	// Everything the user typed that can name a machine is an address to
+	// hide; everything secret is a value to hide.
+	red := diag.NewRedactor()
+	red.Address(r.Host)
+	red.Address(host.Hostname)
+	if h, err := os.Hostname(); err == nil {
+		red.Address(h)
+	}
+	for _, t := range tiles {
+		red.Address(t.URL)
+		red.Address(t.StatusURL)
+	}
+	for _, d := range st.Docker {
+		red.Address(d.URL)
+		red.Address(d.HostAddr)
+		red.Address(d.ManageURL)
+		red.Secret(d.Token)
+	}
+	for _, d := range st.Notify.Dests {
+		red.Secret(d.URL) // webhook addresses carry their key
+		red.Secret(d.Token)
+	}
+	if st.Pulse != nil {
+		red.Address(st.Pulse.URL)
+		red.Secret(st.Pulse.Token)
+	}
+	for _, a := range widgetAddresses(s.loadPlugins(ctx)) {
+		red.Address(a)
+	}
+	// sign-in (signin.go): the provider and the client secret; user names
+	// can be email addresses
+	si := s.loadSignIn(ctx)
+	red.Address(si.OIDC.Issuer)
+	red.Address(si.OIDC.PublicURL)
+	red.Address(si.Proxy.LogoutURL)
+	red.Secret(si.OIDC.ClientSecret)
+	red.Secret(si.OIDC.ClientID)
+	if us, err := s.store.Users(ctx); err == nil {
+		for _, u := range us {
+			if len(u.Name) >= 3 && u.Name != "admin" {
+				red.Secret(u.Name)
+			}
+			if len(u.DisplayName) >= 3 {
+				red.Secret(u.DisplayName)
+			}
+		}
+	}
+	red.Address(st.Appearance.Wallpaper)
+	red.Address(st.Appearance.Fallback)
+	if pages, err := s.store.Pages(ctx); err == nil {
+		for _, p := range pages {
+			if l := lookOf(p); l.Wallpaper != nil {
+				red.Address(*l.Wallpaper)
+			}
+			if l := lookOf(p); l.Fallback != nil {
+				red.Address(*l.Fallback)
+			}
+		}
+	}
+	red.Address(st.Appearance.Logo)
+	if len(st.Weather.Place) >= 3 {
+		red.Secret(st.Weather.Place) // where you live
+	}
+	red.Address(st.Search.Provider)
+	for _, p := range ps.Installed {
+		red.Address(p.Source)
+	}
+	for _, p := range append(s.natives[:len(s.natives):len(s.natives)], s.legacy...) {
+		if p.Manifest != nil {
+			for _, h := range p.Manifest.Permissions.Hosts {
+				red.Keep(h)
+			}
+		}
+	}
+	for _, wd := range ps.Widgets {
+		m := s.manifestFor(ps, wd.Plugin)
+		if m == nil {
+			continue
+		}
+		for _, h := range m.Permissions.Hosts {
+			red.Keep(h)
+		}
+		for _, f := range m.Settings {
+			v, _ := wd.Settings[f.Key].(string)
+			switch f.Type {
+			case "secret":
+				red.Secret(v)
+			case "url", "text":
+				red.Address(v)
+			}
+		}
+	}
+
+	return red
 }

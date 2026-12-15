@@ -81,6 +81,11 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusForbidden, "this token can't read the dashboard")
 		return
 	}
+	// a token works with its user's rights, as they are now
+	if _, ok := s.tokenUser(r.Context(), tok); !ok {
+		httpErr(w, http.StatusForbidden, "this token's user may no longer use API tokens (or was removed)")
+		return
+	}
 	if r.Method != http.MethodPost {
 		// no server-sent event stream and no sessions to end
 		w.Header().Set("Allow", "POST")
@@ -170,6 +175,10 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 		t := findTool(p.Name)
 		if t == nil {
 			return nil, &rpcError{rpcInvalidParams, "unknown tool " + strconv.Quote(p.Name)}
+		}
+		if who, ok := s.tokenUser(ctx, tok); !ok || !who.can(mcpToolPerm(t.Name)) {
+			return toolResult(map[string]any{"error": "The CasaDash user this token belongs to (" + who.Name + ") isn't allowed to do this. " +
+				"An admin can change their group in CasaDash: Settings → Users."}, true), nil
 		}
 		if t.Scope != "" && !tok.Has(t.Scope) {
 			// listed for every token (clients cache the list, and the admin
@@ -608,4 +617,35 @@ func (s *Server) mcpHostStats(ctx context.Context, _ map[string]any) (map[string
 	}
 	var out map[string]any
 	return out, json.Unmarshal(b, &out)
+}
+
+// tokenUser: the user a token belongs to, if they still may use tokens.
+// Tokens need the Tokens switch, which needs System: their user sees the
+// whole dashboard, so read tools need no filtering; change tools are
+// checked against the user's switches (mcpToolPerm), here and again when
+// the request is approved.
+func (s *Server) tokenUser(ctx context.Context, tok store.APIToken) (identity, bool) {
+	u, err := s.store.UserByID(ctx, tok.UserID)
+	if err != nil {
+		return identity{}, false
+	}
+	id := s.identityOf(ctx, u, "token")
+	return id, id.can(PermTokens) && id.can(PermSystem)
+}
+
+// mcpToolPerm: the switch a tool needs ("" = reading, which Tokens implies).
+func mcpToolPerm(name string) string {
+	switch name {
+	case "container_action":
+		return PermContainers
+	case "scan_network", "network_scan_status", "undo_change":
+		return PermSystem
+	case "install_plugin", "uninstall_plugin", "add_widget", "update_widget", "remove_widget", "reorder_widgets", "plugin_catalog":
+		return PermPlugins
+	case "add_app", "update_app", "remove_app", "add_detected_app", "dismiss_detected_app", "create_group", "update_group",
+		"delete_group", "reorder_groups", "reorder_apps", "create_page", "update_page", "delete_page", "reorder_pages",
+		"set_appearance", "upload_image", "propose_setup":
+		return PermEdit
+	}
+	return ""
 }

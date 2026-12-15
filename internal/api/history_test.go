@@ -76,7 +76,7 @@ func TestHistory(t *testing.T) {
 	_, tl := call("POST", "/api/tiles", map[string]any{"groupId": gid, "name": "Jellyfin", "url": "http://192.168.1.20:8096"}, "")
 	jid := int64(tl["id"].(float64))
 	e := latest()
-	if e["summary"] != `Added app "Jellyfin" to group "Media"` || e["actor"] != "you" {
+	if e["summary"] != `Added app "Jellyfin" to group "Media"` || e["actor"] != "admin" {
 		t.Fatalf("entry: %v", e)
 	}
 	if n := len(entries()); n != 2 {

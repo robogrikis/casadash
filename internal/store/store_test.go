@@ -56,14 +56,14 @@ func TestLayoutOrderAndMerge(t *testing.T) {
 	if err := s.MigrateOwner(ctx, "$2a$10$hash"); err != nil {
 		t.Fatal(err)
 	}
-	if u, ok := s.SessionUser(ctx, "old"); !ok || u.Role != RoleOwner || u.Name != "admin" {
+	if u, ok := s.SessionUser(ctx, "old"); !ok || u.Group != GroupOwner || u.Name != "admin" {
 		t.Fatalf("old session: %+v %v", u, ok)
 	}
-	v, err := s.CreateUser(ctx, User{Name: "Kid", Role: RoleViewer})
+	v, err := s.CreateUser(ctx, User{Name: "Kid", Group: GroupUser})
 	if err != nil || v.Name != "kid" {
 		t.Fatalf("%+v %v", v, err)
 	}
-	if _, err := s.CreateUser(ctx, User{Name: "KID", Role: RoleViewer}); err != ErrNameTaken {
+	if _, err := s.CreateUser(ctx, User{Name: "KID", Group: GroupUser}); err != ErrNameTaken {
 		t.Fatalf("duplicate name: %v", err)
 	}
 	tok, _ := s.NewSession(ctx, v.ID, 3600e9)
@@ -156,7 +156,7 @@ func TestPages(t *testing.T) {
 	s.CreateTile(ctx, Tile{GroupID: g.ID, Widget: "plugin:w1", Size: "2x2"})
 	s.CreateGroup(ctx, home.ID, "Infra")
 
-	cp, err := s.DuplicatePage(ctx, media.ID, "Media copy", false)
+	cp, err := s.DuplicatePage(ctx, media.ID, "Media copy", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

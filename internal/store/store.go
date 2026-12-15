@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -26,6 +27,25 @@ type Page struct {
 	// Look: the page's own appearance settings, as JSON (checked by the
 	// API); what it leaves out follows Settings → Appearance.
 	Look json.RawMessage `json:"look,omitempty"`
+	// Owner: the user whose own page it is; 0 for the shared dashboard.
+	Owner int64 `json:"owner"`
+	// Shared: who else sees it besides its owner (and admins): "u:<user id>",
+	// "g:<group id>", or "all" for everyone logged in.
+	Shared []string `json:"shared"`
+}
+
+func sharedText(sh []string) string {
+	if len(sh) == 0 {
+		return ""
+	}
+	return strings.Join(sh, " ")
+}
+
+func scanShared(t string) []string {
+	if t == "" {
+		return []string{}
+	}
+	return strings.Fields(t)
 }
 
 func lookText(l json.RawMessage) string {
@@ -153,6 +173,11 @@ func migrate(db *sql.DB) error {
 		{"groups", "layout", "TEXT NOT NULL DEFAULT ''"},
 		{"groups", "page_id", "INTEGER NOT NULL DEFAULT 0"},
 		{"sessions", "user_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"pages", "owner", "INTEGER NOT NULL DEFAULT 0"},
+		{"pages", "shared", "TEXT NOT NULL DEFAULT ''"},
+		{"users", "display_name", "TEXT NOT NULL DEFAULT ''"},
+		{"users", "avatar", "TEXT NOT NULL DEFAULT ''"},
+		{"api_tokens", "user_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, c.table, c.col).Scan(&n); err != nil {
@@ -183,7 +208,7 @@ func migrate(db *sql.DB) error {
 // ---- pages ----
 
 func (s *Store) Pages(ctx context.Context) ([]Page, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar, look FROM pages ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar, look, owner, shared FROM pages ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -191,20 +216,21 @@ func (s *Store) Pages(ctx context.Context) ([]Page, error) {
 	out := []Page{}
 	for rows.Next() {
 		var p Page
-		var look string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar, &look); err != nil {
+		var look, shared string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar, &look, &p.Owner, &shared); err != nil {
 			return nil, err
 		}
 		p.Look = scanLook(look)
+		p.Shared = scanShared(shared)
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
-// HomePage is the first page.
+// HomePage is the first page of the shared dashboard.
 func (s *Store) HomePage(ctx context.Context) (Page, error) {
 	var p Page
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, position, public, sidebar FROM pages ORDER BY position, id LIMIT 1`).
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, position, public, sidebar FROM pages ORDER BY owner != 0, position, id LIMIT 1`).
 		Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
@@ -213,8 +239,8 @@ func (s *Store) HomePage(ctx context.Context) (Page, error) {
 }
 
 func (s *Store) CreatePage(ctx context.Context, p Page) (Page, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO pages(name, public, sidebar, look, position) VALUES(?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM pages), 0))`,
-		p.Name, p.Public, p.Sidebar, lookText(p.Look))
+	res, err := s.db.ExecContext(ctx, `INSERT INTO pages(name, public, sidebar, look, owner, shared, position) VALUES(?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM pages), 0))`,
+		p.Name, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared))
 	if err != nil {
 		return Page{}, err
 	}
@@ -224,7 +250,7 @@ func (s *Store) CreatePage(ctx context.Context, p Page) (Page, error) {
 }
 
 func (s *Store) UpdatePage(ctx context.Context, p Page) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=?, look=? WHERE id=?`, p.Name, p.Public, p.Sidebar, lookText(p.Look), p.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=?, look=?, owner=?, shared=? WHERE id=?`, p.Name, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared), p.ID))
 }
 
 // ErrLastPage is returned when deleting the only page.
@@ -238,10 +264,13 @@ func (s *Store) DeletePage(ctx context.Context, id int64) error {
 	}
 	defer tx.Rollback()
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&n); err != nil {
+	// the shared dashboard keeps at least one page; users' own pages can all go
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE owner=0 OR id=?`, id).Scan(&n); err != nil {
 		return err
 	}
-	if n <= 1 {
+	var owner int64
+	_ = tx.QueryRowContext(ctx, `SELECT owner FROM pages WHERE id=?`, id).Scan(&owner)
+	if n <= 1 && owner == 0 {
 		return ErrLastPage
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM groups WHERE page_id=?`, id); err != nil {
@@ -270,7 +299,7 @@ func (s *Store) SetPageOrder(ctx context.Context, ids []int64) error {
 
 // DuplicatePage copies a page with its groups and apps (widgets placed on it
 // show the same widget on both pages). The copy comes right after it.
-func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, public bool) (Page, error) {
+func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, owner int64) (Page, error) {
 	groups, err := s.Layout(ctx)
 	if err != nil {
 		return Page{}, err
@@ -292,8 +321,9 @@ func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, public
 		return Page{}, err
 	}
 	// the copy looks the same
-	p := Page{Name: name, Position: src.Position + 1, Public: public, Sidebar: src.Sidebar, Look: scanLook(look)}
-	res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar, look) VALUES(?,?,?,?,?)`, p.Name, p.Position, p.Public, p.Sidebar, look)
+	// it starts private, belonging to whoever copied it (0: the shared dashboard)
+	p := Page{Name: name, Position: src.Position + 1, Sidebar: src.Sidebar, Look: scanLook(look), Owner: owner, Shared: []string{}}
+	res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar, look, owner) VALUES(?,?,?,?,?,?)`, p.Name, p.Position, p.Public, p.Sidebar, look, owner)
 	if err != nil {
 		return Page{}, err
 	}
@@ -473,7 +503,7 @@ func (s *Store) ReplaceLayout(ctx context.Context, pages []Page, groups []Group)
 	ids := map[int64]int64{}
 	var first int64
 	for i, p := range pages {
-		res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar, look) VALUES(?,?,?,?,?)`, p.Name, i, p.Public, p.Sidebar, lookText(p.Look))
+		res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar, look, owner, shared) VALUES(?,?,?,?,?,?,?)`, p.Name, i, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared))
 		if err != nil {
 			return err
 		}

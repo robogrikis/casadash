@@ -157,9 +157,11 @@ func isHTTP(u string) bool {
 	return (strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) && len(u) < 500 && !strings.ContainsAny(u, " \"'<>\\")
 }
 
-func checkAutoCreate(r string) error {
-	if r != "" && r != store.RoleViewer && r != store.RoleEditor {
-		return errors.New("new users can be viewers or editors (never owners), or not made at all")
+// checkAutoCreate: the group people new to CasaDash are put in ("" = they
+// are refused); never Owner or Admin. handleSignInPut checks that it exists.
+func checkAutoCreate(g string) error {
+	if g == store.GroupOwner || g == store.GroupAdmin {
+		return errors.New("new people can't become owners or admins by signing in; add them to a group without those rights")
 	}
 	return nil
 }
@@ -220,7 +222,10 @@ func (s *Server) proxyUser(r *http.Request) (store.User, bool) {
 	if p.AutoCreate == "" {
 		return store.User{}, false
 	}
-	u, err := s.store.CreateUser(r.Context(), store.User{Name: n, Role: p.AutoCreate})
+	if checkAutoCreate(p.AutoCreate) != nil || !s.groupExists(r.Context(), p.AutoCreate) {
+		return store.User{}, false
+	}
+	u, err := s.store.CreateUser(r.Context(), store.User{Name: n, Group: p.AutoCreate})
 	if errors.Is(err, store.ErrNameTaken) { // made by a request at the same time
 		u, err = s.store.UserByName(r.Context(), n)
 	}
@@ -247,6 +252,12 @@ func (s *Server) handleSignInPut(w http.ResponseWriter, r *http.Request) {
 	if err := si.normalize(prev); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	for _, g := range []string{si.Proxy.AutoCreate, si.OIDC.AutoCreate} {
+		if g != "" && !s.groupExists(r.Context(), g) {
+			httpErr(w, http.StatusBadRequest, "no such group for new people")
+			return
+		}
 	}
 	if si.OIDC.Enabled {
 		if _, err := s.oidc.discover(r.Context(), si.OIDC.Issuer); err != nil {

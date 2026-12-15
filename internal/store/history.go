@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS restore_points (
 type HistoryEntry struct {
 	ID       int64           `json:"id"`
 	At       time.Time       `json:"at"`
-	Actor    string          `json:"actor"`  // "you", or an API token's name
+	Actor    string          `json:"actor"`  // the user's name ("you" before 0.19: the owner), or an API token's name
 	Source   string          `json:"source"` // browser, mcp, undo, restore
 	Batch    string          `json:"-"`
 	Summary  string          `json:"summary"`
@@ -226,9 +226,10 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 	// upserts, never INSERT OR REPLACE: replacing a group would delete its
 	// tiles (ON DELETE CASCADE)
 	for _, p := range c.Pages {
-		if err := exec(`INSERT INTO pages(id, name, position, public, sidebar, look) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(id) DO UPDATE SET name=excluded.name, position=excluded.position, public=excluded.public, sidebar=excluded.sidebar, look=excluded.look`,
-			p.ID, p.Name, p.Position, p.Public, p.Sidebar, lookText(p.Look)); err != nil {
+		if err := exec(`INSERT INTO pages(id, name, position, public, sidebar, look, owner, shared) VALUES(?,?,?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET name=excluded.name, position=excluded.position, public=excluded.public, sidebar=excluded.sidebar, look=excluded.look,
+			owner=excluded.owner, shared=excluded.shared`,
+			p.ID, p.Name, p.Position, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared)); err != nil {
 			return err
 		}
 	}

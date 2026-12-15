@@ -17,7 +17,7 @@ func TestTokens(t *testing.T) {
 	}
 	defer s.Close()
 
-	plain, tok, err := s.CreateToken(ctx, "Claude Code", []string{ScopeRead}, nil)
+	plain, tok, err := s.CreateToken(ctx, 1, "Claude Code", []string{ScopeRead}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestTokens(t *testing.T) {
 	}
 
 	past := time.Now().Add(-time.Hour)
-	old, _, _ := s.CreateToken(ctx, "old", []string{ScopeRead}, &past)
+	old, _, _ := s.CreateToken(ctx, 1, "old", []string{ScopeRead}, &past)
 	if _, err := s.CheckToken(ctx, old); !errors.Is(err, ErrBadToken) {
 		t.Errorf("expired token accepted: %v", err)
 	}

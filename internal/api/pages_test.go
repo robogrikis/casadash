@@ -130,7 +130,7 @@ func adminRequest(t *testing.T, s *Server, method, target string) *http.Request 
 	t.Helper()
 	owner, err := s.store.Owner(context.Background())
 	if err != nil {
-		owner, err = s.store.CreateUser(context.Background(), store.User{Name: "admin", Role: store.RoleOwner})
+		owner, err = s.store.CreateUser(context.Background(), store.User{Name: "admin", Group: store.GroupOwner})
 	}
 	if err != nil {
 		t.Fatal(err)

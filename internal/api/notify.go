@@ -66,6 +66,7 @@ type NotifySettings struct {
 	Detected NotifySource `json:"detected"` // new detected apps
 	Tokens   NotifySource `json:"tokens"`   // API tokens about to expire
 	Releases NotifySource `json:"releases"` // off by default: asks GitHub
+	Reports  NotifySource `json:"reports"`  // problems users report from the dashboard
 	// HealthSkip: groups whose apps don't notify
 	HealthSkip []int64 `json:"healthSkip"`
 	// Quiet hours: nothing is pushed between From and To (the bell still
@@ -81,7 +82,7 @@ type NotifySettings struct {
 func defaultNotify() NotifySettings {
 	n := NotifySettings{
 		Health: NotifySource{On: true}, Actions: NotifySource{On: true}, AI: NotifySource{On: true},
-		Detected: NotifySource{On: true}, Tokens: NotifySource{On: true},
+		Detected: NotifySource{On: true}, Tokens: NotifySource{On: true}, Reports: NotifySource{On: true},
 		HealthSkip: []int64{}, Dests: []NotifyDest{},
 	}
 	n.Quiet.From, n.Quiet.To = "22:00", "07:00"
@@ -102,6 +103,8 @@ func (n NotifySettings) source(name string) NotifySource {
 		return n.Tokens
 	case "releases":
 		return n.Releases
+	case "reports":
+		return n.Reports
 	}
 	return NotifySource{}
 }
@@ -233,7 +236,11 @@ func (s *Server) notify(ctx context.Context, n store.Notification) {
 	if !src.On {
 		return
 	}
-	n.Title, n.Body = clip(n.Title, 200), clip(n.Body, 1000)
+	limit := 1000
+	if n.Source == "reports" { // the message, then the log lines
+		limit = 4000
+	}
+	n.Title, n.Body = clip(n.Title, 200), clip(n.Body, limit)
 	if n.Level == "" {
 		n.Level = "info"
 	}

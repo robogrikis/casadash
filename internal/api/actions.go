@@ -241,6 +241,13 @@ func (s *Server) handleActionDecide(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "too many parts selected")
 		return
 	}
+	if approve {
+		// both the token's user and the approver must be allowed to do it
+		if code, msg := s.mayApprove(r, r.PathValue("id")); code != 0 {
+			httpErr(w, code, msg)
+			return
+		}
+	}
 	a, err := s.actions.decide(r.PathValue("id"), approve, body.Select)
 	switch {
 	case errors.Is(err, errNotFound):
@@ -315,4 +322,31 @@ func (s *Server) waitAction(ctx context.Context, a *pendingAction) (map[string]a
 	case <-ctx.Done():
 	}
 	return actionAnswer(s.actions.snapshot(a))
+}
+
+// mayApprove: the request's tool is within the rights of the token's user
+// (as they are now) and of the admin approving it.
+func (s *Server) mayApprove(r *http.Request, id string) (int, string) {
+	var tool string
+	var tokenID int64
+	if a := s.actions.find(id); a != nil {
+		snap := s.actions.snapshot(a)
+		tool, tokenID = snap.Tool, snap.TokenID
+	}
+	if tool == "" {
+		return 0, "" // decide answers for requests that are gone
+	}
+	perm := mcpToolPerm(tool)
+	if me, ok := userFrom(r.Context()); ok && !me.can(perm) {
+		return http.StatusForbidden, "you aren't allowed to do this yourself, so you can't approve it"
+	}
+	toks, _ := s.store.Tokens(r.Context())
+	for _, t := range toks {
+		if t.ID == tokenID {
+			if who, ok := s.tokenUser(r.Context(), t); ok && who.can(perm) {
+				return 0, ""
+			}
+		}
+	}
+	return http.StatusForbidden, "the token's user isn't allowed to do this (any more); reject it"
 }

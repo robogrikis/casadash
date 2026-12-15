@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/robogrikis/casadash/internal/store"
@@ -18,6 +20,39 @@ type pageBody struct {
 	Sidebar *bool  `json:"sidebar"`
 	// Look: the page's own appearance settings; {} = all from the default
 	Look *json.RawMessage `json:"look"`
+	// Shared: who else sees it ("u:<id>", "g:<group>", "all")
+	Shared *[]string `json:"shared"`
+	// Own: make it the caller's own page (always so without Edit)
+	Own bool `json:"own"`
+}
+
+// cleanShared checks a share list: known users and groups, each once.
+func (s *Server) cleanShared(ctx context.Context, in []string) ([]string, error) {
+	us, _ := s.store.Users(ctx)
+	out := []string{}
+	for _, x := range in {
+		ok := x == "all"
+		if strings.HasPrefix(x, "u:") {
+			for _, u := range us {
+				ok = ok || x == "u:"+strconv.FormatInt(u.ID, 10)
+			}
+		}
+		if strings.HasPrefix(x, "g:") {
+			ok = s.groupExists(ctx, strings.TrimPrefix(x, "g:"))
+		}
+		if !ok {
+			return nil, errors.New("share with users, groups or everyone logged in")
+		}
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+// mayPublish: making a page visible to visitors needs Edit or System.
+func mayPublish(ctx context.Context) bool {
+	return canCtx(ctx, PermEdit) || canCtx(ctx, PermSystem)
 }
 
 func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
@@ -26,10 +61,26 @@ func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "name required")
 		return
 	}
-	// new pages are private until the admin makes them public
-	p := store.Page{Name: clip(b.Name, 40), Sidebar: true}
-	if b.Public != nil {
-		p.Public = *b.Public
+	// new pages are private until the admin makes them public; without
+	// Edit they are the user's own
+	p := store.Page{Name: clip(b.Name, 40), Sidebar: true, Shared: []string{}}
+	if me, ok := userFrom(r.Context()); ok && (b.Own || !me.can(PermEdit)) {
+		p.Owner = me.ID
+	}
+	if b.Public != nil && *b.Public {
+		if !mayPublish(r.Context()) {
+			httpErr(w, http.StatusForbidden, "only admins and managers make pages public; share it with people instead")
+			return
+		}
+		p.Public = true
+	}
+	if b.Shared != nil {
+		sh, err := s.cleanShared(r.Context(), *b.Shared)
+		if err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		p.Shared = sh
 	}
 	if b.Sidebar != nil {
 		p.Sidebar = *b.Sidebar
@@ -60,8 +111,20 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 	if name := clip(b.Name, 40); name != "" {
 		p.Name = name
 	}
-	if b.Public != nil {
+	if b.Public != nil && *b.Public != p.Public {
+		if !mayPublish(r.Context()) {
+			httpErr(w, http.StatusForbidden, "only admins and managers make pages public; share it with people instead")
+			return
+		}
 		p.Public = *b.Public
+	}
+	if b.Shared != nil {
+		sh, err := s.cleanShared(r.Context(), *b.Shared)
+		if err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		p.Shared = sh
 	}
 	if b.Sidebar != nil {
 		p.Sidebar = *b.Sidebar
@@ -76,6 +139,11 @@ func (s *Server) handleDeletePage(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	p, ok := s.page(r.Context(), id)
+	if me, signed := userFrom(r.Context()); !ok || signed && !me.removesPage(p) {
+		httpErr(w, http.StatusNotFound, errNoPage)
 		return
 	}
 	if err := s.store.DeletePage(r.Context(), id); errors.Is(err, store.ErrLastPage) {
@@ -96,16 +164,22 @@ func (s *Server) handleDuplicatePage(w http.ResponseWriter, r *http.Request) {
 	var b pageBody
 	_ = readJSON(r, &b)
 	src, ok := s.page(r.Context(), id)
-	if !ok {
+	me, signed := userFrom(r.Context())
+	if !ok || signed && !me.seesPage(src) {
 		httpErr(w, http.StatusNotFound, "page not found")
 		return
+	}
+	// the copy is the user's own unless they edit the shared dashboard
+	var owner int64
+	if signed && (b.Own || !me.can(PermEdit)) {
+		owner = me.ID
 	}
 	name := clip(b.Name, 40)
 	if name == "" {
 		name = clip(src.Name+" copy", 40)
 	}
 	// the copy starts private, whatever the original is
-	p, err := s.store.DuplicatePage(r.Context(), id, name, false)
+	p, err := s.store.DuplicatePage(r.Context(), id, name, owner)
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -125,9 +199,14 @@ func (s *Server) handlePageOrder(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// the pages this user may move keep the places they have, in the new
+	// order; the others stay where they are
+	me, signed := userFrom(r.Context())
 	have := map[int64]bool{}
 	for _, p := range pages {
-		have[p.ID] = true
+		if !signed || me.editsPage(p) {
+			have[p.ID] = true
+		}
 	}
 	seen := map[int64]bool{}
 	for _, id := range ids {
@@ -137,11 +216,21 @@ func (s *Server) handlePageOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 	}
-	if len(ids) != len(pages) {
-		httpErr(w, http.StatusBadRequest, "list every page once")
+	if len(ids) != len(have) {
+		httpErr(w, http.StatusBadRequest, "list every page you can change, once")
 		return
 	}
-	s.storeResult(w, s.store.SetPageOrder(r.Context(), ids))
+	full := make([]int64, 0, len(pages))
+	next := 0
+	for _, p := range pages {
+		if have[p.ID] {
+			full = append(full, ids[next])
+			next++
+		} else {
+			full = append(full, p.ID)
+		}
+	}
+	s.storeResult(w, s.store.SetPageOrder(r.Context(), full))
 }
 
 // pageOrHome returns id if that page exists, or the home page for 0.
@@ -164,12 +253,13 @@ func (s *Server) page(ctx context.Context, id int64) (store.Page, bool) {
 	return store.Page{}, false
 }
 
-// ---------- what visitors may see ----------
+// ---------- what visitors and users may see ----------
 
-// view is what one visitor may see. The logged-in admin sees everything;
-// a visitor sees public pages, the apps on them that aren't private, and
-// widgets that aren't private and are shown on such a page (placed in one
-// of its groups, or in the side column of a page that shows it).
+// view is what one caller may see. Admins (System) see everything. Others
+// see the pages they may (access.go), the apps on them (visitors only those
+// that aren't private), and the widgets they may: placed on such a page, or
+// in the side column of one (shared widgets visitors may see, or for a
+// logged-in user also private ones), plus their own widgets.
 type view struct {
 	all     bool
 	pages   map[int64]bool
@@ -182,8 +272,9 @@ func (v view) page(id int64) bool     { return v.all || v.pages[id] }
 func (v view) tile(id int64) bool     { return v.all || v.tiles[id] }
 func (v view) widget(ref string) bool { return v.all || v.widgets[ref] }
 
-func (s *Server) viewFor(ctx context.Context, authed bool, st Settings, ps pluginState, pages []store.Page, groups []store.Group) view {
-	v := view{all: authed, pages: map[int64]bool{}, tiles: map[int64]bool{}, widgets: map[string]bool{}, placed: map[string]bool{}}
+// viewFor: who is nil for a visitor.
+func (s *Server) viewFor(ctx context.Context, who *identity, st Settings, ps pluginState, pages []store.Page, groups []store.Group) view {
+	v := view{pages: map[int64]bool{}, tiles: map[int64]bool{}, widgets: map[string]bool{}, placed: map[string]bool{}}
 	for _, g := range groups {
 		for _, t := range g.Tiles {
 			if t.Widget != "" {
@@ -191,21 +282,31 @@ func (s *Server) viewFor(ctx context.Context, authed bool, st Settings, ps plugi
 			}
 		}
 	}
-	if authed {
+	if who != nil && who.seesAll() {
+		v.all = true
 		return v
 	}
-	// widgets a visitor may see at all
-	allowed := map[string]bool{"host": st.Widgets.Host && st.Widgets.Public}
+	// widgets the caller may see in the side column, and anywhere placed
+	side := map[string]bool{"host": st.Widgets.Host && (who != nil || st.Widgets.Public)}
+	owned := map[string]bool{} // users' own widgets: seen where their owner placed them
 	for _, wd := range ps.Widgets {
-		if wd.Enabled && !wd.Private {
-			allowed["plugin:"+wd.ID] = true
+		ref := "plugin:" + wd.ID
+		switch {
+		case !wd.Enabled:
+		case wd.Owner != 0:
+			owned[ref] = true
+			if who != nil && wd.Owner == who.ID {
+				v.widgets[ref] = true // yours, anywhere
+			}
+		case !wd.Private || who != nil:
+			side[ref] = true
 		}
 	}
-	side := false
+	sidebar := false
 	for _, p := range pages {
-		if p.Public {
+		if who == nil && p.Public || who != nil && who.seesPage(p) {
 			v.pages[p.ID] = true
-			side = side || p.Sidebar
+			sidebar = sidebar || p.Sidebar
 		}
 	}
 	for _, g := range groups {
@@ -213,7 +314,10 @@ func (s *Server) viewFor(ctx context.Context, authed bool, st Settings, ps plugi
 			continue
 		}
 		for _, t := range g.Tiles {
-			if t.Private || t.Widget != "" && !allowed[t.Widget] {
+			if t.Private && who == nil {
+				continue
+			}
+			if t.Widget != "" && !side[t.Widget] && !owned[t.Widget] && !v.widgets[t.Widget] {
 				continue
 			}
 			v.tiles[t.ID] = true
@@ -222,8 +326,8 @@ func (s *Server) viewFor(ctx context.Context, authed bool, st Settings, ps plugi
 			}
 		}
 	}
-	if side {
-		for ref, ok := range allowed {
+	if sidebar {
+		for ref, ok := range side {
 			if ok && !v.placed[ref] {
 				v.widgets[ref] = true
 			}
@@ -235,11 +339,14 @@ func (s *Server) viewFor(ctx context.Context, authed bool, st Settings, ps plugi
 // visitorView builds the view for the caller of a request.
 func (s *Server) visitorView(r *http.Request) view {
 	ctx := r.Context()
-	authed := s.isAuthed(r)
-	if authed {
-		return view{all: true}
+	var who *identity
+	if id, ok := s.identify(r); ok {
+		if id.seesAll() {
+			return view{all: true}
+		}
+		who = &id
 	}
 	pages, _ := s.store.Pages(ctx)
 	groups, _ := s.store.Layout(ctx)
-	return s.viewFor(ctx, false, s.loadSettings(ctx), s.loadPlugins(ctx), pages, groups)
+	return s.viewFor(ctx, who, s.loadSettings(ctx), s.loadPlugins(ctx), pages, groups)
 }

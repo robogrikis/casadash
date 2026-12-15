@@ -54,6 +54,10 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "user":
+			// owner recovery, on the server only (user.go)
+			runUser(os.Args[2:])
+			return
 		case "token":
 			b := make([]byte, 24)
 			if _, err := rand.Read(b); err != nil {

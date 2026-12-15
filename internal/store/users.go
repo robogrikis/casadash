@@ -21,44 +21,47 @@ CREATE TABLE IF NOT EXISTS users (
 	hash TEXT NOT NULL DEFAULT '',
 	created INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_groups (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	perms TEXT NOT NULL DEFAULT ''
+);
 `
 
-// Roles, from most to least allowed.
+// Groups a user can be in. The presets are built in (internal/api/perms.go
+// has their permissions); the admin can add custom groups (user_groups).
 const (
-	RoleOwner  = "owner"
-	RoleEditor = "editor"
-	RoleViewer = "viewer"
+	GroupOwner   = "owner"
+	GroupAdmin   = "admin"
+	GroupManager = "manager"
+	GroupUser    = "user"
 )
 
-// RoleRank: higher can do more; 0 for an unknown role.
-func RoleRank(role string) int {
-	switch role {
-	case RoleOwner:
-		return 3
-	case RoleEditor:
-		return 2
-	case RoleViewer:
-		return 1
-	}
-	return 0
+type User struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Group       string `json:"group"` // stored in the role column
+	Hash        string `json:"-"`
+	Created     int64  `json:"created"`
+	DisplayName string `json:"displayName"`
+	Avatar      string `json:"avatar"` // /uploads/... or ""
 }
 
-type User struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Role    string `json:"role"`
-	Hash    string `json:"-"`
-	Created int64  `json:"created"`
+// CustomGroup: a group the admin made, with its permission switches.
+type CustomGroup struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Perms []string `json:"perms"`
 }
 
 // ErrNameTaken: another user has that name.
 var ErrNameTaken = errors.New("there is already a user with that name")
 
-const userCols = `id, name, role, hash, created`
+const userCols = `id, name, role, hash, created, display_name, avatar`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Name, &u.Role, &u.Hash, &u.Created)
+	err := row.Scan(&u.ID, &u.Name, &u.Group, &u.Hash, &u.Created, &u.DisplayName, &u.Avatar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -102,7 +105,7 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 		return u, ErrNameTaken
 	}
 	u.Created = time.Now().Unix()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO users(name, role, hash, created) VALUES(?,?,?,?)`, u.Name, u.Role, u.Hash, u.Created)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO users(name, role, hash, created, display_name, avatar) VALUES(?,?,?,?,?,?)`, u.Name, u.Group, u.Hash, u.Created, u.DisplayName, u.Avatar)
 	if err != nil {
 		return u, err
 	}
@@ -110,21 +113,104 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	return u, nil
 }
 
-// UpdateUser saves the name, role and password hash.
+// UpdateUser saves the name, group, password hash and profile.
 func (s *Store) UpdateUser(ctx context.Context, u User) error {
 	u.Name = strings.ToLower(u.Name)
 	if other, err := s.UserByName(ctx, u.Name); err == nil && other.ID != u.ID {
 		return ErrNameTaken
 	}
-	return affected(s.db.ExecContext(ctx, `UPDATE users SET name=?, role=?, hash=? WHERE id=?`, u.Name, u.Role, u.Hash, u.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE users SET name=?, role=?, hash=?, display_name=?, avatar=? WHERE id=?`, u.Name, u.Group, u.Hash, u.DisplayName, u.Avatar, u.ID))
 }
 
-// DeleteUser removes a user and signs them out everywhere.
+// DeleteUser removes a user with their API tokens and own pages, and signs
+// them out everywhere.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
-	if err := affected(s.db.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id)); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return s.DeleteUserSessions(ctx, id)
+	defer tx.Rollback()
+	if err := affected(tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id)); err != nil {
+		return err
+	}
+	for _, q := range []string{`DELETE FROM sessions WHERE user_id=?`, `DELETE FROM api_tokens WHERE user_id=?`,
+		`DELETE FROM groups WHERE page_id IN (SELECT id FROM pages WHERE owner=?)`, `DELETE FROM pages WHERE owner=?`} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SetOwner hands ownership to another user; the old owner becomes an admin.
+func (s *Store) SetOwner(ctx context.Context, newOwner int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET role=? WHERE role=? AND id != ?`, GroupAdmin, GroupOwner, newOwner); err != nil {
+		return err
+	}
+	if err := affected(tx.ExecContext(ctx, `UPDATE users SET role=? WHERE id=?`, GroupOwner, newOwner)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ---- custom groups ----
+
+func (s *Store) CustomGroups(ctx context.Context) ([]CustomGroup, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, perms FROM user_groups ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CustomGroup{}
+	for rows.Next() {
+		var g CustomGroup
+		var perms string
+		if err := rows.Scan(&g.ID, &g.Name, &perms); err != nil {
+			return nil, err
+		}
+		g.Perms = strings.Fields(perms)
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// SaveCustomGroup adds a group (empty ID) or changes one.
+func (s *Store) SaveCustomGroup(ctx context.Context, g CustomGroup) (CustomGroup, error) {
+	if g.ID == "" {
+		id, err := randomHex(4)
+		if err != nil {
+			return g, err
+		}
+		g.ID = "g" + id
+		_, err = s.db.ExecContext(ctx, `INSERT INTO user_groups(id, name, perms) VALUES(?,?,?)`, g.ID, g.Name, strings.Join(g.Perms, " "))
+		return g, err
+	}
+	return g, affected(s.db.ExecContext(ctx, `UPDATE user_groups SET name=?, perms=? WHERE id=?`, g.Name, strings.Join(g.Perms, " "), g.ID))
+}
+
+// InsertCustomGroup adds a group with a given id (restoring a backup).
+func (s *Store) InsertCustomGroup(ctx context.Context, g CustomGroup) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO user_groups(id, name, perms) VALUES(?,?,?)`, g.ID, g.Name, strings.Join(g.Perms, " "))
+	return err
+}
+
+// ErrGroupInUse: users are still in the group.
+var ErrGroupInUse = errors.New("move its users to another group first")
+
+func (s *Store) DeleteCustomGroup(ctx context.Context, id string) error {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role=?`, id).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrGroupInUse
+	}
+	return affected(s.db.ExecContext(ctx, `DELETE FROM user_groups WHERE id=?`, id))
 }
 
 // ---- sessions ----
@@ -145,7 +231,7 @@ func (s *Store) SessionUser(ctx context.Context, tok string) (User, bool) {
 	if tok == "" {
 		return User{}, false
 	}
-	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT u.id, u.name, u.role, u.hash, u.created FROM sessions s JOIN users u ON u.id = s.user_id
+	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT u.id, u.name, u.role, u.hash, u.created, u.display_name, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token=? AND s.expires > ?`, tok, time.Now().Unix()))
 	return u, err == nil
 }
@@ -165,9 +251,14 @@ func (s *Store) DeleteUserSessions(ctx context.Context, userID int64) error {
 // sessions from before users existed then belong to the owner.
 func (s *Store) MigrateOwner(ctx context.Context, hash string) error {
 	if _, err := s.Owner(ctx); errors.Is(err, ErrNotFound) && hash != "" {
-		if _, err := s.CreateUser(ctx, User{Name: "admin", Role: RoleOwner, Hash: hash}); err != nil {
+		if _, err := s.CreateUser(ctx, User{Name: "admin", Group: GroupOwner, Hash: hash}); err != nil {
 			return err
 		}
+	}
+	// API tokens from before users belong to the owner too
+	if _, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET user_id = (SELECT id FROM users WHERE role='owner' ORDER BY id LIMIT 1)
+		WHERE user_id = 0 AND EXISTS (SELECT 1 FROM users WHERE role='owner')`); err != nil {
+		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET user_id = (SELECT id FROM users WHERE role='owner' ORDER BY id LIMIT 1)
 		WHERE user_id = 0 AND EXISTS (SELECT 1 FROM users WHERE role='owner')`)

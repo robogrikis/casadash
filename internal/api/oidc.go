@@ -292,7 +292,10 @@ func (s *Server) oidcFinish(r *http.Request) (store.User, error) {
 	if o.AutoCreate == "" {
 		return store.User{}, errSSO{"user", fmt.Sprintf("%q is not a CasaDash user", n)}
 	}
-	u, err := s.store.CreateUser(ctx, store.User{Name: n, Role: o.AutoCreate})
+	if checkAutoCreate(o.AutoCreate) != nil || !s.groupExists(ctx, o.AutoCreate) {
+		return store.User{}, errSSO{"user", "new people can't be added to that group"}
+	}
+	u, err := s.store.CreateUser(ctx, store.User{Name: n, Group: o.AutoCreate})
 	if errors.Is(err, store.ErrNameTaken) {
 		u, err = s.store.UserByName(ctx, n)
 	}
