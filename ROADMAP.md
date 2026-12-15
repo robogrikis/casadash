@@ -65,6 +65,15 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
   - a backup of the database is made first, and the old binary is kept, so a failed start rolls back by itself;
   - progress and the result show in the dashboard (and in the notification center), including after the restart;
   - the Docker agent (`casadash agent`) on other hosts is updated separately, and the dashboard says when its version differs.
+- **change history and undo:** a *History* list (admin only) of every change to the dashboard, so a mistake, or something an AI assistant did through MCP, can be taken back. Today approved MCP actions are kept only in memory for an hour, and the only way back is a JSON backup you made earlier. Ideas to settle:
+  - **change sets:** changes are grouped into one entry per "thing that happened": one edit-mode session when you press Done, one approved MCP request, one AI setup proposal, an import, adding detected apps in one go. Each entry says who made it (you in the browser, an API token by its name, a plugin, an update) and lists what changed in plain words ("added 3 apps to Media, renamed group Tools");
+  - **undo a set:** each entry stores the before and after of what it touched, and *Undo* puts back the before. If a later change touched the same apps, CasaDash says so and lets you undo both together or cancel, never silently overwriting newer work;
+  - **restore points:** an automatic snapshot of the whole layout before risky changes (an MCP setup proposal, an import, an update), so you can go back to "how it was this morning" in one step. This sits alongside JSON backups;
+  - **what can't be undone:** things outside CasaDash, such as starting, stopping or restarting a container, are listed in the history but marked as not undoable. Where an opposite action exists (start after stop), the entry offers it;
+  - **secrets never go into history:** plugin secrets, passwords and tokens are left out of the stored before/after, like backups do;
+  - **keeping it small:** a retention limit (for example the last 200 sets or 90 days) set in Settings, with restore points kept longer;
+  - **MCP:** an assistant can read the history (`list_history`) so it knows what changed and can explain it. An undo it asks for goes through the same approval as other actions;
+  - it ties in with the notification center: "an assistant made 5 changes" can link straight to that entry.
 - **hide apps that are down:** a per-app switch (and a default in Settings for new apps, such as detected links) that hides a tile from the normal dashboard while its health check reports it down. Edit mode still shows it. Only for apps with a health check. Example: the PS5's homebrew links show only while the PS5 is on. Edge cases to settle:
   - right after the page loads, an app that was down last time stays hidden, so tiles don't appear and then vanish;
   - hide only after 2–3 failed checks in a row, and show again on the first good one, so flapping apps don't jump around;
