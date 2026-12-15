@@ -1,10 +1,10 @@
 # Roadmap
 
-## Where things stand: v0.10.x, early testing
+## Where things stand: v0.11.x, early testing
 
 CasaDash works, but it has only been tested in one homelab. Expect rough edges and breaking changes before v1.0.
 
-**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1), detected apps and LAN access for plugins (v0.9), and a read-only MCP server for AI assistants (v0.10). Details per release are below and in the GitHub releases.
+**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1), detected apps and LAN access for plugins (v0.9), a read-only MCP server for AI assistants (v0.10), and MCP actions you approve on the dashboard (v0.11). Details per release are below and in the GitHub releases.
 
 **Needs testing on real hardware**, so please report what breaks:
 
@@ -37,12 +37,12 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 ### 2. AI and MCP
 
 - [x] **Read-only MCP server built into CasaDash (v0.10).** AI assistants (Claude Code, Claude Desktop and other MCP clients) can read the homelab at `/mcp` with tools such as `list_apps`, `app_status`, `docker_containers`, `widget_data` and `detected_apps`, using per-client API tokens made in **Settings → API tokens**. See [docs/mcp.md](docs/mcp.md). An assistant panel inside the dashboard is not planned: an MCP client does that job, with the model you choose (Claude, or a local model).
-- [x] **MCP actions with confirmation.** A token can be allowed to ask for changes: add, edit or remove apps, add or dismiss detected apps, and start, stop or restart containers. Each request waits as a card on the dashboard until the admin approves or rejects it (it expires after 10 minutes); a token can instead be trusted to skip that, leaving the AI client's own prompt as the only check. Settings, plugins and tokens stay out of reach.
+- [x] **MCP actions with confirmation (v0.11).** A token can be allowed to ask for changes: add, edit or remove apps, add or dismiss detected apps, and start, stop or restart containers. Each request waits as a card on the dashboard until the admin approves or rejects it (it expires after 10 minutes); a token can instead be trusted to skip that, leaving the AI client's own prompt as the only check. Settings, plugins and tokens stay out of reach.
 - **AI-assisted setup.** It would scan Docker hosts and the LAN, then propose groups, names, icons and health-check URLs that you accept or reject in one click. The suggested-apps flow and the LAN access for native plugins are the first building blocks.
 
 ### 3. Everything else
 
-- [x] API tokens for automation, used by the MCP server: read-only (v0.10), or allowed to ask for changes
+- [x] API tokens for automation, used by the MCP server: read-only (v0.10), or allowed to ask for changes (v0.11)
 - SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
 - [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)
