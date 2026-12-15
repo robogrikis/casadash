@@ -427,6 +427,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"placed":      placed, // widgets in a group, so not in the side column
 		"hostVisible": st.Widgets.Host && v.widget("host"),
 		"authed":      authed,
+		"suggests":    authed && s.pluginSuggests(r.Context(), ps),
 		"needsSetup":  !s.authConfigured(r.Context()),
 		"dockerEndpoints": func() []map[string]string {
 			out := []map[string]string{}

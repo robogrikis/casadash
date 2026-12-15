@@ -658,8 +658,6 @@ type widgetSummary struct {
 	UI      bool             `json:"ui,omitempty"`
 	Actions []plugins.Action `json:"actions,omitempty"`
 	Private bool             `json:"private,omitempty"`
-	// Suggests: its last result offered apps to add (admin only)
-	Suggests bool `json:"suggests,omitempty"`
 }
 
 func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSummary {
@@ -678,9 +676,6 @@ func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSum
 		}
 		if authed {
 			ws.Actions = m.Actions
-			if res := s.plugEng.Peek(wd.ID); res != nil && len(res.Suggestions) > 0 {
-				ws.Suggests = true
-			}
 		}
 		out = append(out, ws)
 	}
@@ -750,10 +745,17 @@ func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, err := s.plugEng.RunAction(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), m, wd.Settings, body.Action)
-		if err == nil {
+		if err == nil && res.Error == "" && m.Code != nil {
+			// a code plugin's action returns the whole widget: keep it as
+			// the latest result (also for hidden widgets and Detected apps)
 			s.keepState(r.Context(), wd, res.State)
+			s.plugEng.Put(wd.ID, m, wd.Settings, res)
+		} else {
+			if err == nil {
+				s.keepState(r.Context(), wd, res.State)
+			}
+			s.plugEng.Forget(wd.ID) // show the new state on the next refresh
 		}
-		s.plugEng.Forget(wd.ID) // show the new state on the next refresh
 		if err != nil {
 			httpErr(w, http.StatusBadGateway, err.Error())
 			return

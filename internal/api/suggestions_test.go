@@ -96,6 +96,22 @@ func TestPluginSuggestions(t *testing.T) {
 	if ps := s.loadPlugins(ctx); string(ps.Widgets[0].State) != `{"Runs":2}` {
 		t.Errorf("state after action: %s", ps.Widgets[0].State)
 	}
+	// the action's result is the widget's latest: no extra run
+	if res := s.plugEng.Peek(id); res == nil || len(res.Suggestions) != 2 || !s.pluginSuggests(ctx, s.loadPlugins(ctx)) {
+		t.Errorf("action result not kept: %+v", res)
+	}
+	// a widget off the dashboard still offers its apps in Detected apps
+	if code, _ := call(t, s.handleWidgetUpdate, "PUT", "/", map[string]any{"title": "PS5", "enabled": false}, "id", id); code != 200 {
+		t.Fatalf("hide: %d", code)
+	}
+	rec := httptest.NewRecorder()
+	s.handleSuggestions(rec, httptest.NewRequest("GET", "/", nil))
+	var hidden struct{ Items []suggestion }
+	_ = json.Unmarshal(rec.Body.Bytes(), &hidden)
+	if len(hidden.Items) != 2 {
+		t.Errorf("hidden widget's suggestions: %s", rec.Body.String())
+	}
+	call(t, s.handleWidgetUpdate, "PUT", "/", map[string]any{"title": "PS5", "enabled": true}, "id", id)
 
 	// dismissed and already-added links are left out
 	if code, _ := call(t, s.handleSuggestionDismiss, "POST", "/", map[string]string{"key": "port:6969"}, "id", id); code != 200 {
@@ -115,7 +131,7 @@ func TestPluginSuggestions(t *testing.T) {
 	if code, _ := call(t, s.handleSuggestionRestore, "DELETE", "/", nil, "id", id); code != 200 {
 		t.Fatalf("restore: %d", code)
 	}
-	rec := httptest.NewRecorder()
+	rec = httptest.NewRecorder()
 	s.handleSuggestions(rec, httptest.NewRequest("GET", "/", nil))
 	var resp struct {
 		Items     []suggestion

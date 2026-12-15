@@ -88,6 +88,8 @@ export interface AppState {
   /** the host stats widget may be shown to this visitor */
   hostVisible: boolean
   authed: boolean
+  /** admin: a plugin widget (shown or hidden) found apps to add */
+  suggests?: boolean
   needsSetup: boolean
   dockerEndpoints: { id: string; name: string }[]
 }
@@ -227,6 +229,8 @@ export interface PluginManifest {
   /** lan: may ask CasaDash to search the local network (native plugins only) */
   permissions?: { hosts?: string[]; lan?: boolean }
   widget?: { type: string }
+  /** buttons the admin can press, e.g. Scan */
+  actions?: PluginAction[]
   /** set for code (WebAssembly) plugins */
   code?: { wasm: string; sha256: string; every?: string }
 }
@@ -304,8 +308,6 @@ export interface WidgetSummary {
   /** only sent to logged-in admins */
   actions?: PluginAction[]
   private?: boolean
-  /** admin only: its last result offered apps to add */
-  suggests?: boolean
 }
 
 export interface AboutInfo {

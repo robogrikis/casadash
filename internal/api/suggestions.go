@@ -136,7 +136,8 @@ func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 	for _, wd := range ps.Widgets {
 		hidden += len(wd.Dismissed)
 		p := s.pluginPkg(ps, wd.Plugin)
-		if !wd.Enabled || p == nil || p.Manifest == nil || p.Manifest.Code == nil {
+		// hidden widgets too: a plugin can be used only to find apps
+		if p == nil || p.Manifest == nil || p.Manifest.Code == nil {
 			continue
 		}
 		res := s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
@@ -151,6 +152,17 @@ func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "dismissed": hidden})
+}
+
+// pluginSuggests: some plugin widget's latest result, shown or hidden,
+// offers apps to add (for the admin's Detected apps button).
+func (s *Server) pluginSuggests(ctx context.Context, ps pluginState) bool {
+	for _, wd := range ps.Widgets {
+		if res := s.plugEng.Peek(wd.ID); res != nil && len(s.openSuggestions(ctx, wd, res.Suggestions)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // handleDismiss hides one suggestion: {"key"} for Docker, plus "widget"

@@ -227,6 +227,20 @@ func (e *Engine) record(widget string, took time.Duration, errText string, size,
 	}
 }
 
+// Put makes res the widget's latest result, e.g. after an action that
+// returns the whole widget, so the next refresh doesn't run it again.
+func (e *Engine) Put(cacheKey string, m *Manifest, settings map[string]any, res *Result) {
+	ttl, _ := m.Every()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for k := range e.cache {
+		if strings.HasPrefix(k, cacheKey+"|") {
+			delete(e.cache, k)
+		}
+	}
+	e.cache[cacheKey+"|"+settingsHash(m, settings)] = cached{res: res, at: e.Now(), ttl: ttl}
+}
+
 // Peek returns the latest cached result of a widget without running it
 // (nil if it hasn't run yet).
 func (e *Engine) Peek(widgetID string) *Result {

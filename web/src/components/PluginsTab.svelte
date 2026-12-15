@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginManifest, type PluginView, type PluginWidget, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
+  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginAction, type PluginManifest, type PluginView, type PluginWidget, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
   import { markdown } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
@@ -157,6 +157,7 @@
     const values: Record<string, unknown> = {}
     for (const f of m.settings ?? []) values[f.key] = w.settings[f.key] ?? (f.type === 'bool' ? false : '')
     edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values, dismissed: w.dismissed?.length ?? 0 }
+    saved = JSON.stringify(body())
     preview = null
     previewErr = ''
   }
@@ -180,6 +181,27 @@
     } catch (e) {
       previewErr = (e as Error).message
     }
+  }
+  // run one of the plugin's actions (e.g. Scan) with the saved settings,
+  // also for a widget that isn't shown on the dashboard
+  let saved = $state('') // the settings as saved, to know when the form differs
+  let changed = $derived(!!edit?.id && JSON.stringify(body()) !== saved)
+  async function runAction(a: PluginAction) {
+    if (!edit?.id || !confirm(a.confirm || `${a.label}?`)) return
+    preview = null
+    previewErr = `${a.label}…`
+    try {
+      preview = await api.post<WidgetResult>(`/api/widgets/plugin/${encodeURIComponent(edit.id)}/action`, { action: a.id })
+      previewErr = ''
+      store.load()
+    } catch (e) {
+      previewErr = (e as Error).message
+    }
+  }
+  function openDetected() {
+    edit = null
+    store.settingsOpen = false
+    store.dockerOpen = true
   }
   async function restoreDismissed() {
     if (!edit) return
@@ -242,6 +264,11 @@
   {/each}
   <div class="row">
     <button class="btn" onclick={test}>Test</button>
+    {#if edit.id}
+      {#each edit.plugin.actions ?? [] as a (a.id)}
+        <button class="btn" onclick={() => runAction(a)} disabled={changed} title={changed ? 'Save the widget first: actions use the saved settings' : ''}>{a.label}</button>
+      {/each}
+    {/if}
     <button class="btn primary" onclick={saveWidget} disabled={busy}><Icon name="check" /> {edit.id ? 'Save widget' : 'Add widget'}</button>
   </div>
   {#if edit.dismissed}
@@ -250,10 +277,16 @@
       <button class="link" onclick={restoreDismissed}>Suggest them again</button>
     </p>
   {/if}
-  {#if previewErr}<p class="small" class:err-text={previewErr !== 'Testing…'}>{previewErr}</p>{/if}
+  {#if edit.id && edit.plugin.actions?.length}
+    <p class="muted small">{changed ? 'Save the widget to use ' + edit.plugin.actions.map((a) => a.label).join(', ') + ' with these settings.' : 'Buttons work even when the widget is off the dashboard.'}</p>
+  {/if}
+  {#if previewErr}<p class="small" class:err-text={!previewErr.endsWith('…')}>{previewErr}</p>{/if}
   {#if preview}
     <div class="preview">
       <p class="small">✓ Works{preview.title ? `: ${preview.title}` : ''}</p>
+      {#if preview.suggestions?.length}
+        <button class="link small" onclick={openDetected}>{preview.suggestions.length} found app{preview.suggestions.length === 1 ? '' : 's'} to add →</button>
+      {/if}
       {#if preview.items}
         <ul class="small">{#each preview.items.slice(0, 5) as it, i (i)}<li>{it.title}{#if it.meta} <span class="muted">· {it.meta}</span>{/if}</li>{/each}</ul>
       {/if}

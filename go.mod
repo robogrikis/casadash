@@ -3,7 +3,7 @@ module github.com/robogrikis/casadash
 go 1.27.4
 
 require (
-	github.com/robogrikis/casadash-plugins v0.0.0-20261215000343-2b10c6b5ccf3
+	github.com/robogrikis/casadash-plugins v0.0.0-20261215003410-625685f62598
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/crypto v0.60.0
 	gopkg.in/yaml.v3 v3.0.1
