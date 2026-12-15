@@ -269,11 +269,12 @@ func result(m *Manifest, sc scrubber, now time.Time, out []byte) (*Result, error
 			Value   any     `json:"value"`
 			Percent float64 `json:"percent"`
 		} `json:"meters"`
-		Items       []Item          `json:"items"`
-		Data        any             `json:"data"`
-		Suggestions []Suggestion    `json:"suggestions"`
-		State       json.RawMessage `json:"state"`
-		Error       string          `json:"error"`
+		Items       []Item            `json:"items"`
+		Data        any               `json:"data"`
+		Suggestions []Suggestion      `json:"suggestions"`
+		Found       map[string]string `json:"found"`
+		State       json.RawMessage   `json:"state"`
+		Error       string            `json:"error"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, errors.New("plugin output is not valid JSON")
@@ -315,6 +316,19 @@ func result(m *Manifest, sc scrubber, now time.Time, out []byte) (*Result, error
 			sg.Name = sg.URL
 		}
 		res.Suggestions = append(res.Suggestions, sg)
+	}
+	// only for the plugin's own text and url settings (never secrets)
+	for _, f := range m.Settings {
+		v, ok := raw.Found[f.Key]
+		if !ok || (f.Type != "text" && f.Type != "url") || len(res.Found) == 8 {
+			continue
+		}
+		if v = sc.clip(v, 200); v != "" {
+			if res.Found == nil {
+				res.Found = map[string]string{}
+			}
+			res.Found[f.Key] = v
+		}
 	}
 	if len(raw.State) > 0 && string(raw.State) != "null" {
 		if len(raw.State) > maxState {

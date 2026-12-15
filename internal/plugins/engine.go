@@ -35,6 +35,9 @@ type Result struct {
 	Data json.RawMessage `json:"data,omitempty"`
 	// Suggestions are links a code plugin proposes as app tiles (admin only).
 	Suggestions []Suggestion `json:"suggestions,omitempty"`
+	// Found are values a code plugin found for its own text or url
+	// settings, e.g. a device's address (admin only, for the widget editor).
+	Found map[string]string `json:"found,omitempty"`
 	// State is what a code plugin wants back on its next run (kept per widget
 	// by the server; never sent to browsers).
 	State json.RawMessage `json:"-"`

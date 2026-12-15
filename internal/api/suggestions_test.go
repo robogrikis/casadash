@@ -16,6 +16,7 @@ import (
 func lanSuggester(t *testing.T, s *Server) {
 	t.Helper()
 	m, err := plugins.ParseNative([]byte(`{"api":1,"id":"sugtest","name":"Suggest test","version":"1.0.0",
+		"settings":[{"key":"ip","label":"Address","type":"text"},{"key":"tok","label":"Token","type":"secret"}],
 		"permissions":{"lan":true},"actions":[{"id":"scan","label":"Scan"}],"code":{"every":"1m"}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func lanSuggester(t *testing.T, s *Server) {
 			"title": "lan: " + granted.Error,
 			"link":  "http://192.168.1.x/" + strings.Join(in.Dismissed, ","),
 			"state": map[string]int{"Runs": in.State.Runs + 1},
+			"found": map[string]string{"ip": "192.168.1.x", "tok": "leak", "other": "x"},
 			"suggestions": []map[string]string{
 				{"key": "port:6969", "name": "Web UI", "url": "http://192.168.1.x:6969/"},
 				{"key": "port:9180", "name": "Upload", "url": "http://192.168.1.x:9180/"},
@@ -83,8 +85,12 @@ func TestPluginSuggestions(t *testing.T) {
 	if _, ok := admin["state"]; ok {
 		t.Errorf("state sent to the browser: %v", admin)
 	}
-	if v := data(false); v["suggestions"] != nil {
-		t.Errorf("visitor sees suggestions: %v", v)
+	if v := data(false); v["suggestions"] != nil || v["found"] != nil {
+		t.Errorf("visitor sees suggestions or found values: %v", v)
+	}
+	// found values: only for the plugin's own text/url settings
+	if f, _ := admin["found"].(map[string]any); len(f) != 1 || f["ip"] != "192.168.1.x" {
+		t.Errorf("found: %v", admin["found"])
 	}
 	// state is saved and given back
 	if ps := s.loadPlugins(ctx); string(ps.Widgets[0].State) != `{"Runs":1}` {

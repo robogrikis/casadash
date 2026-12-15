@@ -198,6 +198,14 @@
       previewErr = (e as Error).message
     }
   }
+  async function copy(v: string) {
+    try {
+      await navigator.clipboard.writeText(v)
+      store.toast('Copied')
+    } catch {
+      store.toast('Copying is blocked here: select the text and copy it', 'err')
+    }
+  }
   function openDetected() {
     edit = null
     store.settingsOpen = false
@@ -284,6 +292,14 @@
   {#if preview}
     <div class="preview">
       <p class="small">✓ Works{preview.title ? `: ${preview.title}` : ''}</p>
+      {#each Object.entries(preview.found ?? {}) as [k, v] (k)}
+        {@const f = edit.plugin.settings?.find((x) => x.key === k)}
+        <p class="small found">
+          Found {f?.label ?? k}: <code>{v}</code>
+          <button class="btn small" onclick={() => copy(v)}>Copy</button>
+          {#if edit.values[k] !== v}<button class="btn small" onclick={() => edit && (edit.values[k] = v)}>Use it</button>{:else}<span class="muted">in the box above, press Save to keep it</span>{/if}
+        </p>
+      {/each}
       {#if preview.suggestions?.length}
         <button class="link small" onclick={openDetected}>{preview.suggestions.length} found app{preview.suggestions.length === 1 ? '' : 's'} to add →</button>
       {/if}
@@ -557,6 +573,15 @@
   }
   .small {
     font-size: 12.5px;
+  }
+  .found {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .found code {
+    user-select: all;
   }
   .preview {
     margin-top: 10px;

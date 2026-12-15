@@ -342,6 +342,8 @@ export interface WidgetResult {
   data?: unknown
   /** links the plugin proposes as app tiles (only sent to the admin) */
   suggestions?: PluginSuggestion[]
+  /** admin only: values the plugin found for its settings, e.g. an address */
+  found?: Record<string, string>
   fetched: string
   error?: string
 }

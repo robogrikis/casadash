@@ -784,6 +784,7 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 		// Suggestions are for the admin. Errors name the addresses behind
 		// the widget; visitors don't need them.
 		out.Suggestions = nil
+		out.Found = nil
 		if out.Error != "" {
 			out.Error = visitorWidgetError
 		}
