@@ -116,6 +116,8 @@ func main() {
 		os.Exit(1)
 	}
 
+	go srv.RunNotifier(ctx)
+
 	hs := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),

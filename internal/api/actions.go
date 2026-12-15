@@ -290,6 +290,9 @@ func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APITok
 		out["note"] = "Done without approval in CasaDash (this token is allowed to)."
 		if isErr {
 			delete(out, "note")
+		} else if t.Name != "scan_network" {
+			s.notify(ctx, store.Notification{Source: "ai", Title: tok.Name + " changed the dashboard without asking",
+				Body: a.Summary + ". Undo it in Settings → History if you didn't want it.", Link: "history"})
 		}
 		return out, isErr
 	}
@@ -297,6 +300,8 @@ func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APITok
 		return map[string]any{"error": err.Error()}, true
 	}
 	log.Printf("mcp: token #%d asks for %s (request %s), waiting for approval", tok.ID, t.Name, a.ID)
+	s.notify(ctx, store.Notification{Source: "actions", Title: tok.Name + " asks for your approval",
+		Body: a.Summary, Link: "actions", Key: "action:" + a.ID})
 	return actionAnswer(s.actions.snapshot(a))
 }
 

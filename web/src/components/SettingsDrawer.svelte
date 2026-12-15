@@ -13,11 +13,15 @@
   import PluginsTab from './PluginsTab.svelte'
   import TokensTab from './TokensTab.svelte'
   import HistoryTab from './HistoryTab.svelte'
+  import NotifyTab from './NotifyTab.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  let tab = $state<'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'history' | 'account' | 'about'>('look')
+  type Tab = 'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'history' | 'notify' | 'account' | 'about'
+  // opened from the bell: straight to the right tab
+  let tab = $state<Tab>((store.settingsTab as Tab) || 'look')
+  store.settingsTab = ''
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
   let fbInput = $state<HTMLInputElement>()!
@@ -239,7 +243,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['history', 'History'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
+      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['history', 'History'], ['notify', 'Notifications'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
@@ -536,6 +540,8 @@
         </select>
       </label>
       <p class="muted small">At most the last 500 changes. Restore points are kept 30 days. Click <strong>Save</strong> after changing this.</p>
+    {:else if tab === 'notify'}
+      <NotifyTab bind:n={s.notify} />
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>

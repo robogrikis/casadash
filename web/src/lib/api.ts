@@ -68,6 +68,7 @@ export interface Settings {
   docker: DockerEndpoint[]
   /** how long the change history is kept */
   history: { days: number }
+  notify: NotifySettings
 }
 
 export interface DockerEndpoint {
@@ -446,6 +447,46 @@ export interface ActionRequest {
 }
 
 // ---- change history (internal/api/history.go) ----
+
+export interface NotifySource {
+  on: boolean
+  push: boolean
+}
+
+/** a push destination; url and token come back masked */
+export interface NotifyDest {
+  id: string
+  kind: 'discord' | 'webhook'
+  name: string
+  url: string
+  token?: string
+  enabled: boolean
+  hasUrl?: boolean
+  hasToken?: boolean
+}
+
+export interface NotifySettings {
+  health: NotifySource
+  actions: NotifySource
+  ai: NotifySource
+  detected: NotifySource
+  tokens: NotifySource
+  releases: NotifySource
+  healthSkip: number[]
+  quiet: { on: boolean; from: string; to: string }
+  dests: NotifyDest[]
+}
+
+export interface Notification {
+  id: number
+  at: string
+  source: string
+  level: 'info' | 'warn' | 'ok'
+  title: string
+  body?: string
+  link?: string
+  read: boolean
+}
 
 export interface HistoryEntry {
   id: number

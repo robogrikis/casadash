@@ -6,6 +6,7 @@
   import { api, ApiError, type HistoryEntry, type RestorePoint } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import Icon from './Icon.svelte'
+  import { when } from '../lib/util'
 
   let { onchanged }: { onchanged?: () => void } = $props()
   let entries = $state<HistoryEntry[] | null>(null)
@@ -80,14 +81,6 @@
     await load()
   }
 
-  function when(s: string) {
-    const d = new Date(s)
-    const m = Math.round((Date.now() - d.getTime()) / 60000)
-    if (m < 1) return 'just now'
-    if (m < 60) return `${m} min ago`
-    if (m < 24 * 60 && d.getDate() === new Date().getDate()) return `today at ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
-    return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  }
   const who = (e: HistoryEntry) => (e.actor === 'you' ? 'You' : e.actor ? `${e.actor} (AI)` : 'CasaDash')
 </script>
 

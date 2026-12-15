@@ -15,6 +15,7 @@
   import LoginModal from './components/LoginModal.svelte'
   import PluginWidget from './components/PluginWidget.svelte'
   import SettingsDrawer from './components/SettingsDrawer.svelte'
+  import NotifyBell from './components/NotifyBell.svelte'
   import TileCard from './components/TileCard.svelte'
   import TileEditor from './components/TileEditor.svelte'
   import VideoWallpaper from './components/VideoWallpaper.svelte'
@@ -383,6 +384,7 @@
       {#if st.authed}
         <!-- always there for the admin: the network scan lives in this panel -->
         <button class="icon-btn" title="Detected apps (Docker, plugins, network scan)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
+        <NotifyBell />
       {/if}
       <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
         <Icon name={store.editing ? 'check' : 'edit'} />

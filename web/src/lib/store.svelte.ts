@@ -12,6 +12,8 @@ class Store {
   // UI panels
   tileEditor = $state<{ tile: Partial<Tile>; groupId?: number } | null>(null)
   settingsOpen = $state(false)
+  /** the settings tab to open with (then cleared) */
+  settingsTab = $state('')
   dockerOpen = $state(false)
   /** plugin widgets whose last result offered apps to add (header button) */
   suggesting = $state<Record<string, boolean>>({})

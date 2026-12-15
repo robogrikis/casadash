@@ -19,6 +19,7 @@ type Settings struct {
 	Pulse   *PulseConfig     `json:"pulse,omitempty"`
 	Docker  []DockerEndpoint `json:"docker"`
 	History HistorySettings  `json:"history"`
+	Notify  NotifySettings   `json:"notify"` // notify.go
 }
 
 // HistorySettings: how long the change history is kept (history.go).
@@ -98,6 +99,7 @@ func defaultSettings() Settings {
 	return Settings{
 		Title:   "CasaDash",
 		History: HistorySettings{Days: 90},
+		Notify:  defaultNotify(),
 		Appearance: Appearance{
 			Wallpaper:    "",
 			Blur:         0,
@@ -123,6 +125,12 @@ func (s *Server) loadSettings(ctx context.Context) Settings {
 	_, _ = s.store.GetJSON(ctx, "settings", &st)
 	if st.Docker == nil {
 		st.Docker = []DockerEndpoint{}
+	}
+	if st.Notify.Dests == nil {
+		st.Notify.Dests = []NotifyDest{}
+	}
+	if st.Notify.HealthSkip == nil {
+		st.Notify.HealthSkip = []int64{}
 	}
 	st.migrate()
 	return st
@@ -168,6 +176,7 @@ func (st Settings) public() Settings {
 	st.Pulse = nil
 	st.Weather.Place, st.Weather.Lat, st.Weather.Lon = "", 0, 0 // where you live
 	st.Docker = []DockerEndpoint{}
+	st.Notify = NotifySettings{HealthSkip: []int64{}, Dests: []NotifyDest{}}
 	return st
 }
 
@@ -183,6 +192,7 @@ func (st Settings) admin() Settings {
 		eps[i] = d
 	}
 	st.Docker = eps
+	st.Notify = st.Notify.masked()
 	return st
 }
 
@@ -237,6 +247,7 @@ func (st *Settings) normalize(prev Settings) {
 	if st.Docker == nil {
 		st.Docker = []DockerEndpoint{}
 	}
+	st.Notify.normalize(prev.Notify)
 	switch st.History.Days {
 	case 7, 30, 90, 365:
 	default:

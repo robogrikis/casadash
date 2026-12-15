@@ -112,3 +112,13 @@ export function friendlyError(e: string): string {
   if (s.includes('x509') || s.includes('certificate')) return 'Certificate problem at that address.'
   return e.length > 140 ? e.slice(0, 140) + '…' : e
 }
+
+/** "just now", "5 min ago", "today at 09:12", "3 Dec, 14:05" */
+export function when(s: string): string {
+  const d = new Date(s)
+  const m = Math.round((Date.now() - d.getTime()) / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  if (m < 24 * 60 && d.getDate() === new Date().getDate()) return `today at ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}

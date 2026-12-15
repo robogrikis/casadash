@@ -82,6 +82,7 @@ type Server struct {
 
 	releaseURL string // GitHub API for the latest release (About page)
 	releases   releaseCache
+	notifier   *notifier
 
 	weatherURL, geoURL string // Open-Meteo (tests point them elsewhere)
 	weather            weatherCache
@@ -132,7 +133,7 @@ func New(o Options) (*Server, error) {
 		secure: o.SecureCookie, docker: map[string]*docker.Client{}, catalogs: map[string]*catalogCache{},
 		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
 		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI, iconClient: http.DefaultClient,
-		scanDial: tcpOpen, scanNets: ownNetworks,
+		scanDial: tcpOpen, scanNets: ownNetworks, notifier: newNotifier(),
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -226,6 +227,10 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/scan", s.handleScanStart)
 	a("GET /api/actions", s.handleActionList)
 	a("POST /api/actions/{id}/{decision}", s.handleActionDecide)
+	a("GET /api/notifications", s.handleNotifications)
+	a("POST /api/notifications/read", s.handleNotificationsRead)
+	a("DELETE /api/notifications", s.handleNotificationsClear)
+	a("POST /api/notifications/test", s.handleNotifyTest)
 	a("GET /api/history", s.handleHistory)
 	a("POST /api/history/{id}/undo", s.handleUndo)
 	a("POST /api/history/points", s.handleSaveRestorePoint)
@@ -876,6 +881,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	for i := range st.Docker {
 		st.Docker[i].Token = ""
 	}
+	st.Notify = st.Notify.stripped()
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="casadash-%s.json"`, time.Now().Format("2006-01-02")))
 	ps := s.stripSecrets(s.loadPlugins(r.Context()))
 	pages, err := s.store.Pages(r.Context())
@@ -915,6 +921,9 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	legacyPulse, legacyPulseOn := b.Settings.Pulse, b.Settings.Widgets.Pulse
 	for i := range b.Settings.Docker {
 		b.Settings.Docker[i].Token = tokenMask
+	}
+	for i := range b.Settings.Notify.Dests { // backups have no addresses: keep the stored ones
+		b.Settings.Notify.Dests[i].URL, b.Settings.Notify.Dests[i].Token = tokenMask, tokenMask
 	}
 	b.Settings.normalize(prev)
 	b.Settings.Pulse, b.Settings.Widgets.Pulse = legacyPulse, legacyPulseOn

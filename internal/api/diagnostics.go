@@ -154,6 +154,10 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 		red.Address(d.ManageURL)
 		red.Secret(d.Token)
 	}
+	for _, d := range st.Notify.Dests {
+		red.Secret(d.URL) // webhook addresses carry their key
+		red.Secret(d.Token)
+	}
 	if st.Pulse != nil {
 		red.Address(st.Pulse.URL)
 		red.Secret(st.Pulse.Token)
