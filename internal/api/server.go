@@ -245,6 +245,7 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/history/points/{id}/restore", s.handleRestorePoint)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
+	m.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	m.HandleFunc("/", s.handleStatic)
 	return securityHeaders(m)
 }

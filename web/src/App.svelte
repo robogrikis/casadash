@@ -509,7 +509,7 @@
     {#if store.editing}
       <div class="editbar glass">
         <Icon name="edit" />
-        <span>Edit mode: drag to reorder or move between groups, drag a corner to resize.</span>
+        <span class="hint">Edit mode: drag to reorder or move between groups, drag a corner to resize.</span>
         <span class="spacer"></span>
         <button class="btn small" onclick={() => (store.tileEditor = { tile: {} })}><Icon name="plus" /> App</button>
         <button class="btn small" onclick={addGroup}><Icon name="plus" /> Group</button>
@@ -706,7 +706,9 @@
   .page {
     max-width: 1500px;
     margin: 0 auto;
-    padding: 18px 28px 60px;
+    /* an app installed on a phone draws under the status bar and notch */
+    padding: calc(18px + env(safe-area-inset-top)) max(28px, env(safe-area-inset-right)) calc(60px + env(safe-area-inset-bottom))
+      max(28px, env(safe-area-inset-left));
     --tile: 118px;
   }
   .page.tile-s {
@@ -778,6 +780,7 @@
   }
   .editbar {
     display: flex;
+    flex-wrap: wrap; /* phones: the buttons go under the hint */
     align-items: center;
     gap: 10px;
     padding: 10px 14px;
@@ -786,6 +789,12 @@
     position: sticky;
     top: 10px;
     z-index: 10;
+  }
+  .editbar .hint {
+    flex: 1 1 220px;
+  }
+  .editbar .spacer {
+    display: none;
   }
   .editbar :global(svg) {
     width: 16px;
@@ -931,7 +940,9 @@
   }
   .gname-input {
     font-weight: 650;
-    max-width: 280px;
+    flex: 0 1 280px;
+    min-width: 0;
+    width: auto;
     background: var(--glass) !important;
   }
   .mini {
@@ -971,6 +982,8 @@
     height: 74px;
   }
   .glayout {
+    flex: none;
+    width: auto;
     padding: 3px 6px;
     font-size: 12px;
     border-radius: 8px;
@@ -1054,7 +1067,7 @@
   }
   .toasts {
     position: fixed;
-    bottom: 20px;
+    bottom: calc(20px + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
     display: flex;
@@ -1090,7 +1103,8 @@
       order: 2;
     }
     .page {
-      padding: 14px 14px 40px;
+      padding: calc(14px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom))
+        max(14px, env(safe-area-inset-left));
     }
     .pagetabs {
       flex-wrap: nowrap;

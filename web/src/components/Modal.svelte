@@ -40,12 +40,14 @@
     -webkit-backdrop-filter: blur(6px);
     display: grid;
     place-items: center;
-    padding: 20px;
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
+      max(20px, env(safe-area-inset-left));
     animation: fade 0.15s ease;
   }
   .panel {
     width: min(var(--w), 100%);
     max-height: calc(100vh - 40px);
+    max-height: calc(100dvh - 40px); /* phones: the visible height, without the browser bars */
     display: flex;
     flex-direction: column;
     background: var(--glass-strong);
@@ -63,6 +65,10 @@
   .side .panel {
     max-height: 100vh;
     height: 100vh;
+    max-height: 100dvh;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
     border-radius: 20px 0 0 20px;
     animation: slide 0.2s ease;
   }

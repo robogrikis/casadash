@@ -146,7 +146,7 @@
   .requests {
     position: fixed;
     right: 20px;
-    bottom: 20px;
+    bottom: calc(20px + env(safe-area-inset-bottom));
     z-index: 90;
     width: min(420px, calc(100vw - 40px));
     max-height: calc(100vh - 40px);

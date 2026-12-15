@@ -87,7 +87,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | Tool | What it asks for |
 |---|---|
 | `add_app` | Add an app (name, link, icon, description, health check, private, hide while down) to one of your groups. |
-| `update_app` | Change an app, or move it to another group. Only the fields it names change. |
+| `update_app` | Change an app, or move it to another group. Only the fields it names change; `css` is the tile's custom CSS (checked like in the app editor: only that tile, no `url()`, `@` rules or `position`). |
 | `remove_app` | Remove an app. |
 | `add_detected_app` | Add one of the detected apps to a group, with the name, link and icon CasaDash found. |
 | `dismiss_detected_app` | Hide a detected app (bring them all back in the Detected apps panel). |
@@ -98,7 +98,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `create_page`, `update_page`, `delete_page`, `reorder_pages` | Make a page (private unless it says public), rename it, make it public or private, show or hide its side column, delete it with its groups and apps, or change the order (the first page is home). |
 | `update_group`, `delete_group`, `reorder_groups` | Rename a group, change its layout (`tiles`, `list` or `compact`), move it to another page, delete it with its apps, or change the order of a page's groups. |
 | `reorder_apps` | Change the order of the apps in a group. |
-| `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo. With `page`, only that page's own look (plus whether the weather, search bar and host stats show there); `reset` puts settings of that page back to the default. |
+| `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo, or the tile style (`tileCss`, custom CSS for every tile; not per page). With `page`, only that page's own look (plus whether the weather, search bar and host stats show there); `reset` puts settings of that page back to the default. |
 | `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
 | `install_plugin`, `uninstall_plugin` | Install a plugin built into CasaDash or from the official catalog, or uninstall one with its widgets. **Always waits for your approval**, even for a token that may change things without asking. |
 | `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. CasaDash's own widgets are always there: **Links** (plugin `links`, settings `{"links": [{"name", "url", "icon"}]}`, http(s) only), **Notes** (`notes`, `{"text": "Markdown"}`) and **Embed** (`embed`, `{"url", "height", "scripts"}`). |
