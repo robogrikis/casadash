@@ -1,4 +1,4 @@
-import { api, type AppState, type HealthResult, type Tile } from './api'
+import { api, type Appearance, type AppState, type HealthResult, type Tile } from './api'
 
 class Store {
   state = $state<AppState | null>(null)
@@ -8,6 +8,8 @@ class Store {
   pageId = $state(0)
   /** set by the appearance editor: show this page behind the drawer */
   showPage = $state(0)
+  /** the look of the page being shown: its own settings on top of the default */
+  look = $state<Appearance | null>(null)
   error = $state('')
   toasts = $state<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 

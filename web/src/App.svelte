@@ -47,6 +47,9 @@
   let page = $derived(pages.find((p) => slugOf(p) === hash) ?? pages[0])
   // this page's look: its own settings on top of Settings → Appearance
   let ap = $derived(st ? effective(st.settings.appearance, page?.look) : undefined)
+  $effect(() => {
+    store.look = ap ?? null
+  })
   let searchOn = $derived(!!st?.settings.search.enabled && page?.look?.search !== false)
   // the next and previous pages' image wallpapers load early, for the fade
   $effect(() => {

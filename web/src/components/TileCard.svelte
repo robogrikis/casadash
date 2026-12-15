@@ -16,8 +16,10 @@
   let big = $derived(cells[1] >= 2 && cells[0] >= 2)
 
   let h = $derived(store.health[String(tile.id)])
-  let size = $derived(store.state?.settings.appearance.tileSize ?? 'm')
-  let showDesc = $derived(store.state?.settings.appearance.descriptions ?? true)
+  // this page's look (a page can have its own tile size and descriptions)
+  let look = $derived(store.look ?? store.state?.settings.appearance)
+  let size = $derived(look?.tileSize ?? 'm')
+  let showDesc = $derived(look?.descriptions ?? true)
   let iconPx = $derived((size === 's' ? 38 : size === 'l' ? 60 : 48) * (big ? 1.5 : 1))
   let title = $derived(
     [tile.description, tile.url, h ? (h.up ? `up · ${h.code} · ${h.latencyMs} ms` : `down · ${h.error ?? h.code}`) : '']
