@@ -15,7 +15,7 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 - [ ] the Docker image (`ghcr.io/robogrikis/casadash`) running as a compose stack (e.g. in Dockge or Portainer)
 - [ ] behind Nginx Proxy Manager over HTTPS (`CASADASH_SECURE_COOKIE=1`)
 - [x] mobile layout (v0.18): the dashboard, edit mode, Settings (every tab), the app editor and the theme dialog checked at phone (375 px) and tablet (768 px) widths in Chromium; fixed the edit bar and group header on phones, and room for the notch and status bar when installed
-- [ ] Safari / WebKit (iPhone, iPad, macOS): not tested yet; dragging on a real touch screen not tested either
+- [ ] Safari / WebKit (iPhone, iPad, macOS): deferred by the user (2026-12-15) until it is needed; dragging on a real touch screen not tested either
 - [ ] installing the PWA on a real phone (Android and iPhone)
 
 ## Planned / ideas
