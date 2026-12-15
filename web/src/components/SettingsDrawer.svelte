@@ -350,6 +350,13 @@
         </label>
       </div>
       <label class="check"><input type="checkbox" bind:checked={s.appearance.descriptions} /> Show descriptions on tiles</label>
+      <label class="check" title="Each app can change it in its editor">
+        <input type="checkbox" bind:checked={s.apps.hideDown} /> New apps hide while they're down
+      </label>
+      <p class="muted small">
+        For new apps, including detected ones and those added by an AI assistant. Only apps with an online status check; edit mode still shows
+        them.
+      </p>
       <h4>Clock, date and weather</h4>
       <label class="check"><input type="checkbox" bind:checked={s.appearance.clock} /> Show clock and date</label>
       {#if s.appearance.clock}

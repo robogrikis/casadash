@@ -52,6 +52,9 @@ type Tile struct {
 	Widget string `json:"widget,omitempty"`
 	// Private tiles are shown only to the logged-in admin.
 	Private bool `json:"private,omitempty"`
+	// HideDown hides the app from the normal view while its health check
+	// says it's down (needs Ping).
+	HideDown bool `json:"hideDown,omitempty"`
 }
 
 type Store struct {
@@ -120,6 +123,7 @@ func migrate(db *sql.DB) error {
 		{"tiles", "size", "TEXT NOT NULL DEFAULT ''"},
 		{"tiles", "widget", "TEXT NOT NULL DEFAULT ''"},
 		{"tiles", "private", "INTEGER NOT NULL DEFAULT 0"},
+		{"tiles", "hide_down", "INTEGER NOT NULL DEFAULT 0"},
 		{"groups", "page_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var n int
@@ -307,7 +311,7 @@ func (s *Store) Layout(ctx context.Context) ([]Group, error) {
 }
 
 func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget, private
+	rows, err := s.db.QueryContext(ctx, `SELECT id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget, private, hide_down
 		FROM tiles ORDER BY position, id`)
 	if err != nil {
 		return nil, err
@@ -316,7 +320,7 @@ func (s *Store) Tiles(ctx context.Context) ([]Tile, error) {
 	var out []Tile
 	for rows.Next() {
 		var t Tile
-		if err := rows.Scan(&t.ID, &t.GroupID, &t.Name, &t.URL, &t.Icon, &t.Description, &t.StatusURL, &t.Position, &t.NewTab, &t.Ping, &t.Size, &t.Widget, &t.Private); err != nil {
+		if err := rows.Scan(&t.ID, &t.GroupID, &t.Name, &t.URL, &t.Icon, &t.Description, &t.StatusURL, &t.Position, &t.NewTab, &t.Ping, &t.Size, &t.Widget, &t.Private, &t.HideDown); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -349,9 +353,9 @@ func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
 }
 
 func (s *Store) CreateTile(ctx context.Context, t Tile) (Tile, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, position)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
-		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.GroupID)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, hide_down, position)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
+		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.HideDown, t.GroupID)
 	if err != nil {
 		return Tile{}, err
 	}
@@ -361,8 +365,8 @@ func (s *Store) CreateTile(ctx context.Context, t Tile) (Tile, error) {
 }
 
 func (s *Store) UpdateTile(ctx context.Context, t Tile) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET group_id=?, name=?, url=?, icon=?, description=?, status_url=?, new_tab=?, ping=?, size=?, widget=?, private=? WHERE id=?`,
-		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE tiles SET group_id=?, name=?, url=?, icon=?, description=?, status_url=?, new_tab=?, ping=?, size=?, widget=?, private=?, hide_down=? WHERE id=?`,
+		t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.HideDown, t.ID))
 }
 
 // SetTileSize changes only the size of a tile (used by drag-to-resize).
@@ -488,9 +492,9 @@ func (s *Store) AppendGroups(ctx context.Context, pageID int64, groups []Group) 
 			if exists > 0 {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, private, position)
-				VALUES(?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
-				gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Private, gid); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, private, hide_down, position)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM tiles WHERE group_id=?), 0))`,
+				gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Private, t.HideDown, gid); err != nil {
 				return 0, err
 			}
 			added++
@@ -507,8 +511,8 @@ func insertGroups(ctx context.Context, tx *sql.Tx, pageID int64, groups []Group,
 		}
 		gid, _ := res.LastInsertId()
 		for ti, t := range g.Tiles {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, position)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, ti); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, hide_down, position)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.HideDown, ti); err != nil {
 				return err
 			}
 		}

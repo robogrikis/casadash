@@ -350,6 +350,8 @@ type mcpApp struct {
 	Description string `json:"description,omitempty"`
 	Private     bool   `json:"private,omitempty"`
 	HealthCheck bool   `json:"healthCheck"`
+	// HideWhenDown: hidden from the dashboard while down
+	HideWhenDown bool `json:"hideWhenDown,omitempty"`
 }
 
 // layout loads pages and groups.
@@ -395,7 +397,7 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 			mg := mcpGroup{ID: g.ID, Name: g.Name, Apps: []mcpApp{}}
 			for _, t := range g.Tiles {
 				if t.Widget == "" {
-					mg.Apps = append(mg.Apps, mcpApp{ID: t.ID, Name: t.Name, URL: t.URL, Description: t.Description, Private: t.Private, HealthCheck: t.Ping})
+					mg.Apps = append(mg.Apps, mcpApp{ID: t.ID, Name: t.Name, URL: t.URL, Description: t.Description, Private: t.Private, HealthCheck: t.Ping, HideWhenDown: t.HideDown && t.Ping})
 				}
 			}
 			mp.Groups = append(mp.Groups, mg)

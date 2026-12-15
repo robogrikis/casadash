@@ -240,12 +240,12 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 		}
 	}
 	for _, t := range c.Tiles {
-		if err := exec(`INSERT INTO tiles(id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget, private)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+		if err := exec(`INSERT INTO tiles(id, group_id, name, url, icon, description, status_url, position, new_tab, ping, size, widget, private, hide_down)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET group_id=excluded.group_id, name=excluded.name, url=excluded.url, icon=excluded.icon,
 			description=excluded.description, status_url=excluded.status_url, position=excluded.position, new_tab=excluded.new_tab,
-			ping=excluded.ping, size=excluded.size, widget=excluded.widget, private=excluded.private`,
-			t.ID, t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.Position, t.NewTab, t.Ping, t.Size, t.Widget, t.Private); err != nil {
+			ping=excluded.ping, size=excluded.size, widget=excluded.widget, private=excluded.private, hide_down=excluded.hide_down`,
+			t.ID, t.GroupID, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.Position, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.HideDown); err != nil {
 			return err
 		}
 	}

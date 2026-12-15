@@ -15,6 +15,8 @@ type Result struct {
 	LatencyMs int64     `json:"latencyMs"`
 	Error     string    `json:"error,omitempty"`
 	Checked   time.Time `json:"checked"`
+	// Fails counts failed checks in a row (0 when up).
+	Fails int `json:"fails,omitempty"`
 }
 
 type Target struct {
@@ -104,6 +106,9 @@ func (p *Pinger) round(ctx context.Context) {
 			defer func() { <-sem }()
 			r := p.check(ctx, tg.URL)
 			p.mu.Lock()
+			if !r.Up {
+				r.Fails = p.results[tg.ID].Fails + 1
+			}
 			p.results[tg.ID] = r
 			p.mu.Unlock()
 		}(tg)

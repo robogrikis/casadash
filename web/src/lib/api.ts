@@ -15,6 +15,8 @@ export interface Tile {
   widget?: string
   /** shown only to the logged-in admin */
   private?: boolean
+  /** hidden from the normal view while its health check says it is down */
+  hideDown?: boolean
 }
 
 /** A dashboard page; the first one is the home page. */
@@ -69,6 +71,8 @@ export interface Settings {
   /** how long the change history is kept */
   history: { days: number }
   notify: NotifySettings
+  /** what new apps start with */
+  apps: { hideDown: boolean }
 }
 
 export interface DockerEndpoint {
@@ -102,6 +106,8 @@ export interface HealthResult {
   code: number
   latencyMs: number
   error?: string
+  /** failed checks in a row */
+  fails?: number
 }
 
 export interface HostStats {

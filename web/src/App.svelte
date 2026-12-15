@@ -87,10 +87,28 @@
     return out.filter((o) => !placed.has(o.ref))
   })
 
+  // Apps set to hide while down: hidden after 2 failed checks, and also
+  // while no check has answered yet (so they don't show, then vanish).
+  function offline(t: Tile): boolean {
+    if (!t.hideDown || !t.ping || t.widget) return false
+    const h = store.health[t.id]
+    return !h || (!h.up && (h.fails ?? 1) >= 2)
+  }
+  /** "N offline" tapped: show the hidden apps of this page */
+  let showOffline = $state(false)
+  let offlineCount = $derived(store.editing ? 0 : layout.reduce((n, g) => n + g.tiles.filter(offline).length, 0))
+
   let filtered = $derived.by(() => {
     if (store.editing) return layout // indexes must match layout for drag & drop
     const q = query.trim().toLowerCase()
-    if (!q) return layout.map((g) => ({ ...g, tiles: g.tiles.filter((t) => !t.widget || widgetVisible(t.widget)) }))
+    if (!q)
+      return layout
+        .map((g) => {
+          const tiles = g.tiles.filter((t) => (!t.widget || widgetVisible(t.widget)) && (showOffline || !offline(t)))
+          // a group whose apps are all hidden hides its heading too
+          return tiles.length || !g.tiles.some(offline) ? { ...g, tiles } : null
+        })
+        .filter((g) => g !== null)
     // search looks through every page; groups from other pages say which page
     const pageName = new Map(pages.map((p) => [p.id, p.name]))
     return (st?.groups ?? [])
@@ -587,6 +605,12 @@
           </section>
         {/each}
 
+        {#if offlineCount && !query.trim()}
+          <button class="offline-note" onclick={() => (showOffline = !showOffline)} aria-pressed={showOffline}>
+            {showOffline ? 'Hide offline apps' : `${offlineCount} offline ${offlineCount === 1 ? 'app' : 'apps'} hidden · show`}
+          </button>
+        {/if}
+
         {#if query && filtered.length === 0}
           <p class="muted noresult">No apps match “{query}”. Press Enter to search the web.</p>
         {/if}
@@ -923,6 +947,22 @@
   .empty :global(svg) {
     width: 16px;
     height: 16px;
+  }
+  .offline-note {
+    display: block;
+    margin: 4px auto 0;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .offline-note:hover {
+    color: var(--text);
   }
   .noresult {
     text-align: center;

@@ -86,7 +86,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 
 | Tool | What it asks for |
 |---|---|
-| `add_app` | Add an app (name, link, icon, description, health check, private) to one of your groups. |
+| `add_app` | Add an app (name, link, icon, description, health check, private, hide while down) to one of your groups. |
 | `update_app` | Change an app, or move it to another group. Only the fields it names change. |
 | `remove_app` | Remove an app. |
 | `add_detected_app` | Add one of the detected apps to a group, with the name, link and icon CasaDash found. |

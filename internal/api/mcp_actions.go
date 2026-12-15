@@ -28,6 +28,9 @@ func appProps(extra map[string]any) map[string]any {
 		"healthCheck": boolProp("Check every so often whether the link answers (up/down dot)."),
 		"private":     boolProp("Show it only to the logged-in admin, never to visitors."),
 		"newTab":      boolProp("Open the link in a new tab."),
+		"hideWhenDown": boolProp("Hide the app from the dashboard while its health check says it's down (after 2 failed checks), and show it " +
+			"again when it answers; edit mode still shows it. Only with healthCheck. For things that are often off, such as a console. " +
+			"New apps get the user's default from Settings when left out."),
 	}
 	for k, v := range extra {
 		p[k] = v
@@ -71,11 +74,12 @@ var mcpActionTools = []mcpTool{
 		Description: "Adds one of the apps from detected_apps to a group, with the name, link, icon and description CasaDash found " +
 			"(the name can be changed). Needs the user's approval in CasaDash unless this token may skip it.",
 		Props: map[string]any{
-			"key":         strProp("The detected app's key (from detected_apps)."),
-			"group":       strProp("The group to add it to: name or id. Leave out to use the group the container suggests, if it exists."),
-			"page":        strProp("The page of that group, when several pages have a group with that name."),
-			"name":        strProp("Another name for the tile."),
-			"healthCheck": boolProp("Check whether the link answers (default: yes)."),
+			"key":          strProp("The detected app's key (from detected_apps)."),
+			"group":        strProp("The group to add it to: name or id. Leave out to use the group the container suggests, if it exists."),
+			"page":         strProp("The page of that group, when several pages have a group with that name."),
+			"name":         strProp("Another name for the tile."),
+			"healthCheck":  boolProp("Check whether the link answers (default: yes)."),
+			"hideWhenDown": boolProp("Hide it while it's down (default: the user's setting for new apps)."),
 		},
 		Required: []string{"key"},
 		plan:     (*Server).planAddDetected,
@@ -217,7 +221,7 @@ func applyApp(t *store.Tile, args map[string]any) []string {
 	for _, f := range []struct {
 		key   string
 		field *bool
-	}{{"healthCheck", &t.Ping}, {"private", &t.Private}, {"newTab", &t.NewTab}} {
+	}{{"healthCheck", &t.Ping}, {"private", &t.Private}, {"newTab", &t.NewTab}, {"hideWhenDown", &t.HideDown}} {
 		if v, ok := argBool(args, f.key); ok && v != *f.field {
 			changed = append(changed, fmt.Sprintf("%s: %v → %v", f.key, *f.field, v))
 			*f.field = v
@@ -228,7 +232,7 @@ func applyApp(t *store.Tile, args map[string]any) []string {
 
 func tileInfo(t store.Tile) map[string]any {
 	return map[string]any{"id": t.ID, "name": t.Name, "url": t.URL, "icon": t.Icon, "description": t.Description,
-		"healthCheck": t.Ping, "private": t.Private, "newTab": t.NewTab}
+		"healthCheck": t.Ping, "private": t.Private, "newTab": t.NewTab, "hideWhenDown": t.HideDown}
 }
 
 // createApp adds a checked tile and starts its health check.
@@ -250,7 +254,7 @@ func (s *Server) planAddApp(ctx context.Context, args map[string]any) (*actionPl
 	if err != nil {
 		return nil, err
 	}
-	t := store.Tile{GroupID: g.ID}
+	t := store.Tile{GroupID: g.ID, HideDown: s.loadSettings(ctx).Apps.HideDown}
 	applyApp(&t, args)
 	if err := validTile(&t); err != nil {
 		return nil, err
@@ -380,12 +384,15 @@ func (s *Server) planAddDetected(ctx context.Context, args map[string]any) (*act
 	if err != nil {
 		return nil, err
 	}
-	t := store.Tile{GroupID: g.ID, Name: sg.Name, URL: sg.URL, Icon: sg.Icon, Description: sg.Description, Ping: true}
+	t := store.Tile{GroupID: g.ID, Name: sg.Name, URL: sg.URL, Icon: sg.Icon, Description: sg.Description, Ping: true, HideDown: s.loadSettings(ctx).Apps.HideDown}
 	if n := clip(argString(args, "name"), 200); n != "" {
 		t.Name = n
 	}
 	if v, ok := argBool(args, "healthCheck"); ok {
 		t.Ping = v
+	}
+	if v, ok := argBool(args, "hideWhenDown"); ok {
+		t.HideDown = v
 	}
 	if err := validTile(&t); err != nil {
 		return nil, err

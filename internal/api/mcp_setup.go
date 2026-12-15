@@ -438,7 +438,8 @@ func (s *Server) applyProposal(ctx context.Context, items []proposalItem, sel []
 			if !ok {
 				continue
 			}
-			t := store.Tile{GroupID: gid, Name: it.Name, URL: it.URL, Icon: it.Icon, Description: it.Description, Ping: it.HealthCheck, Private: it.Private}
+			t := store.Tile{GroupID: gid, Name: it.Name, URL: it.URL, Icon: it.Icon, Description: it.Description, Ping: it.HealthCheck, Private: it.Private,
+				HideDown: it.HealthCheck && s.loadSettings(ctx).Apps.HideDown}
 			if _, err := s.store.CreateTile(ctx, t); err != nil {
 				return nil, fmt.Errorf("adding app %q: %w", it.Name, err)
 			}

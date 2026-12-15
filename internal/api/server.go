@@ -586,8 +586,11 @@ func validTile(t *store.Tile) error {
 		if !widgetRe.MatchString(t.Widget) {
 			return fmt.Errorf("unknown widget %q", t.Widget)
 		}
-		t.URL, t.StatusURL, t.Ping, t.Icon, t.Description = "", "", false, "", ""
+		t.URL, t.StatusURL, t.Ping, t.Icon, t.Description, t.HideDown = "", "", false, "", "", false
 		return nil
+	}
+	if !t.Ping {
+		t.HideDown = false // nothing tells it's down
 	}
 	if t.Name == "" {
 		return errors.New("name required")

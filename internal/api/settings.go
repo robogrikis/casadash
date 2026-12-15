@@ -20,6 +20,13 @@ type Settings struct {
 	Docker  []DockerEndpoint `json:"docker"`
 	History HistorySettings  `json:"history"`
 	Notify  NotifySettings   `json:"notify"` // notify.go
+	Apps    AppDefaults      `json:"apps"`
+}
+
+// AppDefaults: what new apps start with (the app editor, detected apps
+// and AI assistants use it).
+type AppDefaults struct {
+	HideDown bool `json:"hideDown"` // hide while the health check says it's down
 }
 
 // HistorySettings: how long the change history is kept (history.go).

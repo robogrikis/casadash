@@ -21,6 +21,8 @@
     statusUrl: tile.statusUrl ?? '',
     newTab: tile.newTab ?? true,
     ping: tile.ping ?? true,
+    // new apps (also detected ones) start with the default from Settings
+    hideDown: tile.hideDown ?? (tile.id ? false : (store.state?.settings.apps?.hideDown ?? false)),
     visible: !(tile.private ?? false),
     groupId: tile.groupId ?? groupId ?? groups[0]?.id ?? 0,
     size: tile.size || '1x1',
@@ -118,6 +120,13 @@
       <input type="checkbox" bind:checked={form.visible} /> Visible without login
     </label>
     {#if form.ping}
+      <label class="check" title="For things that are often off, such as a console or a laptop">
+        <input type="checkbox" bind:checked={form.hideDown} /> Hide while it's down
+      </label>
+      <p class="muted small hint">
+        Hidden from the dashboard after 2 failed checks, back on the first good one. Edit mode and search still show it. The check runs from the
+        CasaDash server, so turn this on only if the server can reach the app.
+      </p>
       <label class="field">
         <span>Status check URL</span>
         <input type="url" bind:value={form.statusUrl} placeholder="Defaults to the app URL (use an internal address if the public one is behind auth)" />
