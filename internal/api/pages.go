@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -15,6 +16,8 @@ type pageBody struct {
 	Name    string `json:"name"`
 	Public  *bool  `json:"public"`
 	Sidebar *bool  `json:"sidebar"`
+	// Look: the page's own appearance settings; {} = all from the default
+	Look *json.RawMessage `json:"look"`
 }
 
 func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +33,9 @@ func (s *Server) handleCreatePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Sidebar != nil {
 		p.Sidebar = *b.Sidebar
+	}
+	if b.Look != nil {
+		p.Look = cleanLook(*b.Look)
 	}
 	p, err := s.store.CreatePage(r.Context(), p)
 	if err != nil {
@@ -59,6 +65,9 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Sidebar != nil {
 		p.Sidebar = *b.Sidebar
+	}
+	if b.Look != nil {
+		p.Look = cleanLook(*b.Look)
 	}
 	s.storeResult(w, s.store.UpdatePage(r.Context(), p))
 }

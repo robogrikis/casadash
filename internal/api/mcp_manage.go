@@ -44,7 +44,8 @@ func init() {
 	mcpTools = append(mcpTools, mcpTool{
 		Name: "get_appearance", Title: "Appearance",
 		Description: "The dashboard's look: title, theme, accent colour, wallpaper, blur and dim, tile size, clock and greeting, logo, " +
-			"plus suggested accent colours and wallpaper gradients.",
+			"plus suggested accent colours and wallpaper gradients. These are the default for every page; \"pages\" lists the pages " +
+			"that have some settings of their own (everything else follows the default).",
 		run: (*Server).mcpGetAppearance,
 	}, mcpTool{
 		Name: "list_media", Title: "Media library",
@@ -146,7 +147,9 @@ func init() {
 			Name: "set_appearance", Title: "Change appearance", Scope: store.ScopeActions,
 			Description: "Changes how the dashboard looks. Give only what should change (see get_appearance). The wallpaper can be an image " +
 				"address (http(s) or /uploads/... from list_media or upload_image), a colour like #1d2b44, or a CSS gradient " +
-				"(linear-, radial- or conic-gradient, colours only)." + approval,
+				"(linear-, radial- or conic-gradient, colours only). Without page it changes the default for every page; with page, " +
+				"only that page's own look (the title, greeting text and logo are the same on every page), and reset puts settings " +
+				"of that page back to the default." + approval,
 			Props: map[string]any{
 				"title":        strProp("The dashboard's title."),
 				"theme":        map[string]any{"type": "string", "enum": []string{"dark", "light"}},
@@ -161,6 +164,12 @@ func init() {
 				"greeting":     strProp("The greeting text; empty for Good morning / afternoon / evening."),
 				"brand":        boolProp("Show the logo and title at the top left."),
 				"logo":         strProp("The logo: an icon name (see find_icon), an image address or /uploads/...; empty for CasaDash's."),
+				"page":         strProp("Only this page (name or id): it gets its own value for these settings."),
+				"reset": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+					"description": "With page: settings that go back to the default, e.g. [\"wallpaper\", \"theme\"], or [\"all\"]."},
+				"weather":   boolProp("With page: show the weather on that page (when it's on in the settings)."),
+				"search":    boolProp("With page: show the search bar on that page (when it's on in the settings)."),
+				"hostStats": boolProp("With page: show the host stats widget on that page (when it's on in the settings)."),
 			},
 			plan: (*Server).planSetAppearance,
 		}, mcpTool{
@@ -931,12 +940,29 @@ func appearanceInfo(st Settings) map[string]any {
 
 func (s *Server) mcpGetAppearance(ctx context.Context, _ map[string]any) (map[string]any, error) {
 	out := appearanceInfo(s.loadSettings(ctx))
+	own := []map[string]any{}
+	if pages, err := s.store.Pages(ctx); err == nil {
+		for _, p := range pages {
+			if l := lookOf(p); !l.empty() {
+				own = append(own, map[string]any{"page": p.Name, "id": p.ID, "own": lookInfo(l)})
+			}
+		}
+	}
+	out["pages"] = own
 	out["suggestedAccents"] = []string{"#4f8cff", "#3ecf8e", "#f5b942", "#ff5d8f", "#a46bff", "#ff7a45", "#22c3e6"}
 	out["wallpaperGradients"] = wallpaperPresets
 	return out, nil
 }
 
 func (s *Server) planSetAppearance(ctx context.Context, args map[string]any) (*actionPlan, error) {
+	if argString(args, "page") != "" {
+		return s.planPageLook(ctx, args)
+	}
+	for _, k := range append([]string{"reset"}, pageShownArgs...) {
+		if _, ok := args[k]; ok {
+			return nil, fmt.Errorf("%s needs page: say which page", k)
+		}
+	}
 	st := s.loadSettings(ctx)
 	ch, err := s.applyAppearance(&st, args)
 	if err != nil {

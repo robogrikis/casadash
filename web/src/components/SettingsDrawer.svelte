@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type Place, type Settings } from '../lib/api'
+  import { api, type Appearance, type PageLook, type Place, type Settings } from '../lib/api'
+  import { diff, effective } from '../lib/look'
   import { device } from '../lib/device.svelte'
   import AppIcon from './AppIcon.svelte'
   import MediaTab from './MediaTab.svelte'
@@ -80,14 +81,64 @@
     }
   })
 
+  // ---- per-page appearance ----
+  // which look is edited: 0 = the default for every page, else a page id
+  let scope = $state(0)
+  type Draft = Appearance & { weather: boolean; search: boolean; host: boolean }
+  // a page's settings as shown in the controls (its own on top of the default)
+  let draft = $state<Draft | null>(null)
+  // each page's own settings, as edited here (saved with Save)
+  let looks = $state<Record<number, PageLook>>({})
+  const saved = (id: number) => store.state?.pages.find((p) => p.id === id)?.look ?? {}
+  const lookOf = (id: number): PageLook => looks[id] ?? saved(id)
+  const ownCount = (id: number) => Object.keys(lookOf(id)).length
+  // what the controls edit
+  let A = $derived<Appearance>(scope && draft ? draft : s!.appearance)
+  function defaults(): Draft {
+    return { ...$state.snapshot(s!.appearance), weather: true, search: true, host: true } as Draft
+  }
+  function pickScope(id: number) {
+    scope = id
+    if (!id || !s) return void (draft = null)
+    const l = lookOf(id)
+    draft = { ...defaults(), ...effective($state.snapshot(s.appearance) as Appearance, l), weather: l.weather ?? true, search: l.search ?? true, host: l.host ?? true }
+    store.showPage = id // show that page behind the drawer
+  }
+  // the page's own settings: what differs from the default
+  $effect(() => {
+    if (scope && draft && s) looks[scope] = diff(defaults() as unknown as Record<string, unknown>, $state.snapshot(draft) as unknown as Record<string, unknown>)
+  })
+  function resetKey(...keys: string[]) {
+    if (!draft) return
+    const d = defaults() as unknown as Record<string, unknown>
+    for (const k of keys) if (k) (draft as unknown as Record<string, unknown>)[k] = d[k]
+  }
+  function resetPage() {
+    if (scope) pickScope(((looks[scope] = {}), scope))
+  }
+
   // Live preview of appearance while editing.
   $effect(() => {
     if (s && store.state) store.state.settings.appearance = { ...s.appearance }
+  })
+  $effect(() => {
+    for (const [id, l] of Object.entries(looks)) {
+      const p = store.state?.pages.find((x) => x.id === +id)
+      if (p) p.look = { ...l }
+    }
   })
 
   async function save() {
     if (!s) return
     saving = true
+    // pages first: the settings reply reloads nothing
+    const before = await api.get<{ pages: { id: number; look?: PageLook }[] }>('/api/state').catch(() => null)
+    for (const [id, l] of Object.entries(looks)) {
+      const was = before?.pages.find((p) => p.id === +id)?.look ?? {}
+      if (JSON.stringify(was) === JSON.stringify(l)) continue
+      const ok = await store.run(() => api.put(`/api/pages/${id}`, { name: '', look: l }))
+      if (!ok) return void (saving = false)
+    }
     const r = await store.run(() => api.put<Settings>('/api/settings', s), 'Settings saved')
     if (r) s = r
     saving = false
@@ -147,7 +198,8 @@
       } catch {}
       if (xhr.status === 201 && data.url && s) {
         videoErr = ''
-        s.appearance[target] = data.url
+        if (target === 'logo') s.appearance.logo = data.url
+        else A[target] = data.url
       } else store.toast(data.error || `Upload failed (${xhr.status})`, 'err')
     }
     xhr.onerror = () => {
@@ -238,6 +290,12 @@
   }
 </script>
 
+{#snippet own(k: string, k2 = '')}
+  {#if scope && (k in lookOf(scope) || (!!k2 && k2 in lookOf(scope)))}
+    <button class="own" title="This page has its own value. Click to use the default again." onclick={() => resetKey(k, k2)}>own · reset</button>
+  {/if}
+{/snippet}
+
 <Modal title="Settings" onclose={close} side width={520}>
   {#if !s}
     <p class="muted">Loading…</p>
@@ -249,16 +307,34 @@
     </nav>
 
     {#if tab === 'look'}
+      <div class="scope">
+        <label class="field">
+          <span>Settings for</span>
+          <select value={scope} onchange={(e) => pickScope(+(e.target as HTMLSelectElement).value)}>
+            <option value={0}>Every page (the default)</option>
+            {#each store.state?.pages ?? [] as p (p.id)}
+              <option value={p.id}>Page “{p.name}”{ownCount(p.id) ? ` · ${ownCount(p.id)} own` : ''}</option>
+            {/each}
+          </select>
+        </label>
+        {#if scope}
+          <p class="muted small">
+            What you change here is only for this page; the rest follows the default, also when you change the default later.
+            Time zone and formats, the title, logo, greeting text, search engine and weather place are the same on every page.
+            {#if ownCount(scope)}<button class="link" onclick={resetPage}>Reset this page to the default</button>{/if}
+          </p>
+        {/if}
+      </div>
       <h4 class="first">Top of the page</h4>
-      <label class="check"><input type="checkbox" bind:checked={s.appearance.brand} /> Show logo and title (top left)</label>
-      {#if s.appearance.brand}
+      <label class="check"><input type="checkbox" bind:checked={A.brand} /> Show logo and title (top left) {@render own('brand')}</label>
+      {#if A.brand && !scope}
         <div class="two">
           <label class="field"><span>Title</span><input type="text" bind:value={s.title} placeholder="Leave empty for the logo only" /></label>
           <div class="field">
             <span>Logo</span>
             <div class="row nowrap">
-              <span class="logo">{#if s.appearance.logo}<AppIcon icon={s.appearance.logo} name={s.title} size={28} />{:else}<img src="/favicon.svg" alt="" />{/if}</span>
-              <input type="text" bind:value={s.appearance.logo} placeholder="CasaDash" title="Icon name like on tiles (e.g. home-assistant, mdi-home) or /uploads/…" />
+              <span class="logo">{#if A.logo}<AppIcon icon={A.logo} name={s.title} size={28} />{:else}<img src="/favicon.svg" alt="" />{/if}</span>
+              <input type="text" bind:value={A.logo} placeholder="CasaDash" title="Icon name like on tiles (e.g. home-assistant, mdi-home) or /uploads/…" />
               <button class="icon-btn" title="Upload a logo" onclick={() => logoInput.click()}><Icon name="upload" /></button>
               <input bind:this={logoInput} type="file" accept="image/*" hidden onchange={(e) => uploadTo(e, 'logo')} />
             </div>
@@ -267,10 +343,10 @@
       {/if}
 
       <div class="field">
-        <span>Wallpaper</span>
+        <span>Wallpaper {@render own('wallpaper', 'fallback')}</span>
         <div class="wps">
           {#each wallpapers as w (w.name)}
-            <button class="wp" class:sel={s.appearance.wallpaper === w.css} style="background:{w.css}" title={w.name} onclick={() => (s!.appearance.wallpaper = w.css)}></button>
+            <button class="wp" class:sel={A.wallpaper === w.css} style="background:{w.css}" title={w.name} onclick={() => (A.wallpaper = w.css)}></button>
           {/each}
           <button class="wp upload" onclick={() => wpInput.click()} title="Upload image or video" disabled={upPct !== null}><Icon name="upload" /></button>
           <input bind:this={wpInput} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden onchange={uploadWallpaper} />
@@ -279,7 +355,7 @@
           <div class="progress"><div style="width:{upPct}%"></div></div>
           <small>Uploading… {upPct}%</small>
         {/if}
-        <input type="text" bind:value={s.appearance.wallpaper} placeholder="Image or video URL, /uploads/…, or a CSS gradient" />
+        <input type="text" bind:value={A.wallpaper} placeholder="Image or video URL, /uploads/…, or a CSS gradient" />
         <small>Images up to 10 MB, videos up to 300 MB (muted, on a loop).</small>
         <details class="guide">
           <summary>Using a video as wallpaper</summary>
@@ -304,13 +380,13 @@
           </p>
         </details>
       </div>
-      {#if isVideo(s.appearance.wallpaper)}
-        {#key s.appearance.wallpaper}
+      {#if isVideo(A.wallpaper)}
+        {#key A.wallpaper}
           <!-- hidden probe: reports codecs this browser can't decode -->
-          <video class="probe" src={s.appearance.wallpaper.trim()} preload="metadata" muted {@attach checkVideo}></video>
+          <video class="probe" src={A.wallpaper.trim()} preload="metadata" muted {@attach checkVideo}></video>
         {/key}
         {#if videoErr}<p class="err small">{videoErr}</p>{/if}
-        <label class="check"><input type="checkbox" bind:checked={s.appearance.videoPaused} /> Don't animate: show the video's first frame as a still</label>
+        <label class="check"><input type="checkbox" bind:checked={A.videoPaused} /> Don't animate: show the video's first frame as a still {@render own('videoPaused')}</label>
         <label class="check" title="Only this browser; others keep playing it. Applies at once.">
           <input type="checkbox" checked={device.videoOn} onchange={(e) => device.setVideo((e.target as HTMLInputElement).checked)} />
           Play the video on <strong>this device</strong>
@@ -319,37 +395,38 @@
           <span>Wallpaper when the video is off or can't play</span>
           <div class="wps">
             {#each wallpapers as w (w.name)}
-              <button class="wp" class:sel={s.appearance.fallback === w.css} style="background:{w.css}" title={w.name} onclick={() => (s!.appearance.fallback = w.css)}></button>
+              <button class="wp" class:sel={A.fallback === w.css} style="background:{w.css}" title={w.name} onclick={() => (A.fallback = w.css)}></button>
             {/each}
             <button class="wp upload" onclick={() => fbInput.click()} title="Upload an image" disabled={upPct !== null}><Icon name="upload" /></button>
             <input bind:this={fbInput} type="file" accept="image/*" hidden onchange={(e) => uploadTo(e, 'fallback')} />
           </div>
-          <input type="text" bind:value={s.appearance.fallback} placeholder="Image URL, /uploads/…, a CSS gradient or a colour (#1d2b44); empty = default" />
+          <input type="text" bind:value={A.fallback} placeholder="Image URL, /uploads/…, a CSS gradient or a colour (#1d2b44); empty = default" />
         </div>
       {/if}
-      <label class="field"><span>Background blur: {s.appearance.blur}px</span><input type="range" min="0" max="40" bind:value={s.appearance.blur} /></label>
-      <label class="field"><span>Background dim: {s.appearance.dim}%</span><input type="range" min="0" max="90" bind:value={s.appearance.dim} /></label>
+      <label class="field"><span>Background blur: {A.blur}px {@render own('blur')}</span><input type="range" min="0" max="40" bind:value={A.blur} /></label>
+      <label class="field"><span>Background dim: {A.dim}% {@render own('dim')}</span><input type="range" min="0" max="90" bind:value={A.dim} /></label>
 
       <div class="field">
-        <span>Accent colour</span>
+        <span>Accent colour {@render own('accent')}</span>
         <div class="row">
           {#each accents as a (a)}
-            <button class="swatch" class:sel={s.appearance.accent === a} style="background:{a}" aria-label={a} onclick={() => (s!.appearance.accent = a)}></button>
+            <button class="swatch" class:sel={A.accent === a} style="background:{a}" aria-label={a} onclick={() => (A.accent = a)}></button>
           {/each}
-          <input type="color" bind:value={s.appearance.accent} />
+          <input type="color" bind:value={A.accent} />
         </div>
       </div>
       <div class="two">
         <label class="field">
-          <span>Theme</span>
-          <select bind:value={s.appearance.theme}><option value="dark">Dark glass</option><option value="light">Light glass</option></select>
+          <span>Theme {@render own('theme')}</span>
+          <select bind:value={A.theme}><option value="dark">Dark glass</option><option value="light">Light glass</option></select>
         </label>
         <label class="field">
-          <span>Tile size</span>
-          <select bind:value={s.appearance.tileSize}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
+          <span>Tile size {@render own('tileSize')}</span>
+          <select bind:value={A.tileSize}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
         </label>
       </div>
-      <label class="check"><input type="checkbox" bind:checked={s.appearance.descriptions} /> Show descriptions on tiles</label>
+      <label class="check"><input type="checkbox" bind:checked={A.descriptions} /> Show descriptions on tiles {@render own('descriptions')}</label>
+      {#if !scope}
       <label class="check" title="Each app can change it in its editor">
         <input type="checkbox" bind:checked={s.apps.hideDown} /> New apps hide while they're down
       </label>
@@ -357,24 +434,28 @@
         For new apps, including detected ones and those added by an AI assistant. Only apps with an online status check; edit mode still shows
         them.
       </p>
+      {/if}
       <h4>Clock, date and weather</h4>
-      <label class="check"><input type="checkbox" bind:checked={s.appearance.clock} /> Show clock and date</label>
-      {#if s.appearance.clock}
-        <label class="check"><input type="checkbox" bind:checked={s.appearance.showGreeting} /> Show greeting</label>
-        {#if s.appearance.showGreeting}
-          <label class="field"><span>Greeting</span><input type="text" bind:value={s.appearance.greeting} placeholder="Defaults to Good morning / afternoon / evening" /></label>
+      <label class="check"><input type="checkbox" bind:checked={A.clock} /> Show clock and date {@render own('clock')}</label>
+      {#if A.clock}
+        <label class="check"><input type="checkbox" bind:checked={A.showGreeting} /> Show greeting {@render own('showGreeting')}</label>
+        {#if scope}
+          <!-- greeting text, time zone and formats: the same on every page -->
+        {:else}
+        {#if A.showGreeting}
+          <label class="field"><span>Greeting</span><input type="text" bind:value={A.greeting} placeholder="Defaults to Good morning / afternoon / evening" /></label>
         {/if}
         <div class="two">
           <label class="field">
             <span>Time zone</span>
-            <select bind:value={s.appearance.timeZone}>
+            <select bind:value={A.timeZone}>
               <option value="">This browser ({browserZone})</option>
               {#each zones as z (z)}<option value={z}>{z.replaceAll('_', ' ')}</option>{/each}
             </select>
           </label>
           <label class="field">
             <span>Time format</span>
-            <select bind:value={s.appearance.timeFormat}>
+            <select bind:value={A.timeFormat}>
               <option value="">Language default</option>
               <option value="24h">24-hour (14:30)</option>
               <option value="12h">12-hour (2:30 PM)</option>
@@ -382,7 +463,7 @@
           </label>
           <label class="field">
             <span>Date format</span>
-            <select bind:value={s.appearance.dateFormat}>
+            <select bind:value={A.dateFormat}>
               <option value="long">Long (Monday, 8 December)</option>
               <option value="short">Short (Mon, 8 Dec)</option>
               <option value="iso">ISO (2026-12-08)</option>
@@ -392,19 +473,33 @@
               <option value="none">Hide date</option>
             </select>
           </label>
-          {#if s.appearance.dateFormat === 'custom'}
+          {#if A.dateFormat === 'custom'}
             <label class="field">
               <span>Pattern</span>
-              <input type="text" maxlength="40" bind:value={s.appearance.dateCustom} placeholder="dddd, D MMMM YYYY" />
+              <input type="text" maxlength="40" bind:value={A.dateCustom} placeholder="dddd, D MMMM YYYY" />
             </label>
           {/if}
         </div>
-        <label class="check"><input type="checkbox" bind:checked={s.appearance.seconds} /> Show seconds</label>
-        {#if s.appearance.dateFormat === 'custom'}
+        <label class="check"><input type="checkbox" bind:checked={A.seconds} /> Show seconds</label>
+        {#if A.dateFormat === 'custom'}
           <p class="muted small">Tokens: <code>YYYY</code> <code>YY</code> year · <code>MMMM</code> <code>MMM</code> <code>MM</code> <code>M</code> month · <code>DD</code> <code>D</code> day · <code>dddd</code> <code>ddd</code> weekday · <code>[text]</code> literal.</p>
         {/if}
-        <p class="muted small">Preview: <strong>{formatTime(preview, s.appearance)}</strong>{s.appearance.dateFormat !== 'none' ? ' · ' + formatDate(preview, s.appearance) : ''}</p>
+        <p class="muted small">Preview: <strong>{formatTime(preview, A)}</strong>{A.dateFormat !== 'none' ? ' · ' + formatDate(preview, A) : ''}</p>
+        {/if}
       {/if}
+      {#if scope && draft}
+        <label class="check" title={s.weather.enabled ? '' : 'Turn the weather on for the dashboard first (under Every page)'}>
+          <input type="checkbox" bind:checked={draft.weather} disabled={!s.weather.enabled} /> Show weather on this page {@render own('weather')}
+        </label>
+        <h4>Shown on this page</h4>
+        <label class="check" title={s.search.enabled ? '' : 'Turn the search bar on under Every page first'}>
+          <input type="checkbox" bind:checked={draft.search} disabled={!s.search.enabled} /> Search bar {@render own('search')}
+        </label>
+        <label class="check" title={s.widgets.host ? '' : 'Turn host stats on in the Widgets tab first'}>
+          <input type="checkbox" bind:checked={draft.host} disabled={!s.widgets.host} /> Host stats widget {@render own('host')}
+        </label>
+        <p class="muted small">These can only hide what's on for the whole dashboard.</p>
+      {:else}
       <label class="check">
         <input type="checkbox" checked={s.weather.enabled} disabled={!s.weather.place} onchange={(e) => (s!.weather.enabled = (e.target as HTMLInputElement).checked)} />
         Show weather{s.weather.place ? ` for ${s.weather.place}` : ' (pick a place first)'}
@@ -443,6 +538,7 @@
           </select>
           <small>Typing filters your apps; Enter searches the web.</small>
         </label>
+      {/if}
       {/if}
     {:else if tab === 'media'}
       <MediaTab bind:s />
@@ -561,6 +657,7 @@
     {/if}
   {/if}
 
+  
   {#snippet footer()}
     {#if tab !== 'import' && tab !== 'tokens' && tab !== 'account' && tab !== 'about'}
       <button class="btn" onclick={close}>Close</button>
@@ -572,6 +669,34 @@
 </Modal>
 
 <style>
+  .scope {
+    margin: 2px 0 6px;
+    padding: 8px 10px 2px;
+    border-radius: 10px;
+    background: var(--input);
+  }
+  .scope p {
+    margin: 0 0 8px;
+  }
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+  }
+  .own {
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    background: none;
+    color: var(--accent);
+    font-size: 11px;
+    cursor: pointer;
+    vertical-align: middle;
+  }
   h4.first {
     margin-top: 4px;
   }

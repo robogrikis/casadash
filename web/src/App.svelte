@@ -20,6 +20,8 @@
   import TileEditor from './components/TileEditor.svelte'
   import VideoWallpaper from './components/VideoWallpaper.svelte'
   import { isVideo } from './lib/wallpaper'
+  import { effective } from './lib/look'
+  import { fade } from 'svelte/transition'
   import { device, weatherLook } from './lib/device.svelte'
   import AppIcon from './components/AppIcon.svelte'
   import type { WeatherNow } from './lib/api'
@@ -33,7 +35,6 @@
   let searchEl = $state<HTMLInputElement>()
 
   let st = $derived(store.state)
-  let ap = $derived(st?.settings.appearance)
 
   // ---- pages: each has its own link (#name); no link means the home page ----
   let pages = $derived(st?.pages ?? [])
@@ -44,8 +45,25 @@
     return base && !clash && !/^p\d+$/.test(base) ? base : `p${p.id}`
   }
   let page = $derived(pages.find((p) => slugOf(p) === hash) ?? pages[0])
+  // this page's look: its own settings on top of Settings → Appearance
+  let ap = $derived(st ? effective(st.settings.appearance, page?.look) : undefined)
+  let searchOn = $derived(!!st?.settings.search.enabled && page?.look?.search !== false)
+  // the next and previous pages' image wallpapers load early, for the fade
+  $effect(() => {
+    const i = pages.findIndex((p) => p.id === page?.id)
+    for (const p of [pages[i + 1], pages[i - 1]]) {
+      if (!p || !st) continue
+      const w = effective(st.settings.appearance, p.look).wallpaper?.trim() ?? ''
+      if (w && !isVideo(w) && !/gradient\(|^#/.test(w)) new Image().src = w
+    }
+  })
   $effect(() => {
     store.pageId = page?.id ?? 0
+  })
+  $effect(() => {
+    if (!store.showPage) return
+    goto(pages.find((p) => p.id === store.showPage))
+    store.showPage = 0
   })
   function goto(p: Page | undefined) {
     if (!p) return
@@ -61,7 +79,7 @@
     if (g && !dragging) layout = structuredClone($state.snapshot(g)).filter((x) => x.pageId === pid) as Group[]
   })
 
-  let showHost = $derived(!!st?.settings.widgets.host && (st.authed || st.hostVisible))
+  let showHost = $derived(!!st?.settings.widgets.host && (st.authed || st.hostVisible) && page?.look?.host !== false)
   // Widgets placed in a group (on any page) leave the side column.
   let placed = $derived(new Set(st?.placed ?? []))
   let pluginWidgets = $derived((st?.widgets ?? []).filter((w) => !placed.has('plugin:' + w.id)))
@@ -205,7 +223,7 @@
     return every(loadWeather, 10 * 60000)
   })
   let weatherText = $derived.by(() => {
-    if (!weather) return ''
+    if (!weather || page?.look?.weather === false) return ''
     const w = weatherLook(weather.code, weather.day)
     return `${w.icon} ${Math.round(weather.temp)}°${w.text ? ' ' + w.text : ''}`
   })
@@ -375,11 +393,15 @@
 
 <svelte:window onkeydown={onKey} bind:innerWidth={innerW} ontouchstart={onTouchStart} ontouchend={onTouchEnd} />
 
-<div class="bg" style="background:{wallpaperCss}; filter: blur({ap?.blur ?? 0}px); inset: {-(ap?.blur ?? 0) * 2}px">
-  {#if showVideo}
-    <VideoWallpaper src={ap!.wallpaper.trim()} paused={ap!.videoPaused} onerror={() => (videoFailed = true)} />
-  {/if}
-</div>
+<!-- a new wallpaper (another page's) fades in over the old one; only the
+     current page's video exists, so only it plays -->
+{#key wallpaperCss + '|' + (showVideo ? ap!.wallpaper : '')}
+  <div class="bg" transition:fade={{ duration: 450 }} style="background:{wallpaperCss}; filter: blur({ap?.blur ?? 0}px); inset: {-(ap?.blur ?? 0) * 2}px">
+    {#if showVideo}
+      <VideoWallpaper src={ap!.wallpaper.trim()} paused={ap!.videoPaused} onerror={() => (videoFailed = true)} />
+    {/if}
+  </div>
+{/key}
 <div class="dim" style="background: rgba(5,8,14,{(ap?.dim ?? 25) / 100})"></div>
 
 {#if store.error && !st}
@@ -413,7 +435,7 @@
       </button>
     </header>
 
-    {#if ap?.clock || st.settings.search.enabled || weatherText}
+    {#if ap?.clock || searchOn || weatherText}
       <section class="hero">
         {#if ap?.clock}
           <div class="time">{formatTime(now, ap)}</div>
@@ -423,7 +445,7 @@
             {line}{#if weatherText}{line ? ' · ' : ''}<span class="weather" title={weatherTitle}>{weatherText}</span>{/if}
           </div>
         {/if}
-        {#if st.settings.search.enabled}
+        {#if searchOn}
           <form class="search glass" onsubmit={submitSearch}>
             <Icon name="search" />
             <input bind:this={searchEl} type="search" placeholder="Search apps or the web…   ( / )" bind:value={query} aria-label="Search" />
@@ -643,7 +665,7 @@
     position: fixed;
     inset: 0;
     z-index: -1;
-    transition: background 0.3s;
+    transition: background 0.45s;
   }
   .page {
     max-width: 1500px;

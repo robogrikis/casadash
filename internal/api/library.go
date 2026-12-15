@@ -43,6 +43,17 @@ func (s *Server) uploadUses(ctx context.Context) map[string][]string {
 	add(st.Appearance.Wallpaper, "Wallpaper")
 	add(st.Appearance.Fallback, "Wallpaper when video is off")
 	add(st.Appearance.Logo, "Logo")
+	if pages, err := s.store.Pages(ctx); err == nil {
+		for _, p := range pages {
+			l := lookOf(p)
+			if l.Wallpaper != nil {
+				add(*l.Wallpaper, "Wallpaper of page "+p.Name)
+			}
+			if l.Fallback != nil {
+				add(*l.Fallback, "Wallpaper of page "+p.Name+" when video is off")
+			}
+		}
+	}
 	if tiles, err := s.store.Tiles(ctx); err == nil {
 		for _, t := range tiles {
 			name := t.Name
@@ -156,6 +167,16 @@ func (s *Server) handleUploadMute(w http.ResponseWriter, r *http.Request) {
 			os.Remove(np)
 			httpErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+	}
+	// pages with this video as their own wallpaper
+	if pages, err := s.store.Pages(ctx); err == nil {
+		for _, pg := range pages {
+			if l := lookOf(pg); l.Wallpaper != nil && *l.Wallpaper == "/uploads/"+name {
+				*l.Wallpaper = "/uploads/" + newName
+				pg.Look = l.raw()
+				_ = s.store.UpdatePage(ctx, pg)
+			}
 		}
 	}
 	if len(s.uploadUses(ctx)[name]) == 0 {

@@ -6,6 +6,8 @@ class Store {
   editing = $state(false)
   /** the page being shown (id); 0 until the state has loaded */
   pageId = $state(0)
+  /** set by the appearance editor: show this page behind the drawer */
+  showPage = $state(0)
   error = $state('')
   toasts = $state<{ id: number; text: string; kind: 'ok' | 'err' }[]>([])
 

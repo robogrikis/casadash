@@ -28,6 +28,28 @@ export interface Page {
   public: boolean
   /** show the side column of widgets */
   sidebar: boolean
+  /** the page's own appearance settings; the rest follows Settings → Appearance */
+  look?: PageLook
+}
+
+/** what a page can set for itself (left out = same as the default) */
+export interface PageLook {
+  wallpaper?: string
+  blur?: number
+  dim?: number
+  fallback?: string
+  videoPaused?: boolean
+  theme?: 'dark' | 'light'
+  accent?: string
+  tileSize?: 's' | 'm' | 'l'
+  descriptions?: boolean
+  clock?: boolean
+  showGreeting?: boolean
+  brand?: boolean
+  /** shown on this page (only when on in the settings) */
+  weather?: boolean
+  search?: boolean
+  host?: boolean
 }
 
 export interface Group {
@@ -38,32 +60,34 @@ export interface Group {
   tiles: Tile[]
 }
 
+export interface Appearance {
+  wallpaper: string
+  blur: number
+  dim: number
+  accent: string
+  theme: 'dark' | 'light'
+  tileSize: 's' | 'm' | 'l'
+  descriptions: boolean
+  clock: boolean
+  greeting: string
+  timeZone: string
+  timeFormat: '' | '24h' | '12h'
+  seconds: boolean
+  dateFormat: 'long' | 'short' | 'iso' | 'dmy' | 'mdy' | 'custom' | 'none'
+  dateCustom: string
+  videoPaused: boolean
+  /** shown instead of a video wallpaper where it can't play or is switched off */
+  fallback: string
+  /** logo and title at the top left */
+  brand: boolean
+  /** icon like a tile's; '' = CasaDash's */
+  logo: string
+  showGreeting: boolean
+}
+
 export interface Settings {
   title: string
-  appearance: {
-    wallpaper: string
-    blur: number
-    dim: number
-    accent: string
-    theme: 'dark' | 'light'
-    tileSize: 's' | 'm' | 'l'
-    descriptions: boolean
-    clock: boolean
-    greeting: string
-    timeZone: string
-    timeFormat: '' | '24h' | '12h'
-    seconds: boolean
-    dateFormat: 'long' | 'short' | 'iso' | 'dmy' | 'mdy' | 'custom' | 'none'
-    dateCustom: string
-    videoPaused: boolean
-    /** shown instead of a video wallpaper where it can't play or is switched off */
-    fallback: string
-    /** logo and title at the top left */
-    brand: boolean
-    /** icon like a tile's; '' = CasaDash's */
-    logo: string
-    showGreeting: boolean
-  }
+  appearance: Appearance
   widgets: { host: boolean; docker: boolean; public: boolean }
   search: { enabled: boolean; provider: string }
   weather: WeatherSettings

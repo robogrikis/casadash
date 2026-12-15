@@ -226,9 +226,9 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 	// upserts, never INSERT OR REPLACE: replacing a group would delete its
 	// tiles (ON DELETE CASCADE)
 	for _, p := range c.Pages {
-		if err := exec(`INSERT INTO pages(id, name, position, public, sidebar) VALUES(?,?,?,?,?)
-			ON CONFLICT(id) DO UPDATE SET name=excluded.name, position=excluded.position, public=excluded.public, sidebar=excluded.sidebar`,
-			p.ID, p.Name, p.Position, p.Public, p.Sidebar); err != nil {
+		if err := exec(`INSERT INTO pages(id, name, position, public, sidebar, look) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET name=excluded.name, position=excluded.position, public=excluded.public, sidebar=excluded.sidebar, look=excluded.look`,
+			p.ID, p.Name, p.Position, p.Public, p.Sidebar, lookText(p.Look)); err != nil {
 			return err
 		}
 	}

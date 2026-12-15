@@ -304,6 +304,10 @@ func (n nameIdx) phrases(ch []change) []phrase {
 				if a.Sidebar != b.Sidebar {
 					add(fmt.Sprintf("%s the side column on page %q", map[bool]string{true: "showed", false: "hid"}[a.Sidebar], a.Name), "changed", "page")
 				}
+				if string(a.Look) != string(b.Look) {
+					f := changedFields(b.Look, a.Look, lookNames)
+					add(fmt.Sprintf("changed the look of page %q (%s)", a.Name, strings.Join(f, ", ")), "changed", "page")
+				}
 			}
 		case "group":
 			var b, a store.Group

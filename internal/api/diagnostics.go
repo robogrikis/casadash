@@ -164,6 +164,16 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 	}
 	red.Address(st.Appearance.Wallpaper)
 	red.Address(st.Appearance.Fallback)
+	if pages, err := s.store.Pages(ctx); err == nil {
+		for _, p := range pages {
+			if l := lookOf(p); l.Wallpaper != nil {
+				red.Address(*l.Wallpaper)
+			}
+			if l := lookOf(p); l.Fallback != nil {
+				red.Address(*l.Fallback)
+			}
+		}
+	}
 	red.Address(st.Appearance.Logo)
 	if len(st.Weather.Place) >= 3 {
 		red.Secret(st.Weather.Place) // where you live

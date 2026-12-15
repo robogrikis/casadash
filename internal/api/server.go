@@ -916,6 +916,7 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for i := range b.Pages {
+		b.Pages[i].Look = cleanLook(b.Pages[i].Look)
 		if b.Pages[i].Name = clip(b.Pages[i].Name, 40); b.Pages[i].Name == "" {
 			b.Pages[i].Name = "Page"
 		}

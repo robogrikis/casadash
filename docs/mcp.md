@@ -73,7 +73,7 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 | `find_icon` | Icon names from the dashboard-icons collection that match an app, e.g. *jellyfin*. |
 | `network_scan_status` | Whether a network scan is running and what the last one found. |
 | `list_history` | Recent changes to the dashboard: who made them, what changed, and whether they can still be undone. |
-| `get_appearance` | Title, theme, accent colour, wallpaper, blur and dim, tile size, clock, greeting and logo, with suggested colours and gradients. |
+| `get_appearance` | Title, theme, accent colour, wallpaper, blur and dim, tile size, clock, greeting and logo, with suggested colours and gradients; `pages` lists the pages with settings of their own. |
 | `list_media` | Images and videos in the media library, and where each is used. |
 | `list_plugins` | Installed plugins: version, kind, whether verified, what they may contact, their settings (secret ones only as "set by you") and how many widgets each has. |
 | `plugin_catalog` | Plugins the assistant may install: the ones built into CasaDash and the official casadash-plugins catalog (read from GitHub, cached 10 minutes). |
@@ -98,7 +98,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `create_page`, `update_page`, `delete_page`, `reorder_pages` | Make a page (private unless it says public), rename it, make it public or private, show or hide its side column, delete it with its groups and apps, or change the order (the first page is home). |
 | `update_group`, `delete_group`, `reorder_groups` | Rename a group, move it to another page, delete it with its apps, or change the order of a page's groups. |
 | `reorder_apps` | Change the order of the apps in a group. |
-| `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo. |
+| `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo. With `page`, only that page's own look (plus whether the weather, search bar and host stats show there); `reset` puts settings of that page back to the default. |
 | `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
 | `install_plugin`, `uninstall_plugin` | Install a plugin built into CasaDash or from the official catalog, or uninstall one with its widgets. **Always waits for your approval**, even for a token that may change things without asking. |
 | `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. |

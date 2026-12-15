@@ -24,6 +24,23 @@ type Page struct {
 	Position int    `json:"position"`
 	Public   bool   `json:"public"`  // visible to visitors who are not logged in
 	Sidebar  bool   `json:"sidebar"` // show the side column of widgets
+	// Look: the page's own appearance settings, as JSON (checked by the
+	// API); what it leaves out follows Settings → Appearance.
+	Look json.RawMessage `json:"look,omitempty"`
+}
+
+func lookText(l json.RawMessage) string {
+	if len(l) == 0 || string(l) == "null" || string(l) == "{}" {
+		return ""
+	}
+	return string(l)
+}
+
+func scanLook(s string) json.RawMessage {
+	if s == "" {
+		return nil
+	}
+	return json.RawMessage(s)
 }
 
 type Group struct {
@@ -124,6 +141,7 @@ func migrate(db *sql.DB) error {
 		{"tiles", "widget", "TEXT NOT NULL DEFAULT ''"},
 		{"tiles", "private", "INTEGER NOT NULL DEFAULT 0"},
 		{"tiles", "hide_down", "INTEGER NOT NULL DEFAULT 0"},
+		{"pages", "look", "TEXT NOT NULL DEFAULT ''"},
 		{"groups", "page_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var n int
@@ -155,7 +173,7 @@ func migrate(db *sql.DB) error {
 // ---- pages ----
 
 func (s *Store) Pages(ctx context.Context) ([]Page, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar FROM pages ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar, look FROM pages ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -163,9 +181,11 @@ func (s *Store) Pages(ctx context.Context) ([]Page, error) {
 	out := []Page{}
 	for rows.Next() {
 		var p Page
-		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar); err != nil {
+		var look string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar, &look); err != nil {
 			return nil, err
 		}
+		p.Look = scanLook(look)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -183,8 +203,8 @@ func (s *Store) HomePage(ctx context.Context) (Page, error) {
 }
 
 func (s *Store) CreatePage(ctx context.Context, p Page) (Page, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO pages(name, public, sidebar, position) VALUES(?,?,?, COALESCE((SELECT MAX(position)+1 FROM pages), 0))`,
-		p.Name, p.Public, p.Sidebar)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO pages(name, public, sidebar, look, position) VALUES(?,?,?,?, COALESCE((SELECT MAX(position)+1 FROM pages), 0))`,
+		p.Name, p.Public, p.Sidebar, lookText(p.Look))
 	if err != nil {
 		return Page{}, err
 	}
@@ -194,7 +214,7 @@ func (s *Store) CreatePage(ctx context.Context, p Page) (Page, error) {
 }
 
 func (s *Store) UpdatePage(ctx context.Context, p Page) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=? WHERE id=?`, p.Name, p.Public, p.Sidebar, p.ID))
+	return affected(s.db.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=?, look=? WHERE id=?`, p.Name, p.Public, p.Sidebar, lookText(p.Look), p.ID))
 }
 
 // ErrLastPage is returned when deleting the only page.
@@ -251,7 +271,8 @@ func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, public
 	}
 	defer tx.Rollback()
 	var src Page
-	if err := tx.QueryRowContext(ctx, `SELECT position, sidebar FROM pages WHERE id=?`, id).Scan(&src.Position, &src.Sidebar); err != nil {
+	var look string
+	if err := tx.QueryRowContext(ctx, `SELECT position, sidebar, look FROM pages WHERE id=?`, id).Scan(&src.Position, &src.Sidebar, &look); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Page{}, ErrNotFound
 		}
@@ -260,8 +281,9 @@ func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, public
 	if _, err := tx.ExecContext(ctx, `UPDATE pages SET position=position+1 WHERE position>?`, src.Position); err != nil {
 		return Page{}, err
 	}
-	p := Page{Name: name, Position: src.Position + 1, Public: public, Sidebar: src.Sidebar}
-	res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar) VALUES(?,?,?,?)`, p.Name, p.Position, p.Public, p.Sidebar)
+	// the copy looks the same
+	p := Page{Name: name, Position: src.Position + 1, Public: public, Sidebar: src.Sidebar, Look: scanLook(look)}
+	res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar, look) VALUES(?,?,?,?,?)`, p.Name, p.Position, p.Public, p.Sidebar, look)
 	if err != nil {
 		return Page{}, err
 	}
@@ -434,7 +456,7 @@ func (s *Store) ReplaceLayout(ctx context.Context, pages []Page, groups []Group)
 	ids := map[int64]int64{}
 	var first int64
 	for i, p := range pages {
-		res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar) VALUES(?,?,?,?)`, p.Name, i, p.Public, p.Sidebar)
+		res, err := tx.ExecContext(ctx, `INSERT INTO pages(name, position, public, sidebar, look) VALUES(?,?,?,?,?)`, p.Name, i, p.Public, p.Sidebar, lookText(p.Look))
 		if err != nil {
 			return err
 		}
