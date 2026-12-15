@@ -72,6 +72,10 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 | `host_stats` | CPU, memory, disk and uptime of the CasaDash machine (only if the host widget is on). |
 | `find_icon` | Icon names from the dashboard-icons collection that match an app, e.g. *jellyfin*. |
 | `network_scan_status` | Whether a network scan is running and what the last one found. |
+| `get_appearance` | Title, theme, accent colour, wallpaper, blur and dim, tile size, clock, greeting and logo, with suggested colours and gradients. |
+| `list_media` | Images and videos in the media library, and where each is used. |
+| `list_plugins` | Installed plugins: version, kind, whether verified, what they may contact, their settings (secret ones only as "set by you") and how many widgets each has. |
+| `plugin_catalog` | Plugins the assistant may install: the ones built into CasaDash and the official casadash-plugins catalog (read from GitHub, cached 10 minutes). |
 
 A token sees what you see when you're logged in, **private pages and apps included**, but never secrets. Each question to the assistant may make CasaDash refresh a widget or ask your Docker hosts for their containers, just like opening the dashboard does.
 
@@ -90,15 +94,24 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `create_group` | Create an empty group on a page. |
 | `propose_setup` | Propose many groups and apps at once, for you to review and tick off (see below). |
 | `scan_network` | Look for web pages on your network (see below). |
+| `create_page`, `update_page`, `delete_page`, `reorder_pages` | Make a page (private unless it says public), rename it, make it public or private, show or hide its side column, delete it with its groups and apps, or change the order (the first page is home). |
+| `update_group`, `delete_group`, `reorder_groups` | Rename a group, move it to another page, delete it with its apps, or change the order of a page's groups. |
+| `reorder_apps` | Change the order of the apps in a group. |
+| `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo. |
+| `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
+| `install_plugin`, `uninstall_plugin` | Install a plugin built into CasaDash or from the official catalog, or uninstall one with its widgets. **Always waits for your approval**, even for a token that may change things without asking. |
+| `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. |
 | `action_status` | Check what happened to a request. |
 
 Nothing changes when the assistant asks. CasaDash shows a card in the corner of your dashboard, for example *"Claude Code asks to: Restart container "sonarr" (linuxserver/sonarr, now running) on Docker host "nas""*. Click **Details** to see exactly what it would do, then **Approve** or **Reject**. You need to be logged in to see the cards. The assistant can't approve its own requests: that takes your login in the browser, not a token.
 
-The assistant waits up to 45 seconds for your answer, then tells you the request is waiting. Approve it whenever you like and ask the assistant to check again. A request nobody approves expires after 10 minutes. Requests are kept only in memory, so a restart of CasaDash drops the ones still waiting.
+The assistant gets an answer straight away: the request is waiting, with an id. Approve it whenever you like; the assistant follows it with `action_status`. A request nobody approves expires after 10 minutes. Requests are kept only in memory, so a restart of CasaDash drops the ones still waiting.
 
 **Without asking you.** If you pick *change things without asking you*, changes run at once. The only check left is your AI app's own "allow this tool?" prompt, and most apps let you switch that to "always allow". Use it only for an assistant you watch, and prefer the approval cards otherwise.
 
-The assistant can't touch settings, passwords, plugins, Docker hosts or tokens, and it can't do anything to a container except start, stop and restart it.
+The assistant can't touch your password, Docker hosts, tokens, backups or other settings than the appearance, and it can't do anything to a container except start, stop and restart it.
+
+**Plugins and secrets.** The assistant can only install plugins that are built into CasaDash or come from the official casadash-plugins repository; plugins from anywhere else are installed by you in **Settings → Plugins**. The approval card says what the plugin may contact. Secret settings (API keys, passwords) are never shown to the assistant and it can't set them: a plugin that needs one is set up by you. Once a widget holds a secret, its settings can only be changed by you, so an assistant can't point it, and the key, at another address.
 
 ## Let the assistant set up your dashboard
 

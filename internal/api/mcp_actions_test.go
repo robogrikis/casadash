@@ -19,8 +19,8 @@ import (
 func TestMCPActions(t *testing.T) {
 	s := testServer(t)
 	ctx := context.Background()
-	defer func(d time.Duration) { actionWait = d }(actionWait)
-	actionWait = 5 * time.Second
+	defer func(d time.Duration) { statusWait = d }(statusWait)
+	statusWait = 5 * time.Second
 
 	g, _ := s.store.CreateGroup(ctx, 1, "Media")
 	if _, err := s.store.CreateTile(ctx, store.Tile{GroupID: g.ID, Name: "Jellyfin", URL: "http://192.168.1.20:8096"}); err != nil {
@@ -142,31 +142,32 @@ func TestMCPActions(t *testing.T) {
 		t.Fatalf("visitor sees requests: %d", code)
 	}
 
-	// waitFor calls a tool in the background until its request shows up
-	type answer struct {
-		res   map[string]any
-		isErr bool
-	}
-	ask := func(c *mcpClient, tool string, args map[string]any) (string, chan answer) {
+	// ask files a request: the answer comes at once (clients may give up
+	// after 15 s), with the request id
+	ask := func(c *mcpClient, tool string, args map[string]any) string {
 		t.Helper()
-		ch := make(chan answer, 1)
-		go func() {
-			r, e := c.tool(tool, args)
-			ch <- answer{r, e}
-		}()
-		for i := 0; ; i++ {
-			if l := pendingList(); len(l) == 1 {
-				return l[0].(map[string]any)["id"].(string), ch
-			}
-			if i > 200 {
-				t.Fatalf("%s: no pending request", tool)
-			}
-			time.Sleep(10 * time.Millisecond)
+		start := time.Now()
+		res, isErr := c.tool(tool, args)
+		if isErr || res["status"] != "pending" || time.Since(start) > 2*time.Second {
+			t.Fatalf("%s: %v after %v", tool, res, time.Since(start))
 		}
+		return res["request"].(string)
+	}
+	// status asks action_status, approving in the meantime if approve is set
+	status := func(id string, approve bool) map[string]any {
+		t.Helper()
+		if approve {
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				admin(t, srv.URL, cookie, "POST", "/api/actions/"+id+"/approve", nil)
+			}()
+		}
+		res, _ := asker.tool("action_status", map[string]any{"request": id})
+		return res
 	}
 
-	// 1. add_app, approved while the tool waits
-	id, ch := ask(asker, "add_app", map[string]any{"group": "Media", "name": "Plex", "url": "http://192.168.1.21:32400", "healthCheck": true})
+	// 1. add_app: pending at once; approved while action_status waits
+	id := ask(asker, "add_app", map[string]any{"group": "Media", "name": "Plex", "url": "http://192.168.1.21:32400", "healthCheck": true})
 	card := pendingList()[0].(map[string]any)
 	if card["token"] != "Claude Code" || !strings.Contains(card["summary"].(string), `Add app "Plex"`) {
 		t.Fatalf("card: %v", card)
@@ -186,12 +187,8 @@ func TestMCPActions(t *testing.T) {
 	if tiles, _ := s.store.Tiles(ctx); len(tiles) != 1 {
 		t.Fatalf("added before approval: %v", tiles)
 	}
-	if code, out := admin(t, srv.URL, cookie, "POST", "/api/actions/"+id+"/approve", nil); code != 200 || out["status"] != "done" {
-		t.Fatalf("approve: %d %v", code, out)
-	}
-	a := <-ch
-	if a.isErr || a.res["status"] != "done" || a.res["result"].(map[string]any)["app"].(map[string]any)["name"] != "Plex" {
-		t.Fatalf("add_app answer: %v", a.res)
+	if res := status(id, true); res["status"] != "done" || res["result"].(map[string]any)["app"].(map[string]any)["name"] != "Plex" {
+		t.Fatalf("add_app outcome: %v", res)
 	}
 	tiles, _ := s.store.Tiles(ctx)
 	if len(tiles) != 2 || tiles[1].Name != "Plex" || !tiles[1].Ping {
@@ -202,22 +199,22 @@ func TestMCPActions(t *testing.T) {
 	}
 
 	// 2. container_action: nothing reaches Docker until approved
-	id, ch = ask(asker, "container_action", map[string]any{"container": "sonarr", "action": "restart"})
+	id = ask(asker, "container_action", map[string]any{"container": "sonarr", "action": "restart"})
 	if len(posted()) != 0 {
 		t.Fatalf("docker called before approval: %v", posted())
 	}
 	if code, out := admin(t, srv.URL, cookie, "POST", "/api/actions/"+id+"/approve", nil); code != 200 || out["status"] != "done" {
 		t.Fatalf("approve restart: %d %v", code, out)
 	}
-	if a := <-ch; a.isErr || a.res["status"] != "done" {
-		t.Fatalf("restart answer: %v", a.res)
+	if res := status(id, false); res["status"] != "done" {
+		t.Fatalf("restart outcome: %v", res)
 	}
 	if p := posted(); len(p) != 1 || p[0] != "/containers/abc123/restart" {
 		t.Fatalf("docker calls: %v", p)
 	}
 
-	// 3. the tool gives up waiting; the user rejects; action_status tells
-	actionWait = 50 * time.Millisecond
+	// 3. the user rejects; action_status tells
+	statusWait = 50 * time.Millisecond
 	res, isErr := asker.tool("remove_app", map[string]any{"app": "Jellyfin"})
 	if isErr || res["status"] != "pending" || !strings.Contains(res["note"].(string), "action_status") {
 		t.Fatalf("pending answer: %v", res)

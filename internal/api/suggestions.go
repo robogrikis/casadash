@@ -62,12 +62,20 @@ func (s *Server) keepState(ctx context.Context, wd pluginWidget, state json.RawM
 func (s *Server) tileIndex(ctx context.Context) func(url, name string) bool {
 	tiles, _ := s.store.Tiles(ctx)
 	have := map[string]bool{}
+	// widgets placed in groups are tiles without a name or link: leave
+	// empty values out, or every app would look like it is on the dashboard
 	for _, t := range tiles {
-		have[strings.TrimRight(strings.ToLower(t.URL), "/")] = true
-		have["name:"+strings.ToLower(t.Name)] = true
+		if u := strings.TrimRight(strings.ToLower(strings.TrimSpace(t.URL)), "/"); u != "" {
+			have[u] = true
+		}
+		if n := strings.ToLower(strings.TrimSpace(t.Name)); n != "" {
+			have["name:"+n] = true
+		}
 	}
 	return func(url, name string) bool {
-		return have[strings.TrimRight(strings.ToLower(url), "/")] || have["name:"+strings.ToLower(name)]
+		u := strings.TrimRight(strings.ToLower(strings.TrimSpace(url)), "/")
+		n := strings.ToLower(strings.TrimSpace(name))
+		return (u != "" && have[u]) || (n != "" && have["name:"+n])
 	}
 }
 

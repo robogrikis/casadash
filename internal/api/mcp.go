@@ -91,7 +91,8 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "unsupported MCP-Protocol-Version "+v)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	// 8 MB: upload_image sends images of up to 5 MB as base64
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
@@ -134,10 +135,11 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 			"their health checks, Docker containers, plugin widgets and apps it detected but that aren't on the dashboard yet. "
 		// the same for every token: clients keep it, and the admin may change
 		// the token's permission later
-		instr += "Change tools (add, edit or remove apps and groups, propose a whole setup, add or dismiss detected apps, scan the network, " +
-			"start, stop or restart containers) work only if the user allowed it for this API token; otherwise they say so. " +
-			"Usually nothing changes until the user approves the request in CasaDash (a card appears on their dashboard). " +
-			"A change tool waits a while for that; if it answers 'pending', tell the user and check later with action_status. " +
+		instr += "Change tools (apps, groups, pages and their order, a whole proposed setup, detected apps, the appearance and images, " +
+			"plugins and widgets, network scans, starting, stopping or restarting containers) work only if the user allowed it for this " +
+			"API token; otherwise they say so. Usually nothing changes until the user approves the request in CasaDash (a card appears " +
+			"on their dashboard); installing or removing a plugin always needs that. A change tool answers at once: if it says 'pending', " +
+			"tell the user and follow it with action_status. Secret plugin settings (API keys, passwords) are set only by the user, in CasaDash. " +
 			"Only ask for changes the user wants. To set up or tidy the whole dashboard, follow the setup_dashboard prompt."
 		return map[string]any{
 			"protocolVersion": v,
@@ -233,6 +235,9 @@ type mcpTool struct {
 	// Destructive: it removes or interrupts something (a hint for clients,
 	// and shown on the admin's approval card).
 	Destructive bool
+	// Approve: always wait for the admin's approval, even for tokens that
+	// may skip it (installing or removing plugins, which run code).
+	Approve bool
 	// run answers a read tool; plan checks an action and says what it will
 	// do (it runs once approved).
 	run  func(s *Server, ctx context.Context, args map[string]any) (map[string]any, error)

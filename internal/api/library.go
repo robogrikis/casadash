@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -55,12 +56,21 @@ func (s *Server) uploadUses(ctx context.Context) map[string][]string {
 }
 
 func (s *Server) handleUploadList(w http.ResponseWriter, r *http.Request) {
-	entries, err := os.ReadDir(s.uploadDir)
+	out, err := s.uploadList(r.Context())
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	uses := s.uploadUses(r.Context())
+	writeJSON(w, http.StatusOK, out)
+}
+
+// uploadList lists the media library, newest first.
+func (s *Server) uploadList(ctx context.Context) ([]uploadFile, error) {
+	entries, err := os.ReadDir(s.uploadDir)
+	if err != nil {
+		return nil, fmt.Errorf("reading the media library: %w", err)
+	}
+	uses := s.uploadUses(ctx)
 	out := []uploadFile{}
 	for _, e := range entries {
 		if e.IsDir() || !uploadName.MatchString(e.Name()) {
@@ -83,7 +93,7 @@ func (s *Server) handleUploadList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, f)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Modified.After(out[j].Modified) })
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // uploadPath checks a file name from the URL and returns its path.

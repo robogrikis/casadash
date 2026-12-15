@@ -36,9 +36,10 @@ const (
 	actionRunTime = 60 * time.Second // the action itself, e.g. stopping a container
 )
 
-// actionWait is how long a tool call waits for the admin's decision before
-// answering "still waiting" (MCP clients often give up after 60 s).
-var actionWait = 45 * time.Second
+// statusWait is how long action_status waits for the admin's decision
+// before answering "still pending". Change tools don't wait at all: some
+// MCP clients give up on a call after 15 seconds.
+var statusWait = 8 * time.Second
 
 // actionPlan is a checked request: what will happen, in plain words, and
 // the code that does it.
@@ -261,7 +262,8 @@ func actionAnswer(a pendingAction) (map[string]any, bool) {
 	switch a.Status {
 	case "pending":
 		out["note"] = "Waiting for the user to approve this in CasaDash (a card on the dashboard). " +
-			"Tell them, then call action_status with this request id to see the outcome. It expires at " + a.Expires.Format(time.RFC3339) + "."
+			"Tell them, then call action_status with this request id to see the outcome (it waits a few seconds each time). " +
+			"It expires at " + a.Expires.Format(time.RFC3339) + "."
 	case "done":
 		out["result"] = a.Result
 	case "failed", "expired":
@@ -277,7 +279,7 @@ func actionAnswer(a pendingAction) (map[string]any, bool) {
 func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APIToken, p *actionPlan) (map[string]any, bool) {
 	a := &pendingAction{Tool: t.Name, Summary: clip(p.Summary, 300), Details: p.Details, Destructive: t.Destructive, Token: tok.Name, TokenID: tok.ID,
 		run: p.run, runSel: p.runSel, Selectable: p.runSel != nil}
-	if tok.Has(store.ScopeDirect) {
+	if tok.Has(store.ScopeDirect) && !t.Approve {
 		now := time.Now()
 		a.ID, a.Status, a.Created, a.Decided, a.done = newActionID(), "running", now, &now, make(chan struct{})
 		log.Printf("mcp: token #%d ran %s without approval (direct token)", tok.ID, t.Name)
@@ -294,12 +296,12 @@ func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APITok
 		return map[string]any{"error": err.Error()}, true
 	}
 	log.Printf("mcp: token #%d asks for %s (request %s), waiting for approval", tok.ID, t.Name, a.ID)
-	return s.waitAction(ctx, a)
+	return actionAnswer(s.actions.snapshot(a))
 }
 
-// waitAction waits up to actionWait for a decision.
+// waitAction waits up to statusWait for a decision.
 func (s *Server) waitAction(ctx context.Context, a *pendingAction) (map[string]any, bool) {
-	timer := time.NewTimer(actionWait)
+	timer := time.NewTimer(statusWait)
 	defer timer.Stop()
 	select {
 	case <-a.done:

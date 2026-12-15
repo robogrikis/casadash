@@ -206,7 +206,7 @@ func (w where) page(name string, pages []store.Page) (store.Page, error) {
 			return p, nil
 		}
 	}
-	return store.Page{}, fmt.Errorf("no page %q (see list_apps; pages are made in CasaDash)", name)
+	return store.Page{}, fmt.Errorf("no page %q (see list_apps)", name)
 }
 
 // groupOn finds a group by name on one page.

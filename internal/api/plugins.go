@@ -299,11 +299,21 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "give a built-in plugin id or a manifest URL")
 		return
 	}
+	replaced, err := s.addInstalled(r.Context(), ip)
+	if err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": ip.ID, "updated": replaced, "verified": s.verified(ip.Source)})
+}
+
+// addInstalled stores an installed plugin; installing one again updates it
+// and keeps its widgets.
+func (s *Server) addInstalled(ctx context.Context, ip installedPlugin) (replaced bool, err error) {
 	ip.InstalledAt = time.Now().UTC()
-	ps := s.loadPlugins(r.Context())
-	replaced := false
+	ps := s.loadPlugins(ctx)
 	for i := range ps.Installed {
-		if ps.Installed[i].ID == ip.ID { // reinstall = update, widgets kept
+		if ps.Installed[i].ID == ip.ID {
 			ps.Installed[i] = ip
 			replaced = true
 		}
@@ -311,13 +321,12 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 	if !replaced {
 		ps.Installed = append(ps.Installed, ip)
 	}
-	if err := s.savePlugins(r.Context(), ps); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
+	if err := s.savePlugins(ctx, ps); err != nil {
+		return false, err
 	}
 	s.plugEng.Forget("")
 	s.pruneCode(ps)
-	writeJSON(w, http.StatusOK, map[string]any{"id": ip.ID, "updated": replaced, "verified": s.verified(ip.Source)})
+	return replaced, nil
 }
 
 // fetchPluginPackage downloads manifest.json from a URL, README.md next to
@@ -426,8 +435,22 @@ func (s *Server) pruneCode(ps pluginState) {
 }
 
 func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	ps := s.loadPlugins(r.Context())
+	err := s.uninstallPlugin(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, errNotInstalled):
+		httpErr(w, http.StatusNotFound, "not installed")
+	case err != nil:
+		httpErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
+}
+
+var errNotInstalled = errors.New("not installed")
+
+// uninstallPlugin removes a plugin with its widgets.
+func (s *Server) uninstallPlugin(ctx context.Context, id string) error {
+	ps := s.loadPlugins(ctx)
 	keep := ps.Installed[:0]
 	found := false
 	for _, ip := range ps.Installed {
@@ -438,26 +461,24 @@ func (s *Server) handlePluginUninstall(w http.ResponseWriter, r *http.Request) {
 		keep = append(keep, ip)
 	}
 	if !found {
-		httpErr(w, http.StatusNotFound, "not installed")
-		return
+		return errNotInstalled
 	}
 	ps.Installed = keep
 	widgets := ps.Widgets[:0]
 	for _, wd := range ps.Widgets {
 		if wd.Plugin == id {
 			s.plugEng.Forget(wd.ID)
-			_ = s.store.DeleteWidgetTiles(r.Context(), "plugin:"+wd.ID)
+			_ = s.store.DeleteWidgetTiles(ctx, "plugin:"+wd.ID)
 			continue
 		}
 		widgets = append(widgets, wd)
 	}
 	ps.Widgets = widgets
-	if err := s.savePlugins(r.Context(), ps); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
+	if err := s.savePlugins(ctx, ps); err != nil {
+		return err
 	}
 	s.pruneCode(ps)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return nil
 }
 
 type widgetBody struct {

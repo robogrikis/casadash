@@ -104,8 +104,9 @@
   other secrets.
 </p>
 <p class="muted small">
-  A token can also be allowed to <strong>ask for changes</strong>: add, edit or remove apps, set up your whole dashboard,
-  add or dismiss detected apps, scan your network, and start, stop or restart containers. Each request then waits as a card on
+  A token can also be allowed to <strong>ask for changes</strong>: apps, groups and pages, set up your whole dashboard,
+  the wallpaper and theme, plugin widgets (never their API keys), network scans, and starting, stopping or restarting
+  containers. Installing a plugin always needs your approval. Each request then waits as a card on
   your dashboard until you approve or reject it. You can change a token's permission and expiry later with <strong>Edit</strong>,
   without connecting your AI app again.
 </p>

@@ -160,7 +160,7 @@ func (w where) group(name, page string) (store.Group, error) {
 	}
 	switch len(found) {
 	case 0:
-		return store.Group{}, fmt.Errorf("no group %q (see list_apps; groups are made in CasaDash)", name)
+		return store.Group{}, fmt.Errorf("no group %q (see list_apps)", name)
 	case 1:
 		return found[0], nil
 	}

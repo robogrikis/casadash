@@ -339,6 +339,11 @@ func (s *Store) RenameGroup(ctx context.Context, id int64, name string) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE groups SET name=? WHERE id=?`, name, id))
 }
 
+// MoveGroup puts a group, with its apps, last on another page.
+func (s *Store) MoveGroup(ctx context.Context, id, pageID int64) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE groups SET page_id=?, position=COALESCE((SELECT MAX(position)+1 FROM groups), 0) WHERE id=?`, pageID, id))
+}
+
 func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
 	return affected(s.db.ExecContext(ctx, `DELETE FROM groups WHERE id=?`, id))
 }

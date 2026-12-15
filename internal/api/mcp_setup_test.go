@@ -84,10 +84,15 @@ func TestTokenEdit(t *testing.T) {
 func TestMCPSetup(t *testing.T) {
 	s := testServer(t)
 	ctx := context.Background()
-	defer func(d time.Duration) { actionWait = d }(actionWait)
-	actionWait = 50 * time.Millisecond
+	defer func(d time.Duration) { statusWait = d }(statusWait)
+	statusWait = 50 * time.Millisecond
 	media, _ := s.store.CreateGroup(ctx, 1, "Media")
 	if _, err := s.store.CreateTile(ctx, store.Tile{GroupID: media.ID, Name: "Jellyfin", URL: "http://192.168.1.20:8096"}); err != nil {
+		t.Fatal(err)
+	}
+	// a widget placed in a group: a tile without name or link (it once made
+	// every proposed app look like it was on the dashboard already)
+	if _, err := s.store.CreateTile(ctx, store.Tile{GroupID: media.ID, Widget: "host"}); err != nil {
 		t.Fatal(err)
 	}
 	url, cookie, newToken := setupMCP(t, s)
@@ -178,6 +183,9 @@ func TestMCPSetup(t *testing.T) {
 	names := map[string][]string{}
 	for _, g := range groups {
 		for _, tl := range g.Tiles {
+			if tl.Widget != "" {
+				continue
+			}
 			names[g.Name] = append(names[g.Name], tl.Name)
 			if tl.Name == "Grafana" && tl.Ping {
 				t.Error("Grafana: health check should be off")
