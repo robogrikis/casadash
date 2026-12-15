@@ -19,6 +19,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"sync"
@@ -45,6 +46,9 @@ type actionPlan struct {
 	Summary string
 	Details map[string]any
 	run     func(ctx context.Context) (map[string]any, error)
+	// runSel, instead of run, takes the parts the admin ticked (nil: all),
+	// e.g. the groups and apps of a proposed setup.
+	runSel func(ctx context.Context, sel []string) (map[string]any, error)
 }
 
 type pendingAction struct {
@@ -62,9 +66,12 @@ type pendingAction struct {
 	Result  map[string]any `json:"result,omitempty"`
 	Error   string         `json:"error,omitempty"`
 	Decided *time.Time     `json:"decided,omitempty"`
+	// Selectable: the admin may approve only some parts (Details.items)
+	Selectable bool `json:"selectable,omitempty"`
 
-	run  func(ctx context.Context) (map[string]any, error)
-	done chan struct{} // closed once it is decided and, if approved, has run
+	run    func(ctx context.Context) (map[string]any, error)
+	runSel func(ctx context.Context, sel []string) (map[string]any, error)
+	done   chan struct{} // closed once it is decided and, if approved, has run
 }
 
 type actionQueue struct {
@@ -160,7 +167,7 @@ func (q *actionQueue) pending() []pendingAction {
 var errNotPending = errors.New("this request is no longer waiting (it was decided or it expired)")
 
 // decide approves (and runs) or rejects a pending request.
-func (q *actionQueue) decide(id string, approve bool) (pendingAction, error) {
+func (q *actionQueue) decide(id string, approve bool, sel []string) (pendingAction, error) {
 	a := q.find(id)
 	if a == nil {
 		return pendingAction{}, errNotFound
@@ -181,15 +188,22 @@ func (q *actionQueue) decide(id string, approve bool) (pendingAction, error) {
 	}
 	a.Status = "running"
 	q.mu.Unlock()
-	q.execute(a)
+	q.execute(a, sel)
 	return q.snapshot(a), nil
 }
 
-// execute runs an approved request and records the outcome.
-func (q *actionQueue) execute(a *pendingAction) {
+// execute runs an approved request (sel: the parts ticked, nil for all)
+// and records the outcome.
+func (q *actionQueue) execute(a *pendingAction, sel []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), actionRunTime)
 	defer cancel()
-	res, err := a.run(ctx)
+	var res map[string]any
+	var err error
+	if a.runSel != nil {
+		res, err = a.runSel(ctx, sel)
+	} else {
+		res, err = a.run(ctx)
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if err != nil {
@@ -214,7 +228,19 @@ func (s *Server) handleActionDecide(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	a, err := s.actions.decide(r.PathValue("id"), approve)
+	// optional body: {"select": [...]} for requests approved in parts
+	var body struct {
+		Select []string `json:"select"`
+	}
+	if err := readJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if len(body.Select) > 1000 {
+		httpErr(w, http.StatusBadRequest, "too many parts selected")
+		return
+	}
+	a, err := s.actions.decide(r.PathValue("id"), approve, body.Select)
 	switch {
 	case errors.Is(err, errNotFound):
 		httpErr(w, http.StatusNotFound, "This request is gone: it expired or CasaDash restarted.")
@@ -249,13 +275,14 @@ func actionAnswer(a pendingAction) (map[string]any, bool) {
 // requestAction files a planned action and waits a while for the admin.
 // Direct tokens run it at once.
 func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APIToken, p *actionPlan) (map[string]any, bool) {
-	a := &pendingAction{Tool: t.Name, Summary: clip(p.Summary, 300), Details: p.Details, Destructive: t.Destructive, Token: tok.Name, TokenID: tok.ID, run: p.run}
+	a := &pendingAction{Tool: t.Name, Summary: clip(p.Summary, 300), Details: p.Details, Destructive: t.Destructive, Token: tok.Name, TokenID: tok.ID,
+		run: p.run, runSel: p.runSel, Selectable: p.runSel != nil}
 	if tok.Has(store.ScopeDirect) {
 		now := time.Now()
 		a.ID, a.Status, a.Created, a.Decided, a.done = newActionID(), "running", now, &now, make(chan struct{})
 		log.Printf("mcp: token #%d ran %s without approval (direct token)", tok.ID, t.Name)
 		var q actionQueue
-		q.execute(a)
+		q.execute(a, nil)
 		out, isErr := actionAnswer(*a)
 		out["note"] = "Done without approval in CasaDash (this token is allowed to)."
 		if isErr {

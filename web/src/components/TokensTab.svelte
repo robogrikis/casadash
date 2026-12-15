@@ -37,6 +37,34 @@
     busy = false
   }
 
+  // editing a token in place: same token, so clients keep working
+  let editing = $state<{ id: number; name: string; perm: 'read' | 'ask' | 'direct'; days: number }>({ id: 0, name: '', perm: 'read', days: -1 })
+  const permOf = (t: ApiToken): 'read' | 'ask' | 'direct' =>
+    !t.scopes.includes('actions') ? 'read' : t.scopes.includes('direct') ? 'direct' : 'ask'
+
+  function startEdit(t: ApiToken) {
+    editing = { id: t.id, name: t.name, perm: permOf(t), days: -1 }
+  }
+
+  async function saveEdit() {
+    const e = editing
+    busy = true
+    try {
+      await api.put(`/api/tokens/${e.id}`, {
+        name: e.name,
+        actions: e.perm !== 'read',
+        direct: e.perm === 'direct',
+        ...(e.days >= 0 ? { days: e.days } : {}),
+      })
+      store.toast('Token saved: the AI app keeps working with it')
+      editing = { id: 0, name: '', perm: 'read', days: -1 }
+      await load()
+    } catch (err) {
+      store.toast((err as Error).message, 'err')
+    }
+    busy = false
+  }
+
   async function revoke(t: ApiToken) {
     if (!confirm(`Revoke "${t.name}"? Programs using it lose access at once. This can't be undone.`)) return
     try {
@@ -76,8 +104,10 @@
   other secrets.
 </p>
 <p class="muted small">
-  A token can also be allowed to <strong>ask for changes</strong>: add, edit or remove apps, add or dismiss detected apps, and
-  start, stop or restart containers. Each request then waits as a card on your dashboard until you approve or reject it.
+  A token can also be allowed to <strong>ask for changes</strong>: add, edit or remove apps, set up your whole dashboard,
+  add or dismiss detected apps, scan your network, and start, stop or restart containers. Each request then waits as a card on
+  your dashboard until you approve or reject it. You can change a token's permission and expiry later with <strong>Edit</strong>,
+  without connecting your AI app again.
 </p>
 
 <h4>New token</h4>
@@ -147,8 +177,42 @@
             · {ago(t.lastUsed)}
           </div>
         </div>
+        <button class="btn small" onclick={() => (editing.id === t.id ? (editing.id = 0) : startEdit(t))}><Icon name="edit" /> Edit</button>
         <button class="btn small danger" onclick={() => revoke(t)}><Icon name="trash" /> Revoke</button>
       </li>
+      {#if editing.id === t.id}
+        <li class="edit">
+          <div class="new">
+            <label class="field grow"><span>Name</span><input type="text" bind:value={editing.name} maxlength="60" /></label>
+            <label class="field"
+              ><span>It may</span>
+              <select bind:value={editing.perm}>
+                <option value="read">only read</option>
+                <option value="ask">ask for changes (you approve here)</option>
+                <option value="direct">change things without asking you</option>
+              </select>
+            </label>
+            <label class="field"
+              ><span>Expires</span>
+              <select bind:value={editing.days}>
+                <option value={-1}>{t.expires ? `keep (${dayText(t.expires)})` : 'keep (never)'}</option>
+                <option value={30}>in 30 days</option>
+                <option value={90}>in 90 days</option>
+                <option value={365}>in a year</option>
+                <option value={0}>never</option>
+              </select>
+            </label>
+          </div>
+          {#if editing.perm === 'direct'}
+            <p class="small warn-text">Changes from this token will run at once, checked only by your AI app's own prompt.</p>
+          {/if}
+          <p class="muted small">The token stays the same, so your AI app keeps working: no need to connect it again.</p>
+          <div class="row">
+            <button class="btn small primary" disabled={busy} onclick={saveEdit}><Icon name="check" /> Save</button>
+            <button class="btn small" onclick={() => (editing.id = 0)}>Cancel</button>
+          </div>
+        </li>
+      {/if}
     {/each}
   </ul>
 {/if}
@@ -229,6 +293,13 @@
   }
   .warn-text {
     color: var(--warn, #e0a030);
+    margin: 8px 0 0;
+  }
+  .list li.edit {
+    display: block;
+    padding: 10px 0 12px;
+  }
+  .list li.edit .row {
     margin: 8px 0 0;
   }
   .list li.expired strong {

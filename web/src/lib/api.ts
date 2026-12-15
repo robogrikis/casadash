@@ -137,7 +137,7 @@ export interface EndpointContainers {
 
 /** A suggested app tile, from a Docker container or a plugin (GET /api/suggestions). */
 export interface Suggestion {
-  source: 'docker' | 'plugin'
+  source: 'docker' | 'plugin' | 'network'
   name: string
   url: string
   icon: string
@@ -150,6 +150,19 @@ export interface Suggestion {
   widget?: string
   /** for dismissing */
   key: string
+  /** Docker: the image and compose stack */
+  image?: string
+  stack?: string
+}
+
+/** The admin's network scan (GET/POST /api/scan). */
+export interface ScanStatus {
+  running: boolean
+  started?: string
+  finished?: string
+  networks?: string[]
+  found: number
+  error?: string
 }
 
 export interface Suggestions {
@@ -406,6 +419,8 @@ export interface ActionRequest {
   summary: string
   details?: Record<string, unknown>
   destructive?: boolean
+  /** the admin may approve only some parts (details.items), e.g. a proposed setup */
+  selectable?: boolean
   /** the name of the API token that asked */
   token: string
   created: string

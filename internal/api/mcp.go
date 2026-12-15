@@ -132,27 +132,30 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 		}
 		instr := "CasaDash is a homelab dashboard. These tools read it: the apps (links) on its pages, " +
 			"their health checks, Docker containers, plugin widgets and apps it detected but that aren't on the dashboard yet. "
-		switch {
-		case !tok.Has(store.ScopeActions):
-			instr += "This token can only read: nothing here changes anything."
-		case tok.Has(store.ScopeDirect):
-			instr += "This token may also change things (add, edit or remove apps, add or dismiss detected apps, start, stop or restart containers). " +
-				"Changes run at once, so say what you are about to do and only do what the user asked for."
-		default:
-			instr += "This token may also ask for changes (add, edit or remove apps, add or dismiss detected apps, start, stop or restart containers). " +
-				"Nothing changes until the user approves the request in CasaDash: a card appears on their dashboard. " +
-				"A change tool waits a while for that; if it answers 'pending', tell the user and check later with action_status."
-		}
+		// the same for every token: clients keep it, and the admin may change
+		// the token's permission later
+		instr += "Change tools (add, edit or remove apps and groups, propose a whole setup, add or dismiss detected apps, scan the network, " +
+			"start, stop or restart containers) work only if the user allowed it for this API token; otherwise they say so. " +
+			"Usually nothing changes until the user approves the request in CasaDash (a card appears on their dashboard). " +
+			"A change tool waits a while for that; if it answers 'pending', tell the user and check later with action_status. " +
+			"Only ask for changes the user wants. To set up or tidy the whole dashboard, follow the setup_dashboard prompt."
 		return map[string]any{
 			"protocolVersion": v,
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "casadash", "title": "CasaDash", "version": s.version},
-			"instructions":    instr,
+			"capabilities": map[string]any{
+				"tools":   map[string]any{"listChanged": false},
+				"prompts": map[string]any{"listChanged": false},
+			},
+			"serverInfo":   map[string]any{"name": "casadash", "title": "CasaDash", "version": s.version},
+			"instructions": instr,
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
+	case "prompts/list":
+		return map[string]any{"prompts": mcpPromptList()}, nil
+	case "prompts/get":
+		return mcpPromptGet(req.Params)
 	case "tools/list":
-		return map[string]any{"tools": mcpToolList(tok)}, nil
+		return map[string]any{"tools": mcpToolList()}, nil
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -162,11 +165,14 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 			return nil, &rpcError{rpcInvalidParams, "bad params"}
 		}
 		t := findTool(p.Name)
-		if t != nil && t.Scope != "" && !tok.Has(t.Scope) {
-			t = nil // as if it didn't exist: tools/list doesn't show it either
-		}
 		if t == nil {
 			return nil, &rpcError{rpcInvalidParams, "unknown tool " + strconv.Quote(p.Name)}
+		}
+		if t.Scope != "" && !tok.Has(t.Scope) {
+			// listed for every token (clients cache the list, and the admin
+			// can change a token's permission any time), refused here
+			return toolResult(map[string]any{"error": "This API token may only read. To let it ask for changes, the user can edit it in CasaDash: " +
+				"Settings → API tokens → Edit. No need to reconnect."}, true), nil
 		}
 		args := map[string]any{}
 		if len(p.Arguments) > 0 && string(p.Arguments) != "null" {
@@ -300,12 +306,11 @@ func findTool(name string) *mcpTool {
 	return nil
 }
 
-func mcpToolList(tok store.APIToken) []map[string]any {
+// mcpToolList is the same for every token: clients cache it, and a token's
+// permission can change any time. Calls check the permission.
+func mcpToolList() []map[string]any {
 	out := []map[string]any{}
 	for _, t := range allTools() {
-		if t.Scope != "" && !tok.Has(t.Scope) {
-			continue
-		}
 		props := t.Props
 		if props == nil {
 			props = map[string]any{}

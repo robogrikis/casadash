@@ -15,6 +15,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -83,6 +84,10 @@ type Server struct {
 	weather            weatherCache
 
 	actions actionQueue // MCP requests waiting for the admin's approval
+
+	lan      lanScan               // the admin's network scan
+	scanDial dialFunc              // tests replace these two
+	scanNets func() []netip.Prefix // networks to scan when none is given
 }
 
 // LogSource gives the most recent log lines (see diag.Ring).
@@ -124,6 +129,7 @@ func New(o Options) (*Server, error) {
 		secure: o.SecureCookie, docker: map[string]*docker.Client{}, catalogs: map[string]*catalogCache{},
 		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
 		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI, iconClient: http.DefaultClient,
+		scanDial: tcpOpen, scanNets: ownNetworks,
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -207,7 +213,10 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/test/docker", s.handleTestDocker)
 	a("GET /api/tokens", s.handleTokenList)
 	a("POST /api/tokens", s.handleTokenCreate)
+	a("PUT /api/tokens/{id}", s.handleTokenUpdate)
 	a("DELETE /api/tokens/{id}", s.handleTokenDelete)
+	a("GET /api/scan", s.handleScanStatus)
+	a("POST /api/scan", s.handleScanStart)
 	a("GET /api/actions", s.handleActionList)
 	a("POST /api/actions/{id}/{decision}", s.handleActionDecide)
 

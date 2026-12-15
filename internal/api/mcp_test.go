@@ -202,12 +202,13 @@ func TestMCPEndToEnd(t *testing.T) {
 		t.Fatalf("notification: %d %s", code, b)
 	}
 	tools := c.rpc("tools/list", nil)["tools"].([]any)
-	if len(tools) != len(mcpTools) {
+	if len(tools) != len(mcpTools)+len(mcpActionTools) {
 		t.Fatalf("tools: %v", tools)
 	}
 	for _, tl := range tools {
-		if tl.(map[string]any)["annotations"].(map[string]any)["readOnlyHint"] != true {
-			t.Errorf("tool not marked read-only: %v", tl)
+		tool := findTool(tl.(map[string]any)["name"].(string))
+		if tool.Scope == "" && tl.(map[string]any)["annotations"].(map[string]any)["readOnlyHint"] != true {
+			t.Errorf("read tool not marked read-only: %v", tl)
 		}
 	}
 
@@ -275,7 +276,7 @@ func TestMCPEndToEnd(t *testing.T) {
 	}
 
 	// protocol errors
-	if code, b := c.post(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"add_app"}}`); code != 200 || !strings.Contains(string(b), `"code":-32602`) {
+	if code, b := c.post(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"format_disk"}}`); code != 200 || !strings.Contains(string(b), `"code":-32602`) {
 		t.Errorf("unknown tool: %d %s", code, b)
 	}
 	if code, b := c.post(`{"jsonrpc":"2.0","id":100,"method":"resources/list"}`); !strings.Contains(string(b), `"code":-32601`) {

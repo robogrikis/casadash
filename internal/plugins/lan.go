@@ -519,6 +519,12 @@ func (e *Engine) sniffPort(ctx context.Context, a netip.Addr, port int) (LANPage
 	return LANPage{}, false
 }
 
+// SniffPage reads what answers HTTP(S) at a LAN address and port: its
+// address and page title (for the admin's network scan).
+func (e *Engine) SniffPage(ctx context.Context, a netip.Addr, port int) (LANPage, bool) {
+	return e.sniffPort(ctx, a, port)
+}
+
 // pageTitle returns the text of the first <title>, unescaped and tidied.
 func pageTitle(b []byte) string {
 	low := bytes.ToLower(b)

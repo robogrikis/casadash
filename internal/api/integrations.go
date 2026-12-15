@@ -118,6 +118,9 @@ type dockerSug struct {
 	Endpoint string `json:"endpoint"`
 	// Key identifies it for dismissing: endpoint, container and URL
 	Key string `json:"key"`
+	// the container's image and compose stack, to help sort apps into groups
+	Image string `json:"image,omitempty"`
+	Stack string `json:"stack,omitempty"`
 }
 
 // dockerSuggestions are tiles proposed from running containers that are
@@ -129,7 +132,13 @@ func (s *Server) dockerSuggestions(ctx context.Context, onDash func(url, name st
 		for _, sg := range docker.Suggest(ep.Containers, ep.HostAddr) {
 			key := "docker|" + ep.Name + "|" + sg.Container + "|" + sg.URL
 			if !onDash(sg.URL, sg.Name) && !dismissed[key] {
-				out = append(out, dockerSug{Suggestion: sg, Endpoint: ep.Name, Key: key})
+				d := dockerSug{Suggestion: sg, Endpoint: ep.Name, Key: key}
+				for _, c := range ep.Containers {
+					if c.Name == sg.Container {
+						d.Image, d.Stack = c.Image, c.Project
+					}
+				}
+				out = append(out, d)
 			}
 		}
 	}
@@ -181,24 +190,33 @@ type iconCache struct {
 }
 
 func (s *Server) handleIcons(w http.ResponseWriter, r *http.Request) {
+	data, err := s.iconList(r.Context())
+	if err != nil {
+		httpErr(w, http.StatusBadGateway, "icon list unavailable: "+err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
+}
+
+// iconList is the dashboard-icons list (fetched at most once a day).
+func (s *Server) iconList(ctx context.Context) ([]byte, error) {
 	s.icons.mu.Lock()
 	defer s.icons.mu.Unlock()
 	if s.icons.data == nil || time.Since(s.icons.fetched) > 24*time.Hour {
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		data, err := fetchIcons(ctx)
 		if err != nil {
 			if s.icons.data == nil {
-				httpErr(w, http.StatusBadGateway, "icon list unavailable: "+err.Error())
-				return
+				return nil, err
 			}
 		} else {
 			s.icons.data, s.icons.fetched = data, time.Now()
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(s.icons.data)
+	return s.icons.data, nil
 }
 
 func fetchIcons(ctx context.Context) ([]byte, error) {

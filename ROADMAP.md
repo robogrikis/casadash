@@ -38,7 +38,8 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 
 - [x] **Read-only MCP server built into CasaDash (v0.10).** AI assistants (Claude Code, Claude Desktop and other MCP clients) can read the homelab at `/mcp` with tools such as `list_apps`, `app_status`, `docker_containers`, `widget_data` and `detected_apps`, using per-client API tokens made in **Settings → API tokens**. See [docs/mcp.md](docs/mcp.md). An assistant panel inside the dashboard is not planned: an MCP client does that job, with the model you choose (Claude, or a local model).
 - [x] **MCP actions with confirmation (v0.11).** A token can be allowed to ask for changes: add, edit or remove apps, add or dismiss detected apps, and start, stop or restart containers. Each request waits as a card on the dashboard until the admin approves or rejects it (it expires after 10 minutes); a token can instead be trusted to skip that, leaving the AI client's own prompt as the only check. Settings, plugins and tokens stay out of reach.
-- **AI-assisted setup.** It would scan Docker hosts and the LAN, then propose groups, names, icons and health-check URLs that you accept or reject in one click. The suggested-apps flow and the LAN access for native plugins are the first building blocks.
+- [x] **AI-assisted setup.** Your own assistant (through MCP) looks at the apps CasaDash found in Docker, plugins and a network scan, sorts them into groups with names, icons and health checks, and files one proposal that you tick off on the dashboard. Comes with a ready-made `setup_dashboard` prompt and an icon search. The network scan (common web ports on CasaDash's own private network) also has a button in *Detected apps*.
+- [x] API tokens can be edited (permission, expiry, name) without connecting the AI app again.
 
 ### 3. Everything else
 

@@ -6,8 +6,9 @@ CasaDash has a built-in [MCP](https://modelcontextprotocol.io) server. MCP is th
 - *"What's running on the nas Docker host, and which containers aren't healthy?"*
 - *"Is there anything CasaDash found that isn't on my dashboard yet?"*
 - *"What does my Pi-hole widget say right now?"*
+- *"Set up my dashboard: sort everything you find into groups with icons."* (see [Let the assistant set up your dashboard](#let-the-assistant-set-up-your-dashboard))
 
-By default the assistant can only **read**. You can give a token permission to **ask for changes** too: add, edit or remove apps, add or dismiss detected apps, and start, stop or restart containers. Each change then waits on your dashboard until you approve it (see [Changes need your OK](#changes-need-your-ok)). The assistant never sees passwords, Docker agent tokens or plugin API keys, and it can't change settings, plugins or tokens.
+By default the assistant can only **read**. You can give a token permission to **ask for changes** too: add, edit or remove apps and groups, propose a whole dashboard setup, add or dismiss detected apps, scan your network, and start, stop or restart containers. Each change then waits on your dashboard until you approve it (see [Changes need your OK](#changes-need-your-ok)). The assistant never sees passwords, Docker agent tokens or plugin API keys, and it can't change settings, plugins or tokens.
 
 ## 1. Make a token
 
@@ -19,6 +20,8 @@ By default the assistant can only **read**. You can give a token permission to *
 3. Copy the token now. CasaDash shows it **only once** and keeps just a fingerprint (hash) of it. If you lose it, revoke it and make a new one.
 
 Make one token per program or computer, so you can revoke one without breaking the others. The list shows when each token was last used.
+
+**Change a token later** with its **Edit** button: its name, what it may do, and when it expires (or make it never expire). The token itself stays the same, so your AI app keeps working without being connected again; the change counts from its next request.
 
 Until you make a token, the MCP server lets nobody in.
 
@@ -65,14 +68,16 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 | `docker_containers` | Containers on your Docker hosts: name, image, state, status, compose stack, ports. Optional: one `host`. |
 | `list_widgets` | Your plugin widgets: id, plugin, title, whether shown or private, and where they are placed. |
 | `widget_data` | What one widget currently shows (by its id or title). |
-| `detected_apps` | Apps CasaDash found (Docker ports, plugin suggestions) that aren't on your dashboard yet. |
+| `detected_apps` | Apps CasaDash found (Docker ports with image and compose stack, plugin suggestions, network scan results) that aren't on your dashboard yet. |
 | `host_stats` | CPU, memory, disk and uptime of the CasaDash machine (only if the host widget is on). |
+| `find_icon` | Icon names from the dashboard-icons collection that match an app, e.g. *jellyfin*. |
+| `network_scan_status` | Whether a network scan is running and what the last one found. |
 
 A token sees what you see when you're logged in, **private pages and apps included**, but never secrets. Each question to the assistant may make CasaDash refresh a widget or ask your Docker hosts for their containers, just like opening the dashboard does.
 
 ## Changes need your OK
 
-A token that may **ask for changes** gets these extra tools:
+Every token lists these tools, so your AI app doesn't need to be connected again when you change a token's permission. A read-only token gets a polite "this token may only read" when it tries one.
 
 | Tool | What it asks for |
 |---|---|
@@ -82,6 +87,9 @@ A token that may **ask for changes** gets these extra tools:
 | `add_detected_app` | Add one of the detected apps to a group, with the name, link and icon CasaDash found. |
 | `dismiss_detected_app` | Hide a detected app (bring them all back in the Detected apps panel). |
 | `container_action` | Start, stop or restart a container on one of your Docker hosts. |
+| `create_group` | Create an empty group on a page. |
+| `propose_setup` | Propose many groups and apps at once, for you to review and tick off (see below). |
+| `scan_network` | Look for web pages on your network (see below). |
 | `action_status` | Check what happened to a request. |
 
 Nothing changes when the assistant asks. CasaDash shows a card in the corner of your dashboard, for example *"Claude Code asks to: Restart container "sonarr" (linuxserver/sonarr, now running) on Docker host "nas""*. Click **Details** to see exactly what it would do, then **Approve** or **Reject**. You need to be logged in to see the cards. The assistant can't approve its own requests: that takes your login in the browser, not a token.
@@ -92,6 +100,26 @@ The assistant waits up to 45 seconds for your answer, then tells you the request
 
 The assistant can't touch settings, passwords, plugins, Docker hosts or tokens, and it can't do anything to a container except start, stop and restart it.
 
+## Let the assistant set up your dashboard
+
+The assistant can sort what CasaDash found into a tidy dashboard for you: groups by purpose (Media, Network, Smart home, ...), short names, descriptions, icons and health checks. You review everything at once before anything changes.
+
+1. Use a token that may **ask for changes**.
+2. In Claude Code, type `/mcp__casadash__setup_dashboard` (CasaDash's ready-made prompt; other apps list it under prompts), or simply ask *"Set up my CasaDash dashboard"*. You can add a focus, e.g. *only the media server*.
+3. The assistant looks at your apps, the detected apps and your containers, may offer a network scan, picks icons with `find_icon`, shows you the plan, and files it as one proposal.
+4. A card on your dashboard lists the proposed groups and apps with a tick box each. Apps already on your dashboard are unticked. Untick what you don't want and click **Add … selected**, or **Reject**.
+
+Existing groups with the same name are reused; the others are created. Nothing is removed or changed: a proposal only adds.
+
+## Network scan
+
+CasaDash can look for web pages on its own network: routers, NAS boxes, printers and other things that don't run in Docker. Click **Scan network** in the *Detected apps* panel (the box button in the header), or let the assistant ask for one with `scan_network` (it waits for your approval like any change).
+
+- It checks common web ports (80, 443, 8080, 8443, 3000, 5000, 9000 and a few more) on the private addresses of CasaDash's own network, at most one /24 (256 addresses) per network, one scan at a time and at most one a minute. It takes up to a minute and a half.
+- Whatever answers as a web page shows up in *Detected apps*, named by its page title. Things already on your dashboard or offered by Docker are left out, and you can dismiss the rest like any detected app.
+- If CasaDash runs in Docker without host networking, it only sees its container network: tick **Scan another network** and type yours, e.g. `192.168.1.0/24`. Only private networks are accepted.
+- The scan never runs on its own, and its results are kept in memory only (gone after a restart).
+
 ## Keep the token safe
 
 - Anyone with the token can read your whole dashboard, including private pages, and, if it may ask for changes, send you requests. Claude Code and Claude Desktop store it in plain text in their settings files, so treat those like passwords.
@@ -99,6 +127,6 @@ The assistant can't touch settings, passwords, plugins, Docker hosts or tokens, 
 - Revoke a token in **Settings → API tokens** and it stops working immediately.
 - Tokens are never in backups or the diagnostics report. After restoring a backup on a new machine, make new tokens.
 
-## Coming later
+## What's next
 
-The [roadmap](../ROADMAP.md) plans *AI-assisted setup* next: CasaDash would scan your Docker hosts and network and propose groups, names, icons and health checks that you accept or reject in one click.
+See the [roadmap](../ROADMAP.md) for what's planned.

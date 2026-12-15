@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type Container, type EndpointContainers, type Suggestion, type Suggestions } from '../lib/api'
+  import { api, type Container, type EndpointContainers, type ScanStatus, type Suggestion, type Suggestions } from '../lib/api'
   import { store } from '../lib/store.svelte'
-  import { every } from '../lib/util'
+  import { dayText, every } from '../lib/util'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
   import SuggestionList, { type Sug } from './SuggestionList.svelte'
@@ -14,16 +14,21 @@
   let dismissed = $state(0)
   let busy = $state<Record<string, string>>({})
   let filter = $state('')
+  let scan = $state<ScanStatus | null>(null)
+  let network = $state('')
+  let otherNet = $state(false)
 
   async function load() {
     try {
-      const [a, b] = await Promise.all([
+      const [a, b, c] = await Promise.all([
         api.get<EndpointContainers[]>('/api/docker'),
         api.get<Suggestions>('/api/suggestions'),
+        api.get<ScanStatus>('/api/scan'),
       ])
       eps = a
       suggestions = b.items
       dismissed = b.dismissed
+      scan = c
     } catch (e) {
       store.toast((e as Error).message, 'err')
       eps = []
@@ -32,8 +37,27 @@
 
   onMount(() => {
     load()
-    return every(load, 8000)
+    const slow = every(load, 8000)
+    // while a scan runs, look more often
+    const fast = every(() => scan?.running && load(), 2000)
+    return () => {
+      slow()
+      fast()
+    }
   })
+
+  async function startScan() {
+    try {
+      scan = await api.post<ScanStatus>('/api/scan', { network: otherNet ? network.trim() : '' })
+    } catch (e) {
+      store.toast((e as Error).message, 'err')
+    }
+  }
+
+  const ago = (s: string) => {
+    const m = Math.round((Date.now() - new Date(s).getTime()) / 60000)
+    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : dayText(s)
+  }
 
   async function act(ep: string, c: Container, action: string) {
     busy[c.id] = action
@@ -78,7 +102,7 @@
       icon: s.icon,
       description: s.description,
       group: s.group,
-      from: s.from,
+      from: s.source === 'network' ? `found by the network scan${s.description ? ', ' + s.description : ''}` : s.from,
       dismiss: () => dismiss(s),
     })),
   )
@@ -114,9 +138,30 @@
   {:else}
     <SuggestionList items={sugs} title="Not on your dashboard yet" />
     <p class="muted small hint">
-      {#if sugs.length}Press + to add an app (you can rename it first), × to stop suggesting it.{:else}Nothing new to add: apps found by Docker and by plugins (like PS5) show here.{/if}
+      {#if sugs.length}Press + to add an app (you can rename it first), × to stop suggesting it.{:else}Nothing new to add: apps found in Docker, by plugins (like PS5) and by a network scan show here.{/if}
       {#if dismissed}<button class="link" onclick={restore}>Show {dismissed} dismissed again</button>{/if}
     </p>
+    <div class="scan">
+      <div class="scanrow">
+        <button class="btn small" disabled={scan?.running} onclick={startScan}><Icon name="search" /> {scan?.running ? 'Scanning…' : 'Scan network'}</button>
+        <span class="muted small">
+          {#if scan?.running}
+            Looking for web pages on {scan.networks?.join(', ')} (up to a minute and a half)…
+          {:else if scan?.finished}
+            Last scan {ago(scan.finished)}: {scan.found} web page{scan.found === 1 ? '' : 's'} on {scan.networks?.join(', ')}.
+            {#if scan.error}<span class="err-text">{scan.error}</span>{/if}
+          {:else}
+            Finds routers, NAS boxes, printers and other web pages outside Docker.
+          {/if}
+        </span>
+      </div>
+      <label class="muted small other"><input type="checkbox" bind:checked={otherNet} /> Scan another network</label>
+      {#if otherNet}
+        <input type="text" class="netinput" bind:value={network} placeholder="192.168.1.0/24" />
+        <p class="muted small">Use this when CasaDash runs in Docker without host networking: then it only sees its container network.</p>
+      {/if}
+      <p class="muted small">CasaDash checks common web ports on private addresses of that network, only when you click.</p>
+    </div>
     {#if eps.length === 0}
       <p class="muted small">Docker: no endpoints yet. Add one under <strong>Settings → Docker</strong> (run the CasaDash agent on each Docker host) to see and control containers here.</p>
     {:else}
@@ -190,6 +235,35 @@
   }
   .hint {
     margin: 8px 0 0;
+  }
+  .scan {
+    margin: 12px 0 0;
+    padding: 10px 12px;
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+  }
+  .scan p {
+    margin: 6px 0 0;
+  }
+  .scanrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .scanrow :global(svg) {
+    width: 13px;
+    height: 13px;
+  }
+  .other {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .netinput {
+    margin-top: 6px;
+    max-width: 220px;
   }
   .filter {
     margin: 10px 0 0;

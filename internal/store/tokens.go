@@ -137,6 +137,17 @@ func (s *Store) Tokens(ctx context.Context) ([]APIToken, error) {
 	return out, rows.Err()
 }
 
+// UpdateToken changes a token's name, scopes and expiry (nil: never). The
+// token itself stays the same, so clients using it keep working.
+func (s *Store) UpdateToken(ctx context.Context, id int64, name string, scopes []string, expires *time.Time) error {
+	var exp int64
+	if expires != nil {
+		exp = expires.Unix()
+	}
+	return affected(s.db.ExecContext(ctx, `UPDATE api_tokens SET name=?, scopes=?, expires=? WHERE id=?`,
+		name, strings.Join(scopes, " "), exp, id))
+}
+
 // DeleteToken revokes a token for good.
 func (s *Store) DeleteToken(ctx context.Context, id int64) error {
 	return affected(s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id=?`, id))

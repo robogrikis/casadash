@@ -88,7 +88,7 @@ func (s *Server) openSuggestions(ctx context.Context, wd pluginWidget, in []plug
 
 // suggestion is one entry of GET /api/suggestions.
 type suggestion struct {
-	Source      string `json:"source"` // docker or plugin
+	Source      string `json:"source"` // docker, plugin or network
 	Name        string `json:"name"`
 	URL         string `json:"url"`
 	Icon        string `json:"icon"`
@@ -100,12 +100,15 @@ type suggestion struct {
 	Container string `json:"container,omitempty"`
 	Widget    string `json:"widget,omitempty"`
 	Key       string `json:"key"`
+	// Docker: the image and compose stack; network: the server header
+	Image string `json:"image,omitempty"`
+	Stack string `json:"stack,omitempty"`
 }
 
-// dismissedState is stored under "suggestions": Docker suggestions the
-// admin dismissed (plugin ones are kept with their widget).
+// dismissedState is stored under "suggestions": Docker and network-scan
+// suggestions the admin dismissed (plugin ones are kept with their widget).
 type dismissedState struct {
-	Docker []string `json:"docker,omitempty"`
+	Docker []string `json:"docker,omitempty"` // network ones start with "lan|"
 }
 
 func (s *Server) dismissedDocker(ctx context.Context) map[string]bool {
@@ -134,9 +137,10 @@ func (s *Server) detectedApps(ctx context.Context) ([]suggestion, int) {
 	if s.loadSettings(ctx).Widgets.Docker {
 		for _, sg := range s.dockerSuggestions(ctx, onDash) {
 			out = append(out, suggestion{Source: "docker", Name: sg.Name, URL: sg.URL, Icon: sg.Icon, Description: sg.Description,
-				Group: sg.Group, From: sg.Endpoint, Container: sg.Container, Key: sg.Key})
+				Group: sg.Group, From: sg.Endpoint, Container: sg.Container, Key: sg.Key, Image: sg.Image, Stack: sg.Stack})
 		}
 	}
+	out = append(out, s.networkSuggestions(ctx, onDash, out)...)
 	ps := s.loadPlugins(ctx)
 	hidden := len(s.dismissedDocker(ctx))
 	for _, wd := range ps.Widgets {

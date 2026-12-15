@@ -87,16 +87,19 @@ func TestMCPActions(t *testing.T) {
 		return out
 	}
 
-	// a read-only token neither sees nor calls the change tools
-	if _, ok := toolNames(reader)["add_app"]; ok {
-		t.Fatal("read-only token sees add_app")
+	// a read-only token sees the change tools (clients cache the list and
+	// the admin can change the permission later) but can't use them
+	if _, ok := toolNames(reader)["add_app"]; !ok {
+		t.Fatal("read-only token doesn't list add_app")
 	}
-	_, b := reader.post(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"add_app","arguments":{"group":"Media","name":"X","url":"http://x"}}}`)
-	if !strings.Contains(string(b), `"code":-32602`) {
-		t.Fatalf("read-only add_app: %s", b)
+	if res, isErr := reader.tool("add_app", map[string]any{"group": "Media", "name": "X", "url": "http://x"}); !isErr || !strings.Contains(res["error"].(string), "Settings → API tokens") {
+		t.Fatalf("read-only add_app: %v", res)
 	}
-	if hello := reader.rpc("initialize", map[string]any{}); !strings.Contains(hello["instructions"].(string), "only read") {
-		t.Fatalf("read-only instructions: %v", hello["instructions"])
+	if len(s.actions.pending()) != 0 {
+		t.Fatal("read-only token filed a request")
+	}
+	if hello := reader.rpc("initialize", map[string]any{}); !strings.Contains(hello["instructions"].(string), "setup_dashboard") {
+		t.Fatalf("instructions: %v", hello["instructions"])
 	}
 
 	tools := toolNames(asker)

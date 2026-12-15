@@ -375,8 +375,9 @@
         </div>
       {/if}
       <div class="spacer"></div>
-      {#if st.authed && (st.settings.widgets.docker || st.suggests || Object.values(store.suggesting).some(Boolean))}
-        <button class="icon-btn" title="Detected apps (Docker and plugins)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
+      {#if st.authed}
+        <!-- always there for the admin: the network scan lives in this panel -->
+        <button class="icon-btn" title="Detected apps (Docker, plugins, network scan)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
       {/if}
       <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
         <Icon name={store.editing ? 'check' : 'edit'} />
