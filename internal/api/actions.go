@@ -277,6 +277,7 @@ func actionAnswer(a pendingAction) (map[string]any, bool) {
 // requestAction files a planned action and waits a while for the admin.
 // Direct tokens run it at once.
 func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APIToken, p *actionPlan) (map[string]any, bool) {
+	p = s.trackPlan(t, tok, p)
 	a := &pendingAction{Tool: t.Name, Summary: clip(p.Summary, 300), Details: p.Details, Destructive: t.Destructive, Token: tok.Name, TokenID: tok.ID,
 		run: p.run, runSel: p.runSel, Selectable: p.runSel != nil}
 	if tok.Has(store.ScopeDirect) && !t.Approve {

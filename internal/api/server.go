@@ -43,6 +43,9 @@ const (
 )
 
 type Server struct {
+	// histMu runs recorded changes one at a time, so each set holds only
+	// its own changes (history.go)
+	histMu    sync.Mutex
 	store     *store.Store
 	pinger    *health.Pinger
 	host      *hoststats.Collector
@@ -166,34 +169,38 @@ func (s *Server) Handler() http.Handler {
 	// admin
 	a := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireAuth(h)) }
 	a("GET /api/settings", s.handleGetSettings)
-	a("PUT /api/settings", s.handlePutSettings)
+	// changes to the dashboard are recorded in the history (history.go);
+	// risky ones take a restore point first
+	rec := func(p string, h http.HandlerFunc) { a(p, s.recorded(h, "")) }
+	risky := func(p, reason string, h http.HandlerFunc) { a(p, s.recorded(h, reason)) }
+	rec("PUT /api/settings", s.handlePutSettings)
 	a("POST /api/auth/password", s.handlePassword)
-	a("POST /api/groups", s.handleCreateGroup)
-	a("PUT /api/groups/{id}", s.handleRenameGroup)
-	a("DELETE /api/groups/{id}", s.handleDeleteGroup)
-	a("POST /api/tiles", s.handleCreateTile)
-	a("PUT /api/tiles/{id}", s.handleUpdateTile)
-	a("DELETE /api/tiles/{id}", s.handleDeleteTile)
-	a("PUT /api/tiles/{id}/size", s.handleTileSize)
+	rec("POST /api/groups", s.handleCreateGroup)
+	rec("PUT /api/groups/{id}", s.handleRenameGroup)
+	rec("DELETE /api/groups/{id}", s.handleDeleteGroup)
+	rec("POST /api/tiles", s.handleCreateTile)
+	rec("PUT /api/tiles/{id}", s.handleUpdateTile)
+	rec("DELETE /api/tiles/{id}", s.handleDeleteTile)
+	rec("PUT /api/tiles/{id}/size", s.handleTileSize)
 	a("POST /api/widgets/plugin/{id}/action", s.handleWidgetAction)
 	a("GET /api/plugins/catalog", s.handlePluginCatalog)
 	a("PUT /api/plugins/repos", s.handlePluginRepos)
-	a("PUT /api/order", s.handleOrder)
+	rec("PUT /api/order", s.handleOrder)
 	a("POST /api/upload", s.handleUpload)
 	a("GET /api/uploads", s.handleUploadList)
 	a("DELETE /api/uploads/{name}", s.handleUploadDelete)
 	a("POST /api/uploads/{name}/mute", s.handleUploadMute)
 	a("GET /api/weather/places", s.handleWeatherPlaces)
-	a("POST /api/import/homepage", s.handleImportHomepage)
-	a("POST /api/pages", s.handleCreatePage)
-	a("PUT /api/pages/order", s.handlePageOrder)
-	a("PUT /api/pages/{id}", s.handleUpdatePage)
-	a("DELETE /api/pages/{id}", s.handleDeletePage)
-	a("POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
+	risky("POST /api/import/homepage", "Before importing a homepage config", s.handleImportHomepage)
+	rec("POST /api/pages", s.handleCreatePage)
+	rec("PUT /api/pages/order", s.handlePageOrder)
+	rec("PUT /api/pages/{id}", s.handleUpdatePage)
+	risky("DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
+	rec("POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
 	a("GET /api/export", s.handleExport)
 	a("GET /api/diagnostics", s.handleDiagnostics)
 	a("GET /api/about", s.handleAbout)
-	a("POST /api/import/backup", s.handleImportBackup)
+	risky("POST /api/import/backup", "Before restoring a backup", s.handleImportBackup)
 	a("GET /api/docker", s.handleDockerList)
 	a("POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
 	a("GET /api/docker/suggestions", s.handleDockerSuggest)
@@ -204,11 +211,11 @@ func (s *Server) Handler() http.Handler {
 	a("DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
 	a("GET /api/plugins", s.handlePluginsList)
 	a("POST /api/plugins", s.handlePluginInstall)
-	a("DELETE /api/plugins/{id}", s.handlePluginUninstall)
-	a("POST /api/plugins/widgets", s.handleWidgetCreate)
-	a("PUT /api/plugins/widgets/order", s.handleWidgetOrder)
-	a("PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
-	a("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
+	rec("DELETE /api/plugins/{id}", s.handlePluginUninstall)
+	rec("POST /api/plugins/widgets", s.handleWidgetCreate)
+	rec("PUT /api/plugins/widgets/order", s.handleWidgetOrder)
+	rec("PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
+	rec("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
 	a("POST /api/plugins/test", s.handleWidgetTest)
 	a("POST /api/test/docker", s.handleTestDocker)
 	a("GET /api/tokens", s.handleTokenList)
@@ -219,6 +226,10 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/scan", s.handleScanStart)
 	a("GET /api/actions", s.handleActionList)
 	a("POST /api/actions/{id}/{decision}", s.handleActionDecide)
+	a("GET /api/history", s.handleHistory)
+	a("POST /api/history/{id}/undo", s.handleUndo)
+	a("POST /api/history/points", s.handleSaveRestorePoint)
+	a("POST /api/history/points/{id}/restore", s.handleRestorePoint)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
 	m.HandleFunc("/", s.handleStatic)

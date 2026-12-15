@@ -16,8 +16,14 @@ type Settings struct {
 	Weather    Weather    `json:"weather"`
 	// Pulse is the old built-in Pulse widget, read only to move it to the
 	// Pulse plugin (see migrate.go).
-	Pulse  *PulseConfig     `json:"pulse,omitempty"`
-	Docker []DockerEndpoint `json:"docker"`
+	Pulse   *PulseConfig     `json:"pulse,omitempty"`
+	Docker  []DockerEndpoint `json:"docker"`
+	History HistorySettings  `json:"history"`
+}
+
+// HistorySettings: how long the change history is kept (history.go).
+type HistorySettings struct {
+	Days int `json:"days"` // 7, 30, 90 or 365
 }
 
 type Appearance struct {
@@ -90,7 +96,8 @@ const tokenMask = "••••••••"
 
 func defaultSettings() Settings {
 	return Settings{
-		Title: "CasaDash",
+		Title:   "CasaDash",
+		History: HistorySettings{Days: 90},
 		Appearance: Appearance{
 			Wallpaper:    "",
 			Blur:         0,
@@ -229,6 +236,11 @@ func (st *Settings) normalize(prev Settings) {
 	}
 	if st.Docker == nil {
 		st.Docker = []DockerEndpoint{}
+	}
+	switch st.History.Days {
+	case 7, 30, 90, 365:
+	default:
+		st.History.Days = 90
 	}
 	st.migrate()
 	prevTok := map[string]string{}

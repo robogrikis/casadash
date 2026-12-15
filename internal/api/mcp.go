@@ -140,6 +140,7 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 			"API token; otherwise they say so. Usually nothing changes until the user approves the request in CasaDash (a card appears " +
 			"on their dashboard); installing or removing a plugin always needs that. A change tool answers at once: if it says 'pending', " +
 			"tell the user and follow it with action_status. Secret plugin settings (API keys, passwords) are set only by the user, in CasaDash. " +
+			"Every change is recorded in the dashboard's history (list_history) and can be taken back with undo_change. " +
 			"Only ask for changes the user wants. To set up or tidy the whole dashboard, follow the setup_dashboard prompt."
 		return map[string]any{
 			"protocolVersion": v,

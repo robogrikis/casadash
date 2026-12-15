@@ -12,11 +12,12 @@
   import AboutTab from './AboutTab.svelte'
   import PluginsTab from './PluginsTab.svelte'
   import TokensTab from './TokensTab.svelte'
+  import HistoryTab from './HistoryTab.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  let tab = $state<'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'account' | 'about'>('look')
+  let tab = $state<'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'history' | 'account' | 'about'>('look')
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
   let fbInput = $state<HTMLInputElement>()!
@@ -238,7 +239,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
+      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['history', 'History'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
@@ -516,6 +517,25 @@
       <p class="muted small">For bug reports. App names, addresses and keys are replaced by placeholders; check it before you share it.</p>
     {:else if tab === 'tokens'}
       <TokensTab />
+    {:else if tab === 'history'}
+      <!-- an undo may change the appearance: reload, so Save doesn't put the old one back -->
+      <HistoryTab
+        onchanged={async () => {
+          const days = s?.history.days
+          s = await api.get<Settings>('/api/settings')
+          if (s && days) s.history.days = days
+        }}
+      />
+      <label class="field">
+        <span>Keep the history for</span>
+        <select bind:value={s.history.days}>
+          <option value={7}>7 days</option>
+          <option value={30}>30 days</option>
+          <option value={90}>90 days</option>
+          <option value={365}>a year</option>
+        </select>
+      </label>
+      <p class="muted small">At most the last 500 changes. Restore points are kept 30 days. Click <strong>Save</strong> after changing this.</p>
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>

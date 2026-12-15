@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { dndzone, type DndEvent } from 'svelte-dnd-action'
   import { flip } from 'svelte/animate'
-  import { api, type Group, type Page, type Tile } from './lib/api'
+  import { api, setBatch, type Group, type Page, type Tile } from './lib/api'
   import { store } from './lib/store.svelte'
   import { formatDate, formatTime, hourIn } from './lib/time'
   import { every } from './lib/util'
@@ -340,6 +340,11 @@
     if (!confirm(`Remove ${t.name}?`)) return
     await store.run(() => api.del(`/api/tiles/${t.id}`), `Removed ${t.name}`)
   }
+
+  // one edit-mode session is one entry in the change history
+  $effect(() => {
+    setBatch(store.editing ? 'edit-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) : '')
+  })
 
   function toggleEdit() {
     store.requireAuth(() => {

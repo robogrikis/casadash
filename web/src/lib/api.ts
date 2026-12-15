@@ -66,6 +66,8 @@ export interface Settings {
   search: { enabled: boolean; provider: string }
   weather: WeatherSettings
   docker: DockerEndpoint[]
+  /** how long the change history is kept */
+  history: { days: number }
 }
 
 export interface DockerEndpoint {
@@ -180,13 +182,26 @@ export interface PluginSuggestion {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public data: any = null,
+  ) {
     super(message)
   }
 }
 
+// While the dashboard is in edit mode, every change carries the same batch
+// id, so the history keeps the whole session as one change.
+let batch = ''
+export function setBatch(id: string) {
+  batch = id
+}
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method, headers: { 'X-CasaDash': '1' }, credentials: 'same-origin' }
+  const headers: Record<string, string> = { 'X-CasaDash': '1' }
+  if (batch && method !== 'GET') headers['X-CasaDash-Batch'] = batch
+  const init: RequestInit = { method, headers, credentials: 'same-origin' }
   if (body instanceof FormData) {
     init.body = body
   } else if (body !== undefined) {
@@ -201,7 +216,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   } catch {
     /* not json */
   }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText)
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data)
   return data as T
 }
 
@@ -428,4 +443,25 @@ export interface ActionRequest {
   status: 'pending' | 'running' | 'done' | 'failed' | 'rejected' | 'expired'
   result?: Record<string, unknown>
   error?: string
+}
+
+// ---- change history (internal/api/history.go) ----
+
+export interface HistoryEntry {
+  id: number
+  at: string
+  /** "you", or an API token's name */
+  actor: string
+  source: 'browser' | 'mcp' | 'undo' | 'restore'
+  summary: string
+  lines: string[]
+  undoable: boolean
+  undoneBy?: number
+  undoes?: number
+}
+
+export interface RestorePoint {
+  id: number
+  at: string
+  reason: string
 }

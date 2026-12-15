@@ -72,6 +72,7 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 | `host_stats` | CPU, memory, disk and uptime of the CasaDash machine (only if the host widget is on). |
 | `find_icon` | Icon names from the dashboard-icons collection that match an app, e.g. *jellyfin*. |
 | `network_scan_status` | Whether a network scan is running and what the last one found. |
+| `list_history` | Recent changes to the dashboard: who made them, what changed, and whether they can still be undone. |
 | `get_appearance` | Title, theme, accent colour, wallpaper, blur and dim, tile size, clock, greeting and logo, with suggested colours and gradients. |
 | `list_media` | Images and videos in the media library, and where each is used. |
 | `list_plugins` | Installed plugins: version, kind, whether verified, what they may contact, their settings (secret ones only as "set by you") and how many widgets each has. |
@@ -101,6 +102,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
 | `install_plugin`, `uninstall_plugin` | Install a plugin built into CasaDash or from the official catalog, or uninstall one with its widgets. **Always waits for your approval**, even for a token that may change things without asking. |
 | `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. |
+| `undo_change` | Undo a change from the history (with `withLater`, also later changes to the same things). |
 | `action_status` | Check what happened to a request. |
 
 Nothing changes when the assistant asks. CasaDash shows a card in the corner of your dashboard, for example *"Claude Code asks to: Restart container "sonarr" (linuxserver/sonarr, now running) on Docker host "nas""*. Click **Details** to see exactly what it would do, then **Approve** or **Reject**. You need to be logged in to see the cards. The assistant can't approve its own requests: that takes your login in the browser, not a token.
@@ -132,6 +134,10 @@ CasaDash can look for web pages on its own network: routers, NAS boxes, printers
 - Whatever answers as a web page shows up in *Detected apps*, named by its page title. Things already on your dashboard or offered by Docker are left out, and you can dismiss the rest like any detected app.
 - If CasaDash runs in Docker without host networking, it only sees its container network: tick **Scan another network** and type yours, e.g. `192.168.1.0/24`. Only private networks are accepted.
 - The scan never runs on its own, and its results are kept in memory only (gone after a restart).
+
+## Taking changes back
+
+Everything an assistant changes is recorded in **Settings → History** under the token's name, one entry per request, like your own changes. **Undo** takes one back; if a later change touched the same things, CasaDash names it and offers to undo both. Before a whole setup proposal or a deletion, CasaDash also takes a restore point you can go back to. Restarting or stopping a container is listed too, but can't be undone from there.
 
 ## Keep the token safe
 
