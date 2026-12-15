@@ -52,6 +52,15 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - per-group layouts (list or compact)
 - uptime history and response-time sparklines on tiles
 - down/up notifications (ntfy, Gotify, Discord)
+- **hide apps that are down:** a per-app switch (and a default in Settings for new apps, such as detected links) that hides a tile from the normal dashboard while its health check reports it down. Edit mode still shows it. Only for apps with a health check. Example: the PS5's homebrew links show only while the PS5 is on. Edge cases to settle:
+  - right after the page loads, an app that was down last time stays hidden, so tiles don't appear and then vanish;
+  - hide only after 2–3 failed checks in a row, and show again on the first good one, so flapping apps don't jump around;
+  - the tiles after it close the gap, while the layout set in edit mode stays as it is;
+  - a group whose apps are all hidden hides its heading too;
+  - search still finds hidden apps, marked offline;
+  - the same for visitors and the admin on the normal view;
+  - a small "N offline" note shows the hidden apps when tapped;
+  - health checks run from the server, which may not reach an app your device can (e.g. over Tailscale), so turn it on only where the check is reliable.
 - direct Proxmox API support as an alternative to Pulse
 - PWA (install to phone home screen), translations
 - per-tile custom CSS and themes shareable as files
