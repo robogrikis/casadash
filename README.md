@@ -36,12 +36,28 @@ A fast homelab dashboard you set up **entirely from the browser**.
 
 ## Users and sign-in
 
-Out of the box nothing changes: you log in with the admin password, as before. Everything below is optional and off until you turn it on in **Settings → Users** (only the owner sees that tab).
+Out of the box nothing changes: you log in with the admin password, as before. Everything below is optional and off until you turn it on in **Settings → Users**.
 
-- **Several users.** You are the *owner* (the admin password; after an update your account is called `admin`). Add people as **editors** (they change pages, groups, apps, the appearance and CasaDash's own Links, Notes and Embed widgets, and can undo their own changes) or **viewers** (they see private pages and apps, and change nothing). Only the owner manages users, plugins, Docker, API tokens, backups, notifications and AI approvals. They log in with their name and password; the owner can still leave the name empty. The history shows who made each change.
-- **Single sign-on (OpenID Connect).** For Authentik, Authelia, Keycloak, Pocket ID and other OpenID providers: create an OAuth2/OpenID client there with the *Redirect URI* that the Users tab shows (`https://<your dashboard>/api/auth/oidc/callback`), then fill in the provider address (issuer), client ID and secret. A *Sign in with …* button appears on the login form. People sign in as the CasaDash user with the same user name (or verified email); unknown people are refused unless you let CasaDash add them as viewers or editors.
+- **Several users, in groups.** You are the *owner* (the admin password; after an update your account is called `admin`). There is always exactly one owner: nobody else can remove or demote you, and only you can hand ownership to someone else (you then become an admin). Put people in a group:
+  - **Admin**: everything except the owner's own rights (handing on ownership, the sign-in settings).
+  - **Manager**: edits the dashboard (shared pages, groups, apps, the appearance), nothing system-level: no updates, users, plugins, API tokens or Docker hosts.
+  - **User**: makes their own pages, and sees the pages shared with them.
+  - **Your own groups**, made from the same short list of switches (own pages, edit the dashboard, Docker containers, plugins, users, system, API tokens). Nobody can give out a switch they don't have.
+
+  People log in with their name and password; the owner can still leave the name empty. Visitors who aren't logged in see only public pages, as before. The history shows who made each change.
+- **Pages for everyone.** Each page is public, shared with chosen users or groups, or someone's own. In edit mode, **+ My page** makes a page of your own with apps, links, notes and embeds and its own look; the share button picks who else sees it. Admins see every page and can remove anyone's.
+- **Profile.** In **Settings → Account** everyone can set a display name and a small picture.
+- **Report a problem.** Logged-in users who aren't admins get a flag button: a short message goes to the admin's bell (**Settings → Notifications → Problem reports**), with CasaDash's recent log lines, addresses and passwords hidden. A few per hour.
+- **Single sign-on (OpenID Connect).** For Authentik, Authelia, Keycloak, Pocket ID and other OpenID providers: create an OAuth2/OpenID client there with the *Redirect URI* that the Users tab shows (`https://<your dashboard>/api/auth/oidc/callback`), then fill in the provider address (issuer), client ID and secret. A *Sign in with …* button appears on the login form. People sign in as the CasaDash user with the same user name (or verified email); unknown people are refused unless you let CasaDash add them to a group (never Owner or Admin).
 - **Login through a reverse proxy (forward auth).** If Authelia, Authentik or Nginx Proxy Manager with an auth provider already signs people in, it can pass the user name in a header (`Remote-User` for Authelia, `X-authentik-username` for Authentik). CasaDash believes that header **only** on connections that come straight from the proxy addresses you list; never from anyone else, and never through `X-Forwarded-For`. Make sure CasaDash can't be reached around the proxy.
-- **Your way back in.** The password login always works, also while single sign-on is on and the provider is down or misconfigured: open the login form and type the owner password (leave the name empty).
+- **Your way back in.** The password login always works, also while single sign-on is on and the provider is down or misconfigured: open the login form and type the owner password (leave the name empty). Lost the owner password? On the server itself (not through the web), run the recovery command as the user CasaDash runs as. It prints a new password once and signs the owner out everywhere:
+
+  ```bash
+  sudo -u casadash /usr/local/bin/casadash user reset-owner -data /var/lib/casadash
+  ```
+
+  In Docker: `docker exec -it casadash /casadash user reset-owner` (use your container's name). `casadash user list` shows the users; `-name <user>` first makes that user the owner; `-password-stdin` reads the new password instead of making one.
+- **Backups** keep users, groups, page sharing and profiles, but never passwords, sessions, API tokens or the single sign-on client secret. After restoring on a new install, the other users need a new password from you (or sign in through single sign-on).
 
 ## Run it with Docker Compose
 
@@ -144,7 +160,7 @@ Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,impo
 
 ## Security notes
 
-- Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard. The guard also applies to people signed in by single sign-on or a reverse proxy. Editors and viewers can only do what their role allows; the server checks it on every request.
+- Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard. The guard also applies to people signed in by single sign-on or a reverse proxy. Everyone else can only do what their group's switches allow; the server checks it on every request, and API tokens never do more than the user they belong to.
 - Users, their password hashes and the sign-in settings (with the single sign-on client secret) are never in backups or the diagnostics report. The client secret is never sent back to the browser.
 - Docker access goes through the token-protected CasaDash agent, which only allows listing, starting, stopping and restarting containers.
 - Docker agent tokens and plugin passwords or API keys stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.

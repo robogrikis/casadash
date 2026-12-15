@@ -11,7 +11,7 @@
   let { n = $bindable(), timeFormat = '' }: { n: NotifySettings; timeFormat?: string } = $props()
   let times = $derived(halfHours([n.quiet.from, n.quiet.to]))
 
-  type Src = 'health' | 'actions' | 'ai' | 'detected' | 'tokens' | 'releases'
+  type Src = 'health' | 'actions' | 'ai' | 'detected' | 'tokens' | 'releases' | 'reports'
   const sources: [Src, string, string][] = [
     ['health', 'An app is down', 'After 5 minutes without an answer to its health check, and again when it is back.'],
     ['actions', 'An AI assistant asks for approval', 'A change request through MCP is waiting for you.'],
@@ -19,6 +19,7 @@
     ['detected', 'New apps found', 'Docker containers, network scan results and plugin suggestions not seen before. Checked every 10 minutes.'],
     ['tokens', 'An API token expires soon', 'A week before.'],
     ['releases', 'New CasaDash and plugin versions', 'CasaDash then asks GitHub every 12 hours on its own. Off unless you turn it on.'],
+    ['reports', 'Problem reports', 'A logged-in user sent a problem with the flag button, with recent log lines (addresses and passwords hidden).'],
   ]
 
   // groups by page, in the dashboard's order

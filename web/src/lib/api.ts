@@ -539,6 +539,7 @@ export interface NotifySettings {
   detected: NotifySource
   tokens: NotifySource
   releases: NotifySource
+  reports: NotifySource
   healthSkip: number[]
   quiet: { on: boolean; from: string; to: string }
   dests: NotifyDest[]

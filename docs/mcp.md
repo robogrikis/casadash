@@ -19,6 +19,8 @@ By default the assistant can only **read**. You can give a token permission to *
    - **change things without asking you**: changes run straight away (see the warning below).
 3. Copy the token now. CasaDash shows it **only once** and keeps just a fingerprint (hash) of it. If you lose it, revoke it and make a new one.
 
+A token belongs to the CasaDash user who made it and never does more than that user may (only users whose group has the *API tokens* switch, which needs *System*, can make one). If an admin takes a switch away from that user, their tokens lose it at once; if the user loses *API tokens* or is removed, their tokens stop working. The owner sees everyone's tokens; everyone else only their own.
+
 Make one token per program or computer, so you can revoke one without breaking the others. The list shows when each token was last used.
 
 **Change a token later** with its **Edit** button: its name, what it may do, and when it expires (or make it never expire). The token itself stays the same, so your AI app keeps working without being connected again; the change counts from its next request.
@@ -105,7 +107,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `undo_change` | Undo a change from the history (with `withLater`, also later changes to the same things). |
 | `action_status` | Check what happened to a request. |
 
-Nothing changes when the assistant asks. CasaDash shows a card in the corner of your dashboard, for example *"Claude Code asks to: Restart container "sonarr" (linuxserver/sonarr, now running) on Docker host "nas""*. Click **Details** to see exactly what it would do, then **Approve** or **Reject**. You need to be logged in as the owner to see the cards: editors and viewers don't get them, and only the owner makes and manages API tokens. The assistant can't approve its own requests: that takes your login in the browser, not a token. The request also lands in the bell, and with *Push* ticked in **Settings → Notifications** it reaches your phone through Discord or a webhook, so you know when an assistant is waiting for you.
+Nothing changes when the assistant asks. CasaDash shows a card in the corner of your dashboard, for example *"Claude Code asks to: Restart container "sonarr" (linuxserver/sonarr, now running) on Docker host "nas""*. Click **Details** to see exactly what it would do, then **Approve** or **Reject**. You need to be logged in as an admin (the *System* switch) to see the cards, and to hold the switch the request needs, for example *Docker containers* to approve a restart. The assistant can't approve its own requests: that takes your login in the browser, not a token. The request also lands in the bell, and with *Push* ticked in **Settings → Notifications** it reaches your phone through Discord or a webhook, so you know when an assistant is waiting for you.
 
 The assistant gets an answer straight away: the request is waiting, with an id. Approve it whenever you like; the assistant follows it with `action_status`. A request nobody approves expires after 10 minutes. Requests are kept only in memory, so a restart of CasaDash drops the ones still waiting.
 
