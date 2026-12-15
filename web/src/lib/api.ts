@@ -263,7 +263,7 @@ export const api = {
 export interface PluginField {
   key: string
   label: string
-  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret'
+  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret' | 'links'
   required?: boolean
   default?: unknown
   help?: string
@@ -347,6 +347,8 @@ export interface PluginList {
   widgets: PluginWidget[]
   /** extra plugin repositories (catalog links) the admin added */
   repos: string[]
+  /** widgets that are part of CasaDash (Links) */
+  builtin?: PluginManifest[]
 }
 
 export interface PluginAction {
@@ -407,10 +409,10 @@ export interface UpdateInfo {
 }
 
 export interface WidgetResult {
-  type: 'list' | 'stats' | 'auto'
+  type: 'list' | 'stats' | 'auto' | 'links'
   title?: string
   link?: string
-  items?: { title: string; link?: string; meta?: string }[]
+  items?: { title: string; link?: string; meta?: string; icon?: string }[]
   stats?: { label: string; value: string }[]
   /** code plugins only */
   meters?: { label: string; value?: string; percent: number }[]

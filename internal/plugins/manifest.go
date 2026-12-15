@@ -71,7 +71,7 @@ type ActionRequest struct {
 type Field struct {
 	Key         string   `json:"key"`
 	Label       string   `json:"label"`
-	Type        string   `json:"type"` // text url number bool select secret
+	Type        string   `json:"type"` // text url number bool select secret; links (built-in Links widget only)
 	Required    bool     `json:"required,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	Help        string   `json:"help,omitempty"`
@@ -156,6 +156,9 @@ func (m *Manifest) Validate() error {
 	}
 	if !versionRe.MatchString(m.Version) {
 		bad("version must look like 1.2.3")
+	}
+	if m.ID == "links" {
+		bad("id links is taken by CasaDash's own Links widget")
 	}
 	if len(m.Description) > 300 {
 		bad("description is too long (max 300)")
@@ -374,6 +377,13 @@ func (m *Manifest) CleanSettings(in map[string]any) (map[string]any, error) {
 				continue
 			}
 			out[f.Key] = b
+		case "links":
+			l, err := cleanLinks(v)
+			if err != nil {
+				errs = append(errs, f.Label+": "+err.Error())
+				continue
+			}
+			out[f.Key] = l
 		default:
 			s := strings.TrimSpace(fmt.Sprint(v))
 			if len(s) > 2000 {

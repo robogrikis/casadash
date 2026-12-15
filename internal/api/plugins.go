@@ -163,6 +163,9 @@ func (ps pluginState) find(id string) (installedPlugin, bool) {
 }
 
 func (s *Server) pluginPkg(ps pluginState, id string) *plugins.Package {
+	if id == linksID {
+		return linksPkg
+	}
 	if ip, ok := ps.find(id); ok {
 		return s.pkg(ip)
 	}
@@ -170,6 +173,9 @@ func (s *Server) pluginPkg(ps pluginState, id string) *plugins.Package {
 }
 
 func (s *Server) manifestFor(ps pluginState, id string) *plugins.Manifest {
+	if id == linksID {
+		return linksManifest
+	}
 	ip, ok := ps.find(id)
 	if !ok {
 		return nil
@@ -250,7 +256,8 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"installed": installed, "available": available, "widgets": widgets, "repos": repos})
+	writeJSON(w, http.StatusOK, map[string]any{"installed": installed, "available": available, "widgets": widgets, "repos": repos,
+		"builtin": []*plugins.Manifest{linksManifest}})
 }
 
 func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {

@@ -19,6 +19,8 @@ Status: **phases 1 to 7 done.** The plugin format will change while CasaDash is 
 | **Verified** | The plugin was checked by the CasaDash project: Native plugins and everything from casadash-plugins. Plugins from other repositories or links are *not verified*. |
 | **Catalog** | The list of plugins a repository offers, shown in Settings → Plugins. |
 
+The id `links` and the setting type `links` belong to CasaDash's own Links widget (a list of links the admin edits, stored like a plugin widget); plugins can't use them.
+
 ## Kinds of plugins
 
 Every plugin is one of three kinds. Settings → Plugins shows the kind on each plugin with a one-line explanation.

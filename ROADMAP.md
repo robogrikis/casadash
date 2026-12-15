@@ -49,7 +49,8 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
 - [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)
 - [x] tidy-up (v0.8.2): shorter Settings texts, widget errors hidden from visitors and written in plain words, no polling in hidden tabs, icons kept on the server, foldable groups and full app names on phones, keyboard focus ring
-- a compact links (bookmarks) widget, notes, an embed (iframe) widget and a calendar (iCal, upcoming *arr releases)
+- [x] **links widget (v0.16):** a compact list of links (name, http(s) address, optional icon) edited in the GUI, in the side column or a group, as many as you like. Part of CasaDash rather than a plugin: it contacts nothing, runs no code and holds no secrets, so it's dashboard data like app tiles; it is stored like a plugin widget, so private widgets, the history, backups and MCP (`list_plugins`, `add_widget`, `update_widget`) work the same.
+- notes, an embed (iframe) widget and a calendar (iCal, upcoming *arr releases)
 - login through a reverse proxy (Authelia, Authentik forward auth)
 - per-group layouts (list or compact)
 - uptime history and response-time sparklines on tiles

@@ -60,6 +60,7 @@ type Item struct {
 	Title string `json:"title"`
 	Link  string `json:"link,omitempty"`
 	Meta  string `json:"meta,omitempty"`
+	Icon  string `json:"icon,omitempty"` // built-in Links widget only
 }
 
 type Stat struct {
@@ -154,6 +155,11 @@ func NewEngine(userAgent string) *Engine {
 // per widget happens at a time: while it runs, others get the previous
 // result, or wait for it if there is none.
 func (e *Engine) Get(ctx context.Context, cacheKey string, m *Manifest, settings map[string]any) *Result {
+	if m.Widget != nil && m.Widget.Type == "links" { // the built-in Links widget: nothing to fetch
+		res := LinksResult(settings)
+		res.Fetched = e.Now()
+		return res
+	}
 	key := cacheKey + "|" + settingsHash(m, settings)
 	e.mu.Lock()
 	c, ok := e.cache[key]
@@ -279,6 +285,11 @@ func settingsHash(m *Manifest, s map[string]any) string {
 
 // Run fetches and renders once, without caching.
 func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) (*Result, error) {
+	if m.Widget != nil && m.Widget.Type == "links" {
+		res := LinksResult(settings)
+		res.Fetched = e.Now()
+		return res, nil
+	}
 	if m.Native {
 		return e.runNative(ctx, m, settings, "")
 	}

@@ -181,7 +181,19 @@
         {/each}
       </div>
     {/if}
-    {#if res.type === 'list' && !res.items?.length}
+    {#if res.type === 'links'}
+      {#if !res.items?.length}<p class="muted small">No links yet.</p>{/if}
+      <ul class="links">
+        {#each res.items ?? [] as it, i (i)}
+          <li>
+            <a href={it.link} target="_blank" rel="noopener noreferrer" title={it.link}>
+              <AppIcon icon={it.icon ?? ''} name={it.title} size={18} />
+              <span>{it.title}</span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    {:else if res.type === 'list' && !res.items?.length}
       <p class="muted small">Nothing yet.</p>
     {:else if res.items?.length}
       <ul>
@@ -289,6 +301,28 @@
   }
   li a:hover {
     color: var(--accent);
+  }
+  /* Links: one compact row per link */
+  ul.links li {
+    padding: 0;
+    border-top: none;
+  }
+  ul.links li a {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 3px 6px;
+    margin: 0 -6px;
+    border-radius: 8px;
+  }
+  ul.links li a:hover {
+    background: var(--glass-hover, rgba(255, 255, 255, 0.06));
+  }
+  ul.links li a span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .stats {
     display: grid;

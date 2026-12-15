@@ -1,6 +1,7 @@
 <script lang="ts">
+  import LinksEditor from './LinksEditor.svelte'
   import { onMount } from 'svelte'
-  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginAction, type PluginManifest, type PluginView, type PluginWidget, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
+  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginAction, type PluginField, type PluginManifest, type PluginView, type PluginWidget, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
   import { markdown } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
@@ -135,7 +136,8 @@
   }
 
   const widgetsOf = (id: string) => data?.widgets.filter((w) => w.plugin === id) ?? []
-  const manifestOf = (id: string) => data?.installed.find((p) => p.manifest.id === id)?.manifest
+  const manifestOf = (id: string) => data?.installed.find((p) => p.manifest.id === id)?.manifest ?? data?.builtin?.find((m) => m.id === id)
+  const empty = (f: PluginField) => (f.type === 'links' ? [] : f.type === 'bool' ? false : '')
 
   function hosts(m: PluginManifest): string {
     const h = [...(m.permissions?.hosts ?? [])]
@@ -146,7 +148,7 @@
   // ---- widget editor ----
   function newWidget(m: PluginManifest) {
     const values: Record<string, unknown> = {}
-    for (const f of m.settings ?? []) values[f.key] = f.default ?? (f.type === 'bool' ? false : '')
+    for (const f of m.settings ?? []) values[f.key] = f.default ?? empty(f)
     edit = { id: '', plugin: m, title: '', visible: true, values }
     preview = null
     previewErr = ''
@@ -155,7 +157,7 @@
     const m = manifestOf(w.plugin)
     if (!m) return
     const values: Record<string, unknown> = {}
-    for (const f of m.settings ?? []) values[f.key] = w.settings[f.key] ?? (f.type === 'bool' ? false : '')
+    for (const f of m.settings ?? []) values[f.key] = w.settings[f.key] ?? empty(f)
     edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values, dismissed: w.dismissed?.length ?? 0 }
     saved = JSON.stringify(body())
     preview = null
@@ -252,6 +254,11 @@
   {#each m.settings ?? [] as f (f.key)}
     {#if f.type === 'bool'}
       <label class="check"><input type="checkbox" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
+    {:else if f.type === 'links'}
+      <div class="field">
+        <span>{f.label}</span>
+        <LinksEditor bind:links={edit.values[f.key] as { name: string; url: string; icon?: string }[]} />
+      </div>
     {:else}
       <label class="field">
         <span>{f.label}{f.required ? '' : ' (optional)'}</span>
@@ -329,6 +336,23 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
+    {#each data?.builtin ?? [] as m (m.id)}
+      <div class="bi col">
+        <span><strong>{m.name}</strong> · {m.description}</span>
+        {#each widgetsOf(m.id) as w (w.id)}
+          <div class="wrow">
+            <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
+            <span class="wt">{w.title || m.name} <span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span></span>
+            {#if w.private}<span class="muted" title="Only you (logged in) see this widget"><Icon name="lock" /></span>{/if}
+            <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
+            <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
+            <button class="icon-btn" title="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>
+            <button class="icon-btn" title="Remove" onclick={() => removeWidget(w)}><Icon name="trash" /></button>
+          </div>
+        {/each}
+        <button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add {m.name.toLowerCase()} widget</button>
+      </div>
+    {/each}
   </div>
 
   {#if !data}
@@ -508,6 +532,16 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .bi.col {
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--glass-border);
+  }
+  .bi.col > .btn {
+    align-self: flex-start;
   }
   .bi .check {
     flex: 1;
