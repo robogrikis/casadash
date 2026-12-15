@@ -374,7 +374,7 @@
         </div>
       {/if}
       <div class="spacer"></div>
-      {#if st.authed && (st.settings.widgets.docker || st.widgets.some((w) => w.suggests))}
+      {#if st.authed && (st.settings.widgets.docker || st.widgets.some((w) => w.suggests) || Object.values(store.suggesting).some(Boolean))}
         <button class="icon-btn" title="Detected apps (Docker and plugins)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
       {/if}
       <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>

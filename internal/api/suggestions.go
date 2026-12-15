@@ -22,7 +22,7 @@ import (
 // runOpts are the per-widget parts of a plugin run.
 func (s *Server) runOpts(ps pluginState, wd pluginWidget) plugins.RunOpts {
 	ip, _ := ps.find(wd.Plugin)
-	return plugins.RunOpts{Widget: wd.ID, State: wd.State, LAN: ip.granted("lan")}
+	return plugins.RunOpts{Widget: wd.ID, State: wd.State, LAN: ip.granted("lan"), Dismissed: wd.Dismissed}
 }
 
 // editWidget changes one saved widget under widgetMu.
@@ -201,6 +201,7 @@ func (s *Server) handleRestoreAll(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = s.store.SetJSON(ctx, "suggestions", dismissedState{})
 	}
+	s.plugEng.Forget("")
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -226,6 +227,7 @@ func (s *Server) handleSuggestionDismiss(w http.ResponseWriter, r *http.Request)
 		wd.Dismissed = append(wd.Dismissed, body.Key)
 		return true
 	})
+	s.plugEng.Forget(r.PathValue("id")) // the plugin may hide it in the widget too
 	s.answerEdit(w, found, err)
 }
 
@@ -234,6 +236,7 @@ func (s *Server) handleSuggestionRestore(w http.ResponseWriter, r *http.Request)
 		wd.Dismissed = nil
 		return true
 	})
+	s.plugEng.Forget(r.PathValue("id"))
 	s.answerEdit(w, found, err)
 }
 

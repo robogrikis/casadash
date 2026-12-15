@@ -26,14 +26,16 @@ func lanSuggester(t *testing.T, s *Server) {
 	}
 	s.plugEng.Natives["sugtest"] = func(_ context.Context, input []byte, _ func([]byte) []byte, lan func([]byte) []byte, _ func(string)) []byte {
 		var in struct {
-			Action string `json:"action"`
-			State  struct{ Runs int }
+			Action    string `json:"action"`
+			State     struct{ Runs int }
+			Dismissed []string
 		}
 		_ = json.Unmarshal(input, &in)
 		var granted struct{ Error string }
 		_ = json.Unmarshal(lan([]byte(`{"op":"nothing"}`)), &granted)
 		b, _ := json.Marshal(map[string]any{
 			"title": "lan: " + granted.Error,
+			"link":  "http://192.168.1.x/" + strings.Join(in.Dismissed, ","),
 			"state": map[string]int{"Runs": in.State.Runs + 1},
 			"suggestions": []map[string]string{
 				{"key": "port:6969", "name": "Web UI", "url": "http://192.168.1.x:6969/"},
@@ -103,8 +105,12 @@ func TestPluginSuggestions(t *testing.T) {
 	if _, err := s.store.CreateTile(ctx, store.Tile{GroupID: g.ID, Name: "Uploader", URL: "http://192.168.1.x:9180"}); err != nil {
 		t.Fatal(err)
 	}
-	if sg := data(true)["suggestions"]; sg != nil {
+	after := data(true)
+	if sg := after["suggestions"]; sg != nil {
 		t.Errorf("after dismiss and add: %v", sg)
+	}
+	if after["link"] != "http://192.168.1.x/port:6969" {
+		t.Errorf("the plugin should be told what was dismissed (and run again): %v", after["link"])
 	}
 	if code, _ := call(t, s.handleSuggestionRestore, "DELETE", "/", nil, "id", id); code != 200 {
 		t.Fatalf("restore: %d", code)

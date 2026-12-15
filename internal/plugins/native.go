@@ -72,7 +72,7 @@ func (e *Engine) runNative(ctx context.Context, m *Manifest, settings map[string
 		}
 	}
 	now := e.Now()
-	in := e.input(settings, action, now, runOpts(ctx).State)
+	in := e.input(settings, action, now, runOpts(ctx))
 	done := make(chan []byte, 1)
 	go func() {
 		defer func() {

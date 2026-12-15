@@ -123,6 +123,10 @@
     const urls = new Set(tiles.map((t) => (t.url ?? '').toLowerCase().replace(/\/+$/, '')))
     return (res?.suggestions ?? []).filter((s) => !urls.has(s.url.toLowerCase().replace(/\/+$/, ''))).length
   })
+  $effect(() => {
+    const has = found > 0
+    if (!!store.suggesting[w.id] !== has) store.suggesting[w.id] = has
+  })
 
   let title = $derived(w.title || res?.title || w.name || w.plugin)
   let problem = $derived(err || res?.error || '')

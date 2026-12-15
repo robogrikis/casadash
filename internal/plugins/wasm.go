@@ -18,7 +18,7 @@ package plugins
 //	               casadash.log(ptr, len)             a line for the server log
 //
 // Input:  {"settings": {...}, "now": "RFC 3339", "action": "id, when an action runs",
-//          "state": what the last run returned as state}
+//          "state": what the last run returned as state, "dismissed": [suggestion keys]}
 // Output: {"title", "link", "stats": [{label, value}], "meters": [{label, value, percent}],
 //          "items": [{title, link, meta}], "data": any (for the plugin UI),
 //          "suggestions": [{key, name, url, icon, description}], "state": any (max 64 KB), "error"}
@@ -217,7 +217,7 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 	}
 
 	now := e.Now()
-	in := e.input(settings, action, now, runOpts(ctx).State)
+	in := e.input(settings, action, now, runOpts(ctx))
 	ptr, err := writeGuest(ctx, mod, in)
 	if err != nil {
 		return nil, codeErr(ctx, "plugin", err)
@@ -238,13 +238,16 @@ func (e *Engine) runCode(ctx context.Context, m *Manifest, settings map[string]a
 }
 
 // input is the JSON a run gets.
-func (e *Engine) input(settings map[string]any, action string, now time.Time, state json.RawMessage) []byte {
+func (e *Engine) input(settings map[string]any, action string, now time.Time, opts RunOpts) []byte {
 	input := map[string]any{"settings": settings, "now": now.Format(time.RFC3339)}
 	if action != "" {
 		input["action"] = action
 	}
-	if len(state) > 0 && json.Valid(state) {
-		input["state"] = state
+	if len(opts.State) > 0 && json.Valid(opts.State) {
+		input["state"] = opts.State
+	}
+	if len(opts.Dismissed) > 0 {
+		input["dismissed"] = opts.Dismissed
 	}
 	in, _ := json.Marshal(input)
 	return in

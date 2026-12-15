@@ -64,6 +64,8 @@ type RunOpts struct {
 	Widget string          // widget id; "" for a test run
 	State  json.RawMessage // what the plugin returned as state last time
 	LAN    bool            // the admin granted this plugin LAN access
+	// Dismissed: keys of suggestions the admin turned down
+	Dismissed []string
 }
 
 type runOptsKey struct{}

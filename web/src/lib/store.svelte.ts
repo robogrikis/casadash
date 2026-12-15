@@ -13,6 +13,8 @@ class Store {
   tileEditor = $state<{ tile: Partial<Tile>; groupId?: number } | null>(null)
   settingsOpen = $state(false)
   dockerOpen = $state(false)
+  /** plugin widgets whose last result offered apps to add (header button) */
+  suggesting = $state<Record<string, boolean>>({})
   loginOpen = $state(false)
 
   private seq = 0
