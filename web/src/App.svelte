@@ -105,10 +105,21 @@
     if (g && !dragging) layout = structuredClone($state.snapshot(g)).filter((x) => x.pageId === pid) as Group[]
   })
 
+  // on phones the page bar scrolls: keep the page you're on in view
+  let pageBar = $state<HTMLElement>()
+  $effect(() => {
+    void page?.id
+    queueMicrotask(() => pageBar?.querySelector<HTMLElement>('.pagetab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+  })
+
   let showHost = $derived(!!st?.settings.widgets.host && (st.authed || st.hostVisible) && page?.look?.host !== false)
   // Widgets placed in a group (on any page) leave the side column.
   let placed = $derived(new Set(st?.placed ?? []))
-  let pluginWidgets = $derived((st?.widgets ?? []).filter((w) => !placed.has('plugin:' + w.id)))
+  // Other users' own widgets stay out of the side column (admins still see
+  // them in Settings → Widgets).
+  let pluginWidgets = $derived(
+    (st?.widgets ?? []).filter((w) => !placed.has('plugin:' + w.id) && (!w.owner || w.owner === store.me)),
+  )
   let sideHost = $derived(showHost && !placed.has('host'))
   let hasSidebar = $derived((page?.sidebar ?? true) && (sideHost || pluginWidgets.length > 0))
   let privateWidgets = $derived(new Set((st?.widgets ?? []).filter((w) => w.private).map((w) => 'plugin:' + w.id)))
@@ -129,7 +140,7 @@
     if (st?.settings.widgets.host && (all || shared)) out.push({ ref: 'host', label: 'Host stats' })
     const seen: Record<string, number> = {}
     for (const w of st?.widgets ?? []) {
-      if (!all && (w.owner ? w.owner !== store.me : !shared && w.private)) continue
+      if (w.owner ? w.owner !== store.me : !all && !shared && w.private) continue
       const base = w.title || w.name || w.plugin
       seen[base] = (seen[base] ?? 0) + 1
       out.push({ ref: 'plugin:' + w.id, label: seen[base] > 1 ? `${base} (${seen[base]})` : base })
@@ -485,15 +496,20 @@
         <button class="icon-btn" title="Detected apps (Docker, plugins, network scan)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
         <NotifyBell />
       {/if}
-      {#if !st.authed || store.canEdit}
+      {#if st.authed && store.canEdit}
         <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
           <Icon name={store.editing ? 'check' : 'edit'} />
         </button>
       {/if}
-      <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="gear" /></button>
-      <button class="icon-btn" title={st.authed ? `Logged in${st.user ? ' as ' + (st.user.displayName || st.user.name) : ''}` : 'Log in'} aria-label={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
-        {#if st.user?.avatar}<img class="me" src={st.user.avatar} alt="" />{:else}<Icon name={st.authed ? 'unlock' : 'lock'} />{/if}
-      </button>
+      {#if st.authed}
+        {@const who = st.user ? st.user.displayName || st.user.name : ''}
+        <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => (store.settingsOpen = true)}><Icon name="gear" /></button>
+        <button class="icon-btn" title={who ? `Your account (${who})` : 'Your account'} aria-label={who ? `Account (${who})` : 'Account'} onclick={() => ((store.settingsTab = 'account'), (store.settingsOpen = true))}>
+          {#if st.user?.avatar}<img class="me" src={st.user.avatar} alt="" />{:else}<Icon name="user" />{/if}
+        </button>
+      {:else}
+        <button class="icon-btn" title="Log in" aria-label="Log in" onclick={() => (store.loginOpen = true)}><Icon name="lock" /></button>
+      {/if}
     </header>
 
     {#if ap?.clock || searchOn || weatherText}
@@ -516,7 +532,7 @@
     {/if}
 
     {#if pages.length > 1 || store.editing}
-      <nav class="pagetabs" aria-label="Pages">
+      <nav class="pagetabs" aria-label="Pages" bind:this={pageBar}>
         {#each pages as p (p.id)}
           <a
             href={p.id === pages[0].id ? '#' : '#' + slugOf(p)}
@@ -529,8 +545,9 @@
             }}
           >
             {p.name}
-            {#if st.authed && p.owner}<span class="lock" title={p.owner === store.me ? (p.shared?.length ? 'Your own page, shared' : 'Your own page: only you (and admins) see it') : 'Someone’s own page'}><Icon name={p.shared?.length ? 'share' : 'user'} /></span>
-            {:else if st.authed && !p.public}<span class="lock" title="Logged-in users only"><Icon name="lock" /></span>{/if}
+            {#if st.authed && p.owner}<span class="lock" title={p.owner === store.me ? (p.shared?.length ? 'Your own page, shared' : 'Your own page: only you (and admins) see it') : `${st.owners?.[p.owner] ?? 'Someone'}’s own page`}><Icon name={p.shared?.length ? 'share' : 'user'} /></span>
+            {:else if st.authed && !p.public && p.shared?.length}<span class="lock" title="Not public: shared with some users or groups, and seen by people who edit the dashboard"><Icon name="share" /></span>
+            {:else if st.authed && !p.public}<span class="lock" title="Not public: only people who edit the dashboard, and admins, see it"><Icon name="lock" /></span>{/if}
           </a>
         {/each}
         {#if store.editing}
@@ -582,7 +599,8 @@
 
     <main class:with-side={hasSidebar}>
       {#if hasSidebar}
-        <aside>
+        <aside aria-label="Widgets">
+          <h2 class="sr-only">Widgets</h2>
           {#if sideHost}<HostWidget />{/if}
           {#each pluginWidgets as w (w.id)}<PluginWidget {w} />{/each}
         </aside>
@@ -597,7 +615,12 @@
           </div>
         {:else if layout.length === 0 && !query}
           <div class="empty glass">
-            {#if pages.length === 1 && (st.groups ?? []).length === 0}
+            {#if !store.editsPage(page)}
+              <h2>Nothing here yet</h2>
+              {#if st.authed && store.can('own_pages')}
+                <p class="muted">You can make a page of your own: turn on edit mode and use <strong>+ My page</strong>.</p>
+              {/if}
+            {:else if pages.length === 1 && (st.groups ?? []).length === 0}
               <h2>Welcome to {st.settings.title}</h2>
               <p class="muted">Your dashboard is empty. Add your first app or import your homepage config.</p>
             {:else}
@@ -653,7 +676,7 @@
                   {@const [w, h] = cellsOf(t)}
                   <div class="item" style={span(t, g)} animate:flip={{ duration: FLIP }}>
                     {#if t.private || (t.widget && privateWidgets.has(t.widget))}
-                      <span class="lockbadge" title="Only you can see this"><Icon name="lock" /></span>
+                      <span class="lockbadge" title="Private: hidden from visitors and from users who can’t edit the dashboard (on your own page: only you)"><Icon name="lock" /></span>
                     {/if}
                     {#if t.widget}
                       <GridWidget ref={t.widget} visible={widgetVisible(t.widget)} onremove={() => unplaceWidget(t)} />
@@ -876,8 +899,9 @@
     border: 1px solid var(--glass-border);
   }
   .pagetab.active {
-    background: var(--accent);
-    border-color: var(--accent);
+    /* a darker shade, so white text stays readable on light accents */
+    background: color-mix(in srgb, var(--accent) 75%, #000);
+    border-color: color-mix(in srgb, var(--accent) 75%, #000);
     color: #fff;
   }
   .pagetab.add {
@@ -961,6 +985,7 @@
     all: unset;
     display: inline-flex;
     align-items: center;
+    min-height: 24px; /* a big enough tap target (WCAG 2.5.8) */
     gap: 4px;
     cursor: pointer;
     border-radius: 6px;

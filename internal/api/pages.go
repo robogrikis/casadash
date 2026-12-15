@@ -316,6 +316,10 @@ func (s *Server) viewFor(ctx context.Context, who *identity, st Settings, ps plu
 		v.all = true
 		return v
 	}
+	// Private widgets and apps: only people who look after the dashboard
+	// (edit, plugins or system) and, for things on their own page or their
+	// own widgets, that user. Other signed-in users see what visitors see.
+	priv := who != nil && (who.can(PermEdit) || who.can(PermPlugins))
 	// widgets the caller may see in the side column, and anywhere placed
 	side := map[string]bool{"host": st.Widgets.Host && (who != nil || st.Widgets.Public)}
 	owned := map[string]bool{} // users' own widgets: seen where their owner placed them
@@ -328,15 +332,19 @@ func (s *Server) viewFor(ctx context.Context, who *identity, st Settings, ps plu
 			if who != nil && wd.Owner == who.ID {
 				v.widgets[ref] = true // yours, anywhere
 			}
-		case !wd.Private || who != nil:
+		case !wd.Private || priv:
 			side[ref] = true
 		}
 	}
 	sidebar := false
+	mine := map[int64]bool{} // the caller's own pages
 	for _, p := range pages {
 		if who == nil && p.Public || who != nil && who.seesPage(p) {
 			v.pages[p.ID] = true
 			sidebar = sidebar || p.Sidebar
+		}
+		if who != nil && p.Owner != 0 && p.Owner == who.ID {
+			mine[p.ID] = true
 		}
 	}
 	for _, g := range groups {
@@ -344,7 +352,7 @@ func (s *Server) viewFor(ctx context.Context, who *identity, st Settings, ps plu
 			continue
 		}
 		for _, t := range g.Tiles {
-			if t.Private && who == nil {
+			if t.Private && !priv && !mine[g.PageID] {
 				continue
 			}
 			if t.Widget != "" && !side[t.Widget] && !owned[t.Widget] && !v.widgets[t.Widget] {

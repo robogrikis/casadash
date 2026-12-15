@@ -65,7 +65,7 @@ type pluginWidget struct {
 	Plugin  string `json:"plugin"`
 	Title   string `json:"title"`
 	Enabled bool   `json:"enabled"`
-	Private bool   `json:"private,omitempty"` // shown only to the logged-in admin
+	Private bool   `json:"private,omitempty"` // hidden from visitors and from users without Edit or Plugins (viewFor)
 	// Owner: the user whose own widget it is (0: the shared dashboard's).
 	// Only CasaDash's own widgets (Links, Notes, Embed) can belong to a user.
 	Owner    int64          `json:"owner,omitempty"`
@@ -640,25 +640,32 @@ func (s *Server) handleWidgetOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ps := s.loadPlugins(r.Context())
-	pos := map[string]int{}
-	for i, id := range ids {
-		pos[id] = i
-	}
-	ordered := make([]pluginWidget, 0, len(ps.Widgets))
-	rest := []pluginWidget{}
-	for _, id := range ids {
-		for _, wd := range ps.Widgets {
-			if wd.ID == id {
-				ordered = append(ordered, wd)
-			}
-		}
-	}
+	// Each widget once. Only widgets the caller may change move, among the
+	// places they already hold; every other widget keeps its place.
+	byID := map[string]pluginWidget{}
 	for _, wd := range ps.Widgets {
-		if _, ok := pos[wd.ID]; !ok {
-			rest = append(rest, wd)
+		byID[wd.ID] = wd
+	}
+	seen := map[string]bool{}
+	moving := []string{}
+	for _, id := range ids {
+		wd, ok := byID[id]
+		if !ok || seen[id] {
+			httpErr(w, http.StatusBadRequest, "unknown or repeated widget")
+			return
+		}
+		seen[id] = true
+		if mayChangeWidget(r.Context(), wd) {
+			moving = append(moving, id)
 		}
 	}
-	ps.Widgets = append(ordered, rest...)
+	next := 0
+	for i, wd := range ps.Widgets {
+		if seen[wd.ID] && mayChangeWidget(r.Context(), wd) {
+			ps.Widgets[i] = byID[moving[next]]
+			next++
+		}
+	}
 	if err := s.savePlugins(r.Context(), ps); err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return

@@ -34,8 +34,8 @@ const (
 	maxHistoryEntries   = 500
 	maxRestorePoints    = 30
 	keepRestorePoints   = 30 * 24 * time.Hour
-	batchWindow         = 3 * time.Hour
-	dailyRestorePointAt = 20 * time.Hour // a new one if the last is older
+	batchWindow         = 20 * time.Minute // one edit-mode session, until it pauses this long
+	dailyRestorePointAt = 20 * time.Hour   // a new one if the last is older
 )
 
 // ---------- snapshots ----------
@@ -188,6 +188,14 @@ func merge(first, later []change) []change {
 // dashboard as it is now.
 type nameIdx struct{ pages, groups map[int64]string }
 
+// onPage: ` on page "Name"`, to tell apart groups of the same name.
+func (n nameIdx) onPage(id int64) string {
+	if name := n.pages[id]; name != "" {
+		return fmt.Sprintf(" on page %q", name)
+	}
+	return ""
+}
+
 func (s *Server) nameIndex(ctx context.Context, sets ...[]change) nameIdx {
 	n := nameIdx{pages: map[int64]string{}, groups: map[int64]string{}}
 	if pages, err := s.store.Pages(ctx); err == nil {
@@ -317,18 +325,18 @@ func (n nameIdx) phrases(ch []change) []phrase {
 			case c.Before == nil:
 				add(fmt.Sprintf("added group %q to page %q", a.Name, n.pages[a.PageID]), "added", "group")
 			case c.After == nil:
-				add(fmt.Sprintf("deleted group %q", b.Name), "deleted", "group")
+				add(fmt.Sprintf("deleted group %q%s", b.Name, n.onPage(b.PageID)), "deleted", "group")
 			case sameBut(c.Before, c.After, "position"):
 				add("reordered groups", "order", "")
 			default:
 				if a.Name != b.Name {
-					add(fmt.Sprintf("renamed group %q to %q", b.Name, a.Name), "renamed", "group")
+					add(fmt.Sprintf("renamed group %q to %q%s", b.Name, a.Name, n.onPage(a.PageID)), "renamed", "group")
 				}
 				if a.PageID != b.PageID {
 					add(fmt.Sprintf("moved group %q to page %q", a.Name, n.pages[a.PageID]), "moved", "group")
 				}
 				if a.Layout != b.Layout {
-					add(fmt.Sprintf("showed group %q as %s", a.Name, layoutWord(a.Layout)), "changed", "group")
+					add(fmt.Sprintf("showed group %q%s as %s", a.Name, n.onPage(a.PageID), layoutWord(a.Layout)), "changed", "group")
 				}
 			}
 		case "tile":
@@ -482,10 +490,11 @@ func (s *Server) record(ctx context.Context, actor, source, batch, summary strin
 	if len(ch) == 0 {
 		return store.HistoryEntry{}, nil
 	}
+	uid := userID(ctx)
 	if batch != "" {
 		if last, err := s.store.History(ctx, 0, 1); err == nil && len(last) == 1 {
 			e := last[0]
-			if e.Batch == batch && e.Actor == actor && e.UndoneBy == 0 && time.Since(e.At) < batchWindow {
+			if e.Batch == batch && e.Actor == actor && e.UserID == uid && e.UndoneBy == 0 && time.Since(e.At) < batchWindow {
 				var prev []change
 				if json.Unmarshal(e.Changes, &prev) == nil {
 					merged := merge(prev, ch)
@@ -503,7 +512,7 @@ func (s *Server) record(ctx context.Context, actor, source, batch, summary strin
 	if summary == "" {
 		summary = describe(s.nameIndex(ctx, ch).phrases(ch))
 	}
-	e, err := s.store.AddHistory(ctx, store.HistoryEntry{Actor: actor, Source: source, Batch: batch, Summary: clip(summary, 300),
+	e, err := s.store.AddHistory(ctx, store.HistoryEntry{Actor: actor, UserID: uid, Source: source, Batch: batch, Summary: clip(summary, 300),
 		Changes: mustRaw(ch), Undoable: true, Undoes: undoes})
 	if err != nil {
 		return e, fmt.Errorf("saving history: %w", err)
@@ -518,7 +527,7 @@ func (s *Server) record(ctx context.Context, actor, source, batch, summary strin
 // note records something outside the dashboard that can't be undone, such
 // as restarting a container.
 func (s *Server) note(ctx context.Context, actor, source, summary string) {
-	if _, err := s.store.AddHistory(ctx, store.HistoryEntry{Actor: actor, Source: source, Summary: clip(summary, 300), Changes: json.RawMessage("[]")}); err != nil {
+	if _, err := s.store.AddHistory(ctx, store.HistoryEntry{Actor: actor, UserID: userID(ctx), Source: source, Summary: clip(summary, 300), Changes: json.RawMessage("[]")}); err != nil {
 		log.Printf("history: %v", err)
 	}
 }
@@ -785,6 +794,14 @@ func (s *Server) undo(ctx context.Context, id int64, withLater bool, actor, sour
 	}
 	cur := before.entities()
 	ch := changesOf(e)
+	if me, ok := userFrom(ctx); ok && !me.can(PermSystem) {
+		// a user undoes only the parts on things they may change: a new
+		// page of theirs shifted the shared pages, say, and those stay
+		ch = mayUndoParts(me, ch, before)
+		if len(ch) == 0 {
+			return e, nil, &undoError{msg: "nothing in it is yours to change now; ask an admin"}
+		}
+	}
 	keys := conflicts(ch, cur)
 	sets := []store.HistoryEntry{e}
 	if len(keys) > 0 {
@@ -811,7 +828,11 @@ func (s *Server) undo(ctx context.Context, id int64, withLater bool, actor, sour
 		if err != nil {
 			return e, nil, err
 		}
-		w, err := s.applyEntities(ctx, undoWant(changesOf(x), now.entities()), now.entities(), false)
+		xc := changesOf(x)
+		if x.ID == e.ID {
+			xc = ch
+		}
+		w, err := s.applyEntities(ctx, undoWant(xc, now.entities()), now.entities(), false)
 		if err != nil {
 			// put everything back as it was before this undo
 			if _, rerr := s.applyEntities(ctx, fullWant(before, now), now.entities(), true); rerr != nil {
@@ -845,6 +866,81 @@ func (s *Server) undo(ctx context.Context, id int64, withLater bool, actor, sour
 		}
 	}
 	return ne, warnings, nil
+}
+
+// mayUndoParts keeps the changes a user without System may undo: on pages
+// they may change (and the groups and apps on them), on widgets they may
+// change, and the appearance only with Edit. The order of the widgets is
+// shared, so it stays.
+func mayUndoParts(me identity, ch []change, now snapshot) []change {
+	pages := map[int64]store.Page{}
+	groups := map[int64]int64{} // group -> page
+	for _, p := range now.Pages {
+		pages[p.ID] = p
+	}
+	for _, g := range now.Groups {
+		groups[g.ID] = g.PageID
+	}
+	// what the change itself knew (removed pages and groups come back)
+	for _, c := range ch {
+		for _, raw := range []json.RawMessage{c.Before, c.After} {
+			if len(raw) == 0 {
+				continue
+			}
+			switch kindOf(c.Key) {
+			case "page":
+				var p store.Page
+				if json.Unmarshal(raw, &p) == nil {
+					if _, ok := pages[p.ID]; !ok {
+						pages[p.ID] = p
+					}
+				}
+			case "group":
+				var g store.Group
+				if json.Unmarshal(raw, &g) == nil {
+					if _, ok := groups[g.ID]; !ok {
+						groups[g.ID] = g.PageID
+					}
+				}
+			}
+		}
+	}
+	onPage := func(id int64) bool {
+		p, ok := pages[id]
+		return ok && me.editsPage(p)
+	}
+	ctx := withUser(context.Background(), me)
+	out := []change{}
+	for _, c := range ch {
+		ok := true
+		for _, raw := range []json.RawMessage{c.Before, c.After} {
+			if len(raw) == 0 || !ok {
+				continue
+			}
+			switch kindOf(c.Key) {
+			case "page":
+				var p store.Page
+				ok = json.Unmarshal(raw, &p) == nil && me.editsPage(p)
+			case "group":
+				var g store.Group
+				ok = json.Unmarshal(raw, &g) == nil && onPage(g.PageID)
+			case "tile":
+				var t store.Tile
+				ok = json.Unmarshal(raw, &t) == nil && onPage(groups[t.GroupID])
+			case "widget":
+				var wd pluginWidget
+				ok = json.Unmarshal(raw, &wd) == nil && mayChangeWidget(ctx, wd)
+			case "appearance":
+				ok = me.can(PermEdit)
+			default:
+				ok = false
+			}
+		}
+		if ok {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // fullWant is everything in the snapshot, and the removal of anything
@@ -1090,10 +1186,10 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if !canCtx(r.Context(), PermSystem) {
 		// without System: your own changes only (others' may name pages
 		// you can't see); no restore points
-		me := whoName(r.Context())
+		me := userID(r.Context())
 		mine := list[:0]
 		for _, e := range list {
-			if e.Actor == me && (e.Source == "browser" || e.Source == "undo") {
+			if ownEntry(e, me) {
 				mine = append(mine, e)
 			}
 		}
@@ -1108,6 +1204,21 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"entries": s.historyViews(r.Context(), list), "more": more, "restorePoints": points})
 }
 
+// userID: the request's signed-in user, 0 for none (CasaDash itself, or an
+// approved MCP request).
+func userID(ctx context.Context) int64 {
+	if id, ok := userFrom(ctx); ok {
+		return id.ID
+	}
+	return 0
+}
+
+// ownEntry: a change the user made in the browser (or undid there). It goes
+// by the user's id, never the name: names can be reused or renamed.
+func ownEntry(e store.HistoryEntry, uid int64) bool {
+	return uid != 0 && e.UserID == uid && (e.Source == "browser" || e.Source == "undo")
+}
+
 func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
@@ -1120,8 +1231,7 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	_ = readJSON(r, &body)
 	if !canCtx(r.Context(), PermSystem) {
 		// without System: your own changes, one at a time
-		me := whoName(r.Context())
-		if he, err := s.store.HistoryEntry(r.Context(), id); err != nil || he.Actor != me || (he.Source != "browser" && he.Source != "undo") {
+		if he, err := s.store.HistoryEntry(r.Context(), id); err != nil || !ownEntry(he, userID(r.Context())) {
 			httpErr(w, http.StatusForbidden, "you can undo your own changes; ask an admin to undo others")
 			return
 		} else if body.WithLater {

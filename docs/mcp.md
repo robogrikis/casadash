@@ -65,10 +65,10 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 
 | Tool | What it returns |
 |---|---|
-| `list_apps` | Your pages, their groups and apps: name, link, description, whether the app is private and has a health check. Optional: one `page`. |
+| `list_apps` | Your pages, their groups and apps: name, link, description, whether the app is private and has a health check; for users' own pages, whose they are, and who each page is shared with. Optional: one `page`. |
 | `app_status` | Health-check results: up or down, HTTP status, response time, the error, when it was checked. Optional: `app` (part of a name, or an id). |
 | `docker_containers` | Containers on your Docker hosts: name, image, state, status, compose stack, ports. Optional: one `host`. |
-| `list_widgets` | Your plugin widgets: id, plugin, title, whether shown or private, and where they are placed. |
+| `list_widgets` | Your plugin widgets: id, plugin, title, whether shown or private, whose they are (users' own widgets), how untitled notes start, and where they are placed. |
 | `widget_data` | What one widget currently shows (by its id or title). |
 | `detected_apps` | Apps CasaDash found (Docker ports with image and compose stack, plugin suggestions, network scan results) that aren't on your dashboard yet. |
 | `host_stats` | CPU, memory, disk and uptime of the CasaDash machine (only if the host widget is on). |

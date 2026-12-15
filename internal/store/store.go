@@ -178,6 +178,8 @@ func migrate(db *sql.DB) error {
 		{"users", "display_name", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "avatar", "TEXT NOT NULL DEFAULT ''"},
 		{"api_tokens", "user_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"history", "user_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"users", "sso", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, c.table, c.col).Scan(&n); err != nil {
@@ -186,6 +188,15 @@ func migrate(db *sql.DB) error {
 		if n == 0 {
 			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.col + ` ` + c.decl); err != nil {
 				return fmt.Errorf("add column %s.%s: %w", c.table, c.col, err)
+			}
+			// 0.19.0 kept only the user's name on browser changes: tie them
+			// to today's user of that name, once. Older entries ("you")
+			// stay with no user: only admins see and undo them.
+			if c.table == "history" {
+				if _, err := db.Exec(`UPDATE history SET user_id=COALESCE((SELECT id FROM users WHERE users.name=history.actor), 0)
+					WHERE source IN ('browser', 'undo') AND actor != 'you'`); err != nil {
+					return fmt.Errorf("history users: %w", err)
+				}
 			}
 		}
 	}

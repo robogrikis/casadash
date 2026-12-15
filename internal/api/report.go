@@ -25,12 +25,13 @@ type reportLimiter struct {
 	sent map[int64][]time.Time
 }
 
-var reports = reportLimiter{sent: map[int64][]time.Time{}}
-
 // allow: under the hourly limit for this user (and counts this one).
 func (l *reportLimiter) allow(user int64, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.sent == nil {
+		l.sent = map[int64][]time.Time{}
+	}
 	keep := l.sent[user][:0]
 	for _, t := range l.sent[user] {
 		if now.Sub(t) < time.Hour {
@@ -64,7 +65,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "keep it under 1000 characters")
 		return
 	}
-	if !reports.allow(me.ID, time.Now()) {
+	if !s.reports.allow(me.ID, time.Now()) {
 		httpErr(w, http.StatusTooManyRequests, "that's enough reports for this hour; try again later")
 		return
 	}

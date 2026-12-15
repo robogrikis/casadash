@@ -273,7 +273,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(body.Current)) != nil {
-		httpErr(w, http.StatusUnauthorized, "current password is wrong")
+		httpErr(w, http.StatusForbidden, "current password is wrong")
 		return
 	}
 	if u.Hash, err = hashPassword(body.New); err == nil {

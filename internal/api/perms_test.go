@@ -6,7 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/robogrikis/casadash/internal/store"
 )
 
 // mcpAs calls a tool at /mcp with a bearer token; it returns the HTTP code
@@ -148,8 +149,13 @@ func TestRoleEscalation(t *testing.T) {
 		t.Error("the owner deleted themself")
 	}
 	// handing it on: needs the owner's password, then they are an admin
-	if code, _, _ := owner.do("POST", "/api/users/2/owner", map[string]any{"password": "wrong"}, true); code != 401 {
+	// 403, not 401: a wrong password here doesn't sign anyone out (the
+	// browser treats 401 as "logged out" and opens the Log in box)
+	if code, _, _ := owner.do("POST", "/api/users/2/owner", map[string]any{"password": "wrong"}, true); code != 403 {
 		t.Errorf("transfer with a wrong password: %d", code)
+	}
+	if code, _, _ := owner.do("POST", "/api/auth/password", map[string]any{"current": "wrong", "new": "new-password-test-1"}, true); code != 403 {
+		t.Errorf("password change with a wrong current password: %d", code)
 	}
 	if code, out, _ := owner.do("POST", "/api/users/2/owner", map[string]any{"password": "owner-password-test"}, true); code != 200 {
 		t.Fatalf("transfer: %d %v", code, out)
@@ -373,7 +379,6 @@ func TestMCPTokenLimits(t *testing.T) {
 
 // Bug reports: short, a few an hour, redacted, into the admin's bell.
 func TestReport(t *testing.T) {
-	reports = reportLimiter{sent: map[int64][]time.Time{}}
 	s := testServer(t)
 	owner := setupOwner(t, s)
 	pw := "member-password-test"
@@ -466,5 +471,320 @@ func TestBackupUsers(t *testing.T) {
 	c := newClient(t, s2)
 	if code, _, _ := c.do("POST", "/api/auth/login", map[string]string{"name": "kid", "password": pw}, true); code != 401 {
 		t.Errorf("restored user logs in with the old password: %d", code)
+	}
+}
+
+// Private widgets and apps: editors and the dashboard's admins see them,
+// plain users and visitors don't; a user sees private things on their own page.
+func TestPrivateForEditors(t *testing.T) {
+	s := testServer(t)
+	owner := setupOwner(t, s)
+	pw := "member-password-test"
+	addUser(t, owner, "mgr", "manager", pw)
+	addUser(t, owner, "kid", "user", pw)
+	mgr, kid, visitor := login(t, s, "mgr", pw), login(t, s, "kid", pw), newClient(t, s)
+
+	code, wd, _ := owner.do("POST", "/api/plugins/widgets", map[string]any{"plugin": "notes", "private": true,
+		"settings": map[string]any{"text": "wifi password: example-test"}}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("private notes: %d %v", code, wd)
+	}
+	wid := idOf(t, wd)
+	home := int64(owner.state()["pages"].([]any)[0].(map[string]any)["id"].(float64))
+	code, g, _ := owner.do("POST", "/api/groups", map[string]any{"name": "Infra", "pageId": home}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("group: %d %v", code, g)
+	}
+	gid := mustInt(idOf(t, g))
+	if code, out, _ := owner.do("POST", "/api/tiles", map[string]any{"groupId": gid, "name": "Secret router", "url": "http://192.168.1.1", "private": true}, true); code != 201 {
+		t.Fatalf("private tile: %d %v", code, out)
+	}
+	if code, out, _ := owner.do("POST", "/api/tiles", map[string]any{"groupId": gid, "name": "Open app", "url": "http://192.168.1.2"}, true); code != 201 {
+		t.Fatalf("tile: %d %v", code, out)
+	}
+	if code, out, _ := owner.do("PUT", fmt.Sprintf("/api/pages/%d", home), map[string]any{"shared": []string{"all"}}, true); code != 200 {
+		t.Fatalf("share home: %d %v", code, out)
+	}
+	seen := func(c *client) (widget, tile, open bool) {
+		st := c.state()
+		raw, _ := json.Marshal(st)
+		widget = strings.Contains(string(raw), wid)
+		tile = strings.Contains(string(raw), "Secret router")
+		open = strings.Contains(string(raw), "Open app")
+		return
+	}
+	for name, c := range map[string]*client{"user": kid, "visitor": visitor} {
+		w, tl, open := seen(c)
+		if w || tl {
+			t.Errorf("%s sees private things: widget %v, tile %v", name, w, tl)
+		}
+		if name == "user" && !open {
+			t.Error("user misses the ordinary app on a shared page")
+		}
+		if code, out, _ := c.do("GET", "/api/widgets/plugin/"+wid, nil, false); code == 200 || strings.Contains(fmt.Sprint(out), "example-test") {
+			t.Errorf("%s reads the private widget: %d", name, code)
+		}
+	}
+	for name, c := range map[string]*client{"manager": mgr, "owner": owner} {
+		if w, tl, _ := seen(c); !w || !tl {
+			t.Errorf("%s misses private things: widget %v, tile %v", name, w, tl)
+		}
+	}
+	// a user's private app on their own page: theirs to see
+	code, p, _ := kid.do("POST", "/api/pages", map[string]any{"name": "Kid's"}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("own page: %d %v", code, p)
+	}
+	code, g, _ = kid.do("POST", "/api/groups", map[string]any{"name": "Games", "pageId": mustInt(idOf(t, p))}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("own group: %d %v", code, g)
+	}
+	if code, out, _ := kid.do("POST", "/api/tiles", map[string]any{"groupId": mustInt(idOf(t, g)), "name": "Kid secret", "url": "http://192.168.1.3", "private": true}, true); code != 201 {
+		t.Fatalf("own private tile: %d %v", code, out)
+	}
+	raw, _ := json.Marshal(kid.state())
+	if !strings.Contains(string(raw), "Kid secret") {
+		t.Error("user misses their own private app")
+	}
+}
+
+// Reordering widgets: each once, and only your own move.
+func TestWidgetOrderRights(t *testing.T) {
+	s := testServer(t)
+	owner := setupOwner(t, s)
+	pw := "member-password-test"
+	addUser(t, owner, "kid", "user", pw)
+	kid := login(t, s, "kid", pw)
+	mk := func(c *client, text string) string {
+		code, wd, _ := c.do("POST", "/api/plugins/widgets", map[string]any{"plugin": "notes", "settings": map[string]any{"text": text}}, true)
+		if code != 201 && code != 200 {
+			t.Fatalf("widget: %d %v", code, wd)
+		}
+		return idOf(t, wd)
+	}
+	a, b := mk(owner, "shared a"), mk(owner, "shared b")
+	mine1, mine2 := mk(kid, "kid 1"), mk(kid, "kid 2")
+	order := func() []string {
+		var out []string
+		for _, wd := range s.loadPlugins(t.Context()).Widgets {
+			out = append(out, wd.ID)
+		}
+		return out
+	}
+	before := order()
+	if code, _, _ := kid.do("PUT", "/api/plugins/widgets/order", []string{a, a, mine1}, true); code != 400 {
+		t.Errorf("repeated widget: %d", code)
+	}
+	if code, _, _ := kid.do("PUT", "/api/plugins/widgets/order", []string{"nope"}, true); code != 400 {
+		t.Errorf("unknown widget: %d", code)
+	}
+	if fmt.Sprint(order()) != fmt.Sprint(before) {
+		t.Fatalf("refused order changed something: %v", order())
+	}
+	// the shared ones are listed last, but only kid's own swap
+	if code, out, _ := kid.do("PUT", "/api/plugins/widgets/order", []string{mine2, mine1, b, a}, true); code != 200 {
+		t.Fatalf("own order: %d %v", code, out)
+	}
+	want := []string{}
+	for _, id := range before {
+		switch id {
+		case mine1:
+			want = append(want, mine2)
+		case mine2:
+			want = append(want, mine1)
+		default:
+			want = append(want, id)
+		}
+	}
+	if fmt.Sprint(order()) != fmt.Sprint(want) {
+		t.Errorf("order %v, want %v", order(), want)
+	}
+}
+
+// History belongs to a user by id: a user named "you", or one who reuses a
+// removed user's name, gets nobody else's changes.
+func TestHistoryByUserID(t *testing.T) {
+	s := testServer(t)
+	owner := setupOwner(t, s)
+	pw := "member-password-test"
+	// a change from before 0.19 ("you", no user id)
+	old, err := s.store.AddHistory(t.Context(), store.HistoryEntry{Actor: "you", Source: "browser", Summary: "old change",
+		Changes: json.RawMessage("[]"), Undoable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addUser(t, owner, "you", "user", pw)
+	amyID := addUser(t, owner, "amy", "user", pw)
+	you, amy := login(t, s, "you", pw), login(t, s, "amy", pw)
+	code, p, _ := amy.do("POST", "/api/pages", map[string]any{"name": "Amy's"}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("own page: %d %v", code, p)
+	}
+	entries := func(c *client) []any {
+		_, out, _ := c.do("GET", "/api/history", nil, false)
+		es, _ := out["entries"].([]any)
+		return es
+	}
+	if es := entries(amy); len(es) != 1 {
+		t.Fatalf("amy's own history: %v", es)
+	}
+	amyEntry := int64(entries(amy)[0].(map[string]any)["id"].(float64))
+	if es := entries(you); len(es) != 0 {
+		t.Errorf("a user named you sees others' history: %v", es)
+	}
+	if code, _, _ := you.do("POST", fmt.Sprintf("/api/history/%d/undo", old.ID), map[string]any{}, true); code != 403 {
+		t.Errorf("a user named you undoes the owner's old change: %d", code)
+	}
+	// amy goes; a new amy gets none of her history
+	if code, _, _ := owner.do("DELETE", fmt.Sprintf("/api/users/%d", amyID), nil, true); code != 200 && code != 204 {
+		t.Fatalf("delete amy: %d", code)
+	}
+	addUser(t, owner, "amy", "user", pw)
+	amy2 := login(t, s, "amy", pw)
+	if es := entries(amy2); len(es) != 0 {
+		t.Errorf("new user with a reused name sees the old one's history: %v", es)
+	}
+	if code, _, _ := amy2.do("POST", fmt.Sprintf("/api/history/%d/undo", amyEntry), map[string]any{}, true); code != 403 {
+		t.Errorf("new user with a reused name undoes the old one's change: %d", code)
+	}
+}
+
+// Admins don't manage each other: people and groups with System are the
+// owner's alone.
+func TestAdminsLeaveAdminsAlone(t *testing.T) {
+	s := testServer(t)
+	owner := setupOwner(t, s)
+	pw := "member-password-test"
+	addUser(t, owner, "boss", "admin", pw)
+	other := addUser(t, owner, "boss2", "admin", pw)
+	kid := addUser(t, owner, "kid", "user", pw)
+	boss := login(t, s, "boss", pw)
+	code, g, _ := owner.do("POST", "/api/usergroups", map[string]any{"name": "Sysops", "perms": []string{"own_pages", "system"}}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("owner makes a System group: %d %v", code, g)
+	}
+	sysops := idOf(t, g)
+	ops := addUser(t, owner, "ops", sysops, pw)
+
+	for _, uid := range []int64{other, ops} {
+		path := fmt.Sprintf("/api/users/%d", uid)
+		if code, _, _ := boss.do("PUT", path, map[string]any{"password": "taken-over-password"}, true); code != 403 {
+			t.Errorf("admin resets a System user's password: %d", code)
+		}
+		if code, _, _ := boss.do("PUT", path, map[string]any{"group": "user"}, true); code != 403 {
+			t.Errorf("admin moves a System user: %d", code)
+		}
+		if code, _, _ := boss.do("DELETE", path, nil, true); code != 403 {
+			t.Errorf("admin deletes a System user: %d", code)
+		}
+	}
+	if code, _, _ := boss.do("POST", "/api/users", map[string]any{"name": "newadmin", "group": "admin", "password": pw}, true); code != 403 && code != 400 {
+		t.Errorf("admin makes an admin: %d", code)
+	}
+	if code, _, _ := boss.do("PUT", fmt.Sprintf("/api/users/%d", kid), map[string]any{"group": sysops}, true); code != 403 && code != 400 {
+		t.Errorf("admin promotes a user into a System group: %d", code)
+	}
+	if code, _, _ := boss.do("POST", "/api/usergroups", map[string]any{"name": "Mine", "perms": []string{"system"}}, true); code != 403 {
+		t.Errorf("admin makes a System group: %d", code)
+	}
+	if code, _, _ := boss.do("PUT", "/api/usergroups/"+sysops, map[string]any{"name": "Sysops", "perms": []string{"own_pages"}}, true); code != 403 {
+		t.Errorf("admin changes a System group: %d", code)
+	}
+	if code, _, _ := boss.do("DELETE", "/api/usergroups/"+sysops, nil, true); code != 403 {
+		t.Errorf("admin removes a System group: %d", code)
+	}
+	// admins still look after everyone else
+	if code, out, _ := boss.do("PUT", fmt.Sprintf("/api/users/%d", kid), map[string]any{"group": "manager"}, true); code != 200 {
+		t.Errorf("admin moves a user: %d %v", code, out)
+	}
+	if code, out, _ := boss.do("POST", "/api/users", map[string]any{"name": "newkid", "group": "user", "password": pw}, true); code != 201 {
+		t.Errorf("admin adds a user: %d %v", code, out)
+	}
+	// and the owner manages admins
+	if code, out, _ := owner.do("PUT", fmt.Sprintf("/api/users/%d", other), map[string]any{"group": "manager"}, true); code != 200 {
+		t.Errorf("owner moves an admin: %d %v", code, out)
+	}
+}
+
+// Pictures in use by a profile or a Links widget count as in use.
+func TestUploadUsesAvatarsAndLinks(t *testing.T) {
+	s := testServer(t)
+	owner := setupOwner(t, s)
+	ctx := t.Context()
+	u, err := s.store.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Avatar = "/uploads/me.png"
+	if err := s.store.UpdateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := owner.do("POST", "/api/plugins/widgets", map[string]any{"plugin": "links", "title": "Bookmarks",
+		"settings": map[string]any{"links": []any{map[string]any{"name": "NAS", "url": "http://192.168.1.4", "icon": "/uploads/nas.png"}}}}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("links widget: %d %v", code, out)
+	}
+	uses := s.uploadUses(ctx)
+	if len(uses["me.png"]) != 1 || !strings.Contains(uses["me.png"][0], u.Name) {
+		t.Errorf("avatar: %v", uses["me.png"])
+	}
+	if len(uses["nas.png"]) != 1 || !strings.Contains(uses["nas.png"][0], "Bookmarks") {
+		t.Errorf("links icon: %v", uses["nas.png"])
+	}
+}
+
+// A user's undo puts back only what they may change: shared pages that
+// their change shifted stay as they are now.
+func TestUndoOnlyOwnParts(t *testing.T) {
+	s := testServer(t)
+	owner := setupOwner(t, s)
+	pw := "member-password-test"
+	amyID := addUser(t, owner, "amy", "user", pw)
+	amy := login(t, s, "amy", pw)
+	ctx := t.Context()
+	code, p, _ := amy.do("POST", "/api/pages", map[string]any{"name": "Amy's"}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("own page: %d %v", code, p)
+	}
+	pages, _ := s.store.Pages(ctx)
+	var home, mine store.Page
+	for _, pg := range pages {
+		if pg.Owner == 0 && home.ID == 0 {
+			home = pg
+		}
+		if pg.Owner == amyID {
+			mine = pg
+		}
+	}
+	// an entry of amy's that also touched the shared Home page
+	homeBefore, mineBefore := home, mine
+	homeBefore.Name, mineBefore.Name = "Old home", "Old Amy's"
+	ch := []change{
+		{Key: fmt.Sprintf("page:%d", home.ID), Before: mustRaw(homeBefore), After: mustRaw(home)},
+		{Key: fmt.Sprintf("page:%d", mine.ID), Before: mustRaw(mineBefore), After: mustRaw(mine)},
+		{Key: "appearance", Before: json.RawMessage(`{"accent":"#000000"}`), After: json.RawMessage(`{"accent":"#4f8cff"}`)},
+	}
+	e, err := s.store.AddHistory(ctx, store.HistoryEntry{Actor: "amy", UserID: amyID, Source: "browser", Summary: "test",
+		Changes: mustRaw(ch), Undoable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := amy.do("POST", fmt.Sprintf("/api/history/%d/undo", e.ID), map[string]any{}, true); code != 200 {
+		t.Fatalf("undo: %d %v", code, out)
+	}
+	if pg, _ := s.page(ctx, home.ID); pg.Name != home.Name {
+		t.Errorf("a user's undo changed the shared page: %q", pg.Name)
+	}
+	if pg, _ := s.page(ctx, mine.ID); pg.Name != "Old Amy's" {
+		t.Errorf("own page not undone: %q", pg.Name)
+	}
+	if s.loadSettings(ctx).Appearance.Accent == "#000000" {
+		t.Error("a user's undo changed the appearance")
+	}
+	// only shared things in it: refused
+	e2, _ := s.store.AddHistory(ctx, store.HistoryEntry{Actor: "amy", UserID: amyID, Source: "browser", Summary: "test 2",
+		Changes: mustRaw(ch[:1]), Undoable: true})
+	if code, _, _ := amy.do("POST", fmt.Sprintf("/api/history/%d/undo", e2.ID), map[string]any{}, true); code == 200 {
+		t.Error("undo of shared things only")
 	}
 }

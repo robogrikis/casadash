@@ -286,20 +286,42 @@ func (s *Server) oidcFinish(r *http.Request) (store.User, error) {
 	if err != nil {
 		return store.User{}, errSSO{"user", fmt.Sprintf("the provider gave no usable %s", o.Claim)}
 	}
-	if u, err := s.store.UserByName(ctx, n); err == nil {
+	sub, _ := claims["sub"].(string)
+	if sub == "" {
+		return store.User{}, errSSO{"token", "the provider gave no subject (sub)"}
+	}
+	link := o.Issuer + " " + sub
+	// someone who signed in before: by the provider's own id for them
+	if u, err := s.store.UserBySSO(ctx, link); err == nil {
+		if s.strongUser(ctx, u) && !o.Admins {
+			return store.User{}, errSSO{"admin", fmt.Sprintf("%q signs in with a password", u.Name)}
+		}
 		return u, nil
+	}
+	// first time: a CasaDash user of that name, not yet tied to another account
+	if u, err := s.store.UserByName(ctx, n); err == nil {
+		if s.strongUser(ctx, u) && !o.Admins {
+			return store.User{}, errSSO{"admin", fmt.Sprintf("%q signs in with a password", u.Name)}
+		}
+		if prev, err := s.store.UserSSO(ctx, u.ID); err != nil || prev != "" {
+			return store.User{}, errSSO{"user", fmt.Sprintf("%q is tied to another account at the provider", u.Name)}
+		}
+		return u, s.store.SetUserSSO(ctx, u.ID, link)
 	}
 	if o.AutoCreate == "" {
 		return store.User{}, errSSO{"user", fmt.Sprintf("%q is not a CasaDash user", n)}
 	}
-	if checkAutoCreate(o.AutoCreate) != nil || !s.groupExists(ctx, o.AutoCreate) {
+	if s.checkAutoCreateGroup(ctx, o.AutoCreate) != nil {
 		return store.User{}, errSSO{"user", "new people can't be added to that group"}
 	}
 	u, err := s.store.CreateUser(ctx, store.User{Name: n, Group: o.AutoCreate})
 	if errors.Is(err, store.ErrNameTaken) {
-		u, err = s.store.UserByName(ctx, n)
+		return store.User{}, errSSO{"user", "try again"}
 	}
-	return u, err
+	if err != nil {
+		return u, err
+	}
+	return u, s.store.SetUserSSO(ctx, u.ID, link)
 }
 
 // exchange trades the code for the ID token at the token endpoint.

@@ -63,6 +63,27 @@ func (s *Server) uploadUses(ctx context.Context) map[string][]string {
 			add(t.Icon, "App: "+name)
 		}
 	}
+	if users, err := s.store.Users(ctx); err == nil {
+		for _, u := range users {
+			add(u.Avatar, "Picture of "+u.Name)
+		}
+	}
+	for _, wd := range s.loadPlugins(ctx).Widgets {
+		if wd.Plugin != linksID {
+			continue
+		}
+		name := wd.Title
+		if name == "" {
+			name = "Links"
+		}
+		links, _ := wd.Settings["links"].([]any)
+		for _, l := range links {
+			if m, ok := l.(map[string]any); ok {
+				icon, _ := m["icon"].(string)
+				add(icon, "Links widget: "+name)
+			}
+		}
+	}
 	return uses
 }
 

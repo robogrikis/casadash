@@ -93,7 +93,7 @@
     return [...m.entries()]
   }
 
-  // Docker's suggestions and those of plugins (e.g. the PS5 plugin's web UIs)
+  // Docker's suggestions and those of plugins (web pages a plugin found on a device)
   let sugs = $derived<Sug[]>(
     suggestions.map((s) => ({
       id: `${s.source}|${s.widget ?? s.from}|${s.key ?? s.container}|${s.url}`,
@@ -138,7 +138,7 @@
   {:else}
     <SuggestionList items={sugs} title="Not on your dashboard yet" />
     <p class="muted small hint">
-      {#if sugs.length}Press + to add an app (you can rename it first), × to stop suggesting it.{:else}Nothing new to add: apps found in Docker, by plugins (like PS5) and by a network scan show here.{/if}
+      {#if sugs.length}Press + to add an app (you can rename it first), × to stop suggesting it.{:else}Nothing new to add: apps found in Docker, by plugins (for example a device-finder plugin) and by a network scan show here.{/if}
       {#if dismissed}<button class="link" onclick={restore}>Show {dismissed} dismissed again</button>{/if}
     </p>
     <div class="scan">

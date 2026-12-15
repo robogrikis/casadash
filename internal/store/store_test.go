@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -224,5 +226,41 @@ func TestPages(t *testing.T) {
 	}
 	if pages, _ = s.Pages(ctx); len(pages) != 1 || !pages[0].Public {
 		t.Fatalf("old restore: %+v", pages)
+	}
+}
+
+func TestUnshareOnDelete(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	u, err := s.CreateUser(ctx, User{Name: "kid", Group: GroupUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.SaveCustomGroup(ctx, CustomGroup{Name: "Family", Perms: []string{"own_pages"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.CreatePage(ctx, Page{Name: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Shared = []string{fmt.Sprintf("u:%d", u.ID), "g:" + g.ID, "u:99", "all"}
+	if err := s.UpdatePage(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteCustomGroup(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	pages, _ := s.Pages(ctx)
+	for _, pg := range pages {
+		if pg.ID == p.ID && strings.Join(pg.Shared, " ") != "u:99 all" {
+			t.Errorf("shared after deletes: %q", pg.Shared)
+		}
 	}
 }

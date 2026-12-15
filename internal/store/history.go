@@ -39,6 +39,7 @@ type HistoryEntry struct {
 	ID       int64           `json:"id"`
 	At       time.Time       `json:"at"`
 	Actor    string          `json:"actor"`  // the user's name ("you" before 0.19: the owner), or an API token's name
+	UserID   int64           `json:"-"`      // the signed-in user who made it (0: older entries, CasaDash itself or a token)
 	Source   string          `json:"source"` // browser, mcp, undo, restore
 	Batch    string          `json:"-"`
 	Summary  string          `json:"summary"`
@@ -56,13 +57,13 @@ type RestorePoint struct {
 	Snapshot json.RawMessage `json:"-"`
 }
 
-const historyCols = `id, at, actor, source, batch, summary, changes, undoable, undone_by, undoes`
+const historyCols = `id, at, actor, user_id, source, batch, summary, changes, undoable, undone_by, undoes`
 
 func scanEntry(sc interface{ Scan(...any) error }) (HistoryEntry, error) {
 	var e HistoryEntry
 	var at int64
 	var ch string
-	err := sc.Scan(&e.ID, &at, &e.Actor, &e.Source, &e.Batch, &e.Summary, &ch, &e.Undoable, &e.UndoneBy, &e.Undoes)
+	err := sc.Scan(&e.ID, &at, &e.Actor, &e.UserID, &e.Source, &e.Batch, &e.Summary, &ch, &e.Undoable, &e.UndoneBy, &e.Undoes)
 	e.At, e.Changes = time.Unix(at, 0).UTC(), json.RawMessage(ch)
 	return e, err
 }
@@ -71,8 +72,8 @@ func (s *Store) AddHistory(ctx context.Context, e HistoryEntry) (HistoryEntry, e
 	if e.At.IsZero() {
 		e.At = time.Now().UTC()
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO history(at, actor, source, batch, summary, changes, undoable, undoes) VALUES(?,?,?,?,?,?,?,?)`,
-		e.At.Unix(), e.Actor, e.Source, e.Batch, e.Summary, string(e.Changes), e.Undoable, e.Undoes)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO history(at, actor, user_id, source, batch, summary, changes, undoable, undoes) VALUES(?,?,?,?,?,?,?,?,?)`,
+		e.At.Unix(), e.Actor, e.UserID, e.Source, e.Batch, e.Summary, string(e.Changes), e.Undoable, e.Undoes)
 	if err != nil {
 		return e, err
 	}

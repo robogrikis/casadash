@@ -252,7 +252,7 @@
   <h4>{edit.id ? 'Edit' : 'New'} {m.name} widget</h4>
   <label class="field"><span>Title (optional)</span><input type="text" maxlength="60" bind:value={edit.title} placeholder="Defaults to what the plugin provides" /></label>
   <label class="check" title="When off, only you (logged in) see this widget">
-    <input type="checkbox" bind:checked={edit.visible} /> Visible without login <span class="muted small">(on pages that are visible without login)</span>
+    <input type="checkbox" bind:checked={edit.visible} /> Visible to everyone who sees the page <span class="muted small">(off: only people who edit the dashboard, and the widget’s own user)</span>
   </label>
   {#each m.settings ?? [] as f (f.key)}
     {#if f.type === 'bool'}
@@ -331,10 +331,14 @@
     </div>
   {/if}
 {:else}
-  <p class="muted small">
-    Plugins add widgets, as many as you like each.
-    <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
-  </p>
+  {#if store.can('plugins')}
+    <p class="muted small">
+      Plugins add widgets, as many as you like each.
+      <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
+    </p>
+  {:else}
+    <p class="muted small">Your own widgets: Links, Notes and Embed. Add them here, then place them on your pages in edit mode.</p>
+  {/if}
 
   <h4>Part of CasaDash</h4>
   <div class="card">
@@ -358,7 +362,7 @@
               {#if m.id === 'links'}<span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span>{/if}
               {#if m.id === 'embed'}<span class="muted small">· {w.settings.url}</span>{/if}</span
             >
-            {#if w.private}<span class="muted" title="Only you (logged in) see this widget"><Icon name="lock" /></span>{/if}
+            {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
             <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
             <button class="icon-btn" title="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>
@@ -400,7 +404,7 @@
           <div class="wrow">
             <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
             <span class="wt">{w.title || (w.settings.url as string) || (w.settings.repo as string) || m.name}</span>
-            {#if w.private}<span class="muted" title="Only you (logged in) see this widget"><Icon name="lock" /></span>{/if}
+            {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
             <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
             <button class="icon-btn" title="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>

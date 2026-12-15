@@ -80,7 +80,7 @@ func TestListActionSuggest(t *testing.T) {
 	}
 
 	sg := Suggest(cs, "192.168.1.50")
-	if len(sg) != 4 {
+	if len(sg) != 3 { // qbit's torrent port 6881 isn't a web page
 		t.Fatalf("suggestions: %+v", sg)
 	}
 	got := map[string]Suggestion{}
@@ -90,11 +90,8 @@ func TestListActionSuggest(t *testing.T) {
 	if s := got["Jellyfin"]; s.URL != "http://192.168.1.50:8096" || s.Icon != "jellyfin" {
 		t.Errorf("jellyfin suggestion: %+v", s)
 	}
-	if s := got["Qbit"]; s.URL != "http://192.168.1.50:6881" || s.Port != 6881 {
-		t.Errorf("first port: %+v", s)
-	}
-	if s := got["Qbit :8081"]; s.URL != "http://192.168.1.50:8081" {
-		t.Errorf("second port: %+v", got)
+	if s := got["Qbit"]; s.URL != "http://192.168.1.50:8081" || s.Port != 8081 {
+		t.Errorf("web port: %+v", got)
 	}
 	if s := got["Radarr"]; s.URL != "https://radarr.lan" || s.Group != "Media" || s.Icon != "radarr" {
 		t.Errorf("label suggestion: %+v", s)
@@ -119,4 +116,16 @@ func mustNew(t *testing.T, ep, tok string) *Client {
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestSuggestSkipsNonWeb(t *testing.T) {
+	cs := []Container{
+		{Name: "samba", Image: "dperson/samba", State: "running", Ports: []Port{{Private: 445, Public: 445, Type: "tcp"}}},
+		{Name: "vpn", Image: "qmcgaw/gluetun", State: "running", Ports: []Port{{Private: 6881, Public: 6881, Type: "tcp"}, {Private: 8000, Public: 8000, Type: "tcp"}}},
+		{Name: "agent", Image: "ghcr.io/robogrikis/casadash:latest", State: "running", Ports: []Port{{Private: 9380, Public: 9380, Type: "tcp"}}},
+	}
+	got := Suggest(cs, "192.168.1.50")
+	if len(got) != 1 || got[0].URL != "http://192.168.1.50:8000" {
+		t.Errorf("suggestions: %+v", got)
+	}
 }

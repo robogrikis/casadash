@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -122,6 +123,37 @@ func (s *Store) UpdateUser(ctx context.Context, u User) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE users SET name=?, role=?, hash=?, display_name=?, avatar=? WHERE id=?`, u.Name, u.Group, u.Hash, u.DisplayName, u.Avatar, u.ID))
 }
 
+// UserSSO: the single sign-on account a user is tied to ("" for none): the
+// provider's issuer and subject, so a provider account is matched by who it
+// is, not by a name that could change hands.
+func (s *Store) UserSSO(ctx context.Context, id int64) (string, error) {
+	var sub string
+	err := s.db.QueryRowContext(ctx, `SELECT sso FROM users WHERE id=?`, id).Scan(&sub)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return sub, err
+}
+
+// UserBySSO finds the user tied to a provider account.
+func (s *Store) UserBySSO(ctx context.Context, sub string) (User, error) {
+	if sub == "" {
+		return User{}, ErrNotFound
+	}
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE sso=?`, sub))
+}
+
+// SetUserSSO ties a user to a provider account ("" unties).
+func (s *Store) SetUserSSO(ctx context.Context, id int64, sub string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE users SET sso=? WHERE id=?`, sub, id))
+}
+
+// ClearSSO unties everyone, for a new provider.
+func (s *Store) ClearSSO(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET sso=''`)
+	return err
+}
+
 // DeleteUser removes a user with their API tokens and own pages, and signs
 // them out everywhere.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
@@ -138,6 +170,9 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
 			return err
 		}
+	}
+	if err := unshare(ctx, tx, fmt.Sprintf("u:%d", id)); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -210,7 +245,19 @@ func (s *Store) DeleteCustomGroup(ctx context.Context, id string) error {
 	if n > 0 {
 		return ErrGroupInUse
 	}
-	return affected(s.db.ExecContext(ctx, `DELETE FROM user_groups WHERE id=?`, id))
+	if err := affected(s.db.ExecContext(ctx, `DELETE FROM user_groups WHERE id=?`, id)); err != nil {
+		return err
+	}
+	return unshare(ctx, s.db, "g:"+id)
+}
+
+// unshare takes an entry ("u:<id>", "g:<group>") out of every page's
+// sharing list, for a user or group that is gone.
+func unshare(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, entry string) error {
+	_, err := db.ExecContext(ctx, `UPDATE pages SET shared=TRIM(REPLACE(' ' || shared || ' ', ' ' || ? || ' ', ' ')) WHERE ' ' || shared || ' ' LIKE '% ' || ? || ' %'`, entry, entry)
+	return err
 }
 
 // ---- sessions ----

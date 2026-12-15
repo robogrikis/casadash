@@ -13,6 +13,7 @@ package api
 // plugin secret settings are not in any of the data used here.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -177,7 +178,7 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 			return nil, &rpcError{rpcInvalidParams, "unknown tool " + strconv.Quote(p.Name)}
 		}
 		if who, ok := s.tokenUser(ctx, tok); !ok || !who.can(mcpToolPerm(t.Name)) {
-			return toolResult(map[string]any{"error": "The CasaDash user this token belongs to (" + who.Name + ") isn't allowed to do this. " +
+			return toolResult(map[string]any{"error": "The CasaDash user this token belongs to (" + cmp.Or(who.Name, "a removed user") + ") isn't allowed to do this. " +
 				"An admin can change their group in CasaDash: Settings → Users."}, true), nil
 		}
 		if t.Scope != "" && !tok.Has(t.Scope) {
@@ -261,7 +262,7 @@ func strProp(desc string) map[string]any {
 var mcpTools = []mcpTool{
 	{
 		Name: "list_apps", Title: "List apps",
-		Description: "Lists the dashboard's pages with their groups and apps (name, link, description, whether it is private to the admin and whether it has a health check).",
+		Description: "Lists the dashboard's pages with their groups and apps (name, link, description, whether it is private (hidden from visitors and users who can't edit the dashboard) and whether it has a health check), and each page's owner (for users' own pages) and who it is shared with.",
 		Props:       map[string]any{"page": strProp("Only this page (name or id). Leave out for all pages.")},
 		run:         (*Server).mcpListApps,
 	},
@@ -279,7 +280,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name: "list_widgets", Title: "List widgets",
-		Description: "The plugin widgets on the dashboard: id, plugin, title, type, whether it is shown, private, and where it is placed.",
+		Description: "The plugin widgets on the dashboard: id, plugin, title, type, whether it is shown, private, whose it is (users' own widgets), how untitled notes start, and where it is placed.",
 		run:         (*Server).mcpListWidgets,
 	},
 	{
@@ -392,6 +393,8 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 		ID     int64      `json:"id"`
 		Name   string     `json:"name"`
 		Public bool       `json:"public"`
+		Owner  string     `json:"owner,omitempty"`  // a user's own page: whose
+		Shared []string   `json:"shared,omitempty"` // who else sees it
 		Groups []mcpGroup `json:"groups"`
 	}
 	out := []mcpPage{}
@@ -399,7 +402,7 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 		if want != "" && !strings.EqualFold(p.Name, want) && strconv.FormatInt(p.ID, 10) != want {
 			continue
 		}
-		mp := mcpPage{ID: p.ID, Name: p.Name, Public: p.Public, Groups: []mcpGroup{}}
+		mp := mcpPage{ID: p.ID, Name: p.Name, Public: p.Public, Owner: s.userLabel(ctx, p.Owner), Shared: s.shareLabels(ctx, p.Shared), Groups: []mcpGroup{}}
 		for _, g := range groups {
 			if g.PageID != p.ID {
 				continue
@@ -418,6 +421,35 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 		return nil, fmt.Errorf("no page called %q", want)
 	}
 	return map[string]any{"pages": out}, nil
+}
+
+// userLabel: a user's name for MCP answers ("" for 0, the shared dashboard).
+func (s *Server) userLabel(ctx context.Context, id int64) string {
+	if id == 0 {
+		return ""
+	}
+	u, err := s.store.UserByID(ctx, id)
+	if err != nil {
+		return "a removed user"
+	}
+	return u.Name
+}
+
+// shareLabels: a page's sharing list in words.
+func (s *Server) shareLabels(ctx context.Context, shared []string) []string {
+	out := []string{}
+	for _, e := range shared {
+		switch {
+		case e == "all":
+			out = append(out, "everyone signed in")
+		case strings.HasPrefix(e, "u:"):
+			id, _ := strconv.ParseInt(e[2:], 10, 64)
+			out = append(out, "user "+s.userLabel(ctx, id))
+		case strings.HasPrefix(e, "g:"):
+			out = append(out, "group "+s.groupName(ctx, e[2:]))
+		}
+	}
+	return out
 }
 
 func (s *Server) mcpAppStatus(ctx context.Context, args map[string]any) (map[string]any, error) {
@@ -547,11 +579,17 @@ func (s *Server) mcpListWidgets(ctx context.Context, _ map[string]any) (map[stri
 		Type    string `json:"type,omitempty"`
 		Shown   bool   `json:"shown"`
 		Private bool   `json:"private,omitempty"`
+		Owner   string `json:"owner,omitempty"`   // a user's own widget: whose
+		Preview string `json:"preview,omitempty"` // untitled notes: how they start
 		Placed  string `json:"placed"`
 	}
 	out := []widget{}
 	for _, wd := range ps.Widgets {
-		w := widget{ID: wd.ID, Plugin: wd.Plugin, Title: wd.Title, Shown: wd.Enabled, Private: wd.Private, Placed: "side column"}
+		w := widget{ID: wd.ID, Plugin: wd.Plugin, Title: wd.Title, Shown: wd.Enabled, Private: wd.Private, Owner: s.userLabel(ctx, wd.Owner), Placed: "side column"}
+		if text, _ := wd.Settings["text"].(string); wd.Plugin == "notes" && wd.Title == "" {
+			first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+			w.Preview = clip(first, 40)
+		}
 		if m := s.manifestFor(ps, wd.Plugin); m != nil {
 			w.Plugin = m.Name
 			if m.Widget != nil {

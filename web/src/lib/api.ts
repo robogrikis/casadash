@@ -126,6 +126,8 @@ export interface AppState {
   widgets: WidgetSummary[]
   /** widgets placed in a group (on any page), so not in the side column */
   placed: string[]
+  /** display names of the users whose own pages you see (not yours) */
+  owners?: Record<number, string>
   /** the host stats widget may be shown to this visitor */
   hostVisible: boolean
   authed: boolean
@@ -618,7 +620,7 @@ export interface UserGroup {
 }
 
 export interface SignInSettings {
-  proxy: { enabled: boolean; header: string; trusted: string[]; autoCreate: string; logoutUrl: string }
+  proxy: { enabled: boolean; header: string; trusted: string[]; autoCreate: string; logoutUrl: string; admins: boolean }
   oidc: {
     enabled: boolean
     issuer: string
@@ -628,5 +630,6 @@ export interface SignInSettings {
     claim: 'preferred_username' | 'email'
     autoCreate: string
     publicUrl: string
+    admins: boolean
   }
 }

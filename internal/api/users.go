@@ -233,7 +233,7 @@ func (s *Server) handleOwnerTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	owner, err := s.store.UserByID(r.Context(), me.ID)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(owner.Hash), []byte(b.Password)) != nil {
-		httpErr(w, http.StatusUnauthorized, "your password is wrong")
+		httpErr(w, http.StatusForbidden, "your password is wrong")
 		return
 	}
 	u, err := s.store.UserByID(r.Context(), id)
@@ -298,8 +298,8 @@ func (s *Server) handleGroupSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// a group you couldn't make, you can't change either
-		if !me.isOwner() && !subset(s.groupPerms(r.Context(), id), me.Perms) {
-			httpErr(w, http.StatusForbidden, "that group can do more than you")
+		if !mayShapeGroup(me, s.groupPerms(r.Context(), id)) {
+			httpErr(w, http.StatusForbidden, "that group can do more than you, or has System (only the owner changes those)")
 			return
 		}
 		g.ID = id
@@ -316,8 +316,8 @@ func (s *Server) handleGroupSave(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !me.isOwner() && !subset(perms, me.Perms) {
-		httpErr(w, http.StatusForbidden, "you can only give out permissions you have")
+	if !mayShapeGroup(me, perms) {
+		httpErr(w, http.StatusForbidden, "you can only give out permissions you have, and only the owner gives out System")
 		return
 	}
 	g.Perms = perms
@@ -343,8 +343,8 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "the preset groups stay")
 		return
 	}
-	if !me.isOwner() && !subset(s.groupPerms(r.Context(), id), me.Perms) {
-		httpErr(w, http.StatusForbidden, "that group can do more than you")
+	if !mayShapeGroup(me, s.groupPerms(r.Context(), id)) {
+		httpErr(w, http.StatusForbidden, "that group can do more than you, or has System (only the owner removes those)")
 		return
 	}
 	err := s.store.DeleteCustomGroup(r.Context(), id)

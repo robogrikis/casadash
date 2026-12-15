@@ -23,8 +23,13 @@
   type Tab = 'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'users' | 'history' | 'notify' | 'account' | 'about'
   // the tabs this user may open, by their group's switches
   const allTabs: [Tab, string][] = [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['users', 'Users'], ['history', 'History'], ['notify', 'Notifications'], ['account', 'Account'], ['about', 'About']]
+  // may change the dashboard's default look (and its settings); others
+  // style only their own pages
+  const canDefault = store.can('edit') || store.isAdmin
+  // pages whose look this user may change
+  const lookPages = $derived((store.state?.pages ?? []).filter((p) => store.editsPage(p)))
   const tabOpen: Record<Tab, () => boolean> = {
-    look: () => store.can('edit') || store.isAdmin,
+    look: () => canDefault || store.can('own_pages'),
     media: () => store.can('edit') || store.isAdmin,
     widgets: () => store.isAdmin,
     plugins: () => store.canEdit || store.can('plugins'),
@@ -93,7 +98,7 @@
   onMount(async () => {
     try {
       // viewers change only their own password: no settings to load
-      s = store.can('edit') || store.isAdmin ? await api.get<Settings>('/api/settings') : ($state.snapshot(store.state!.settings) as Settings)
+      s = canDefault ? await api.get<Settings>('/api/settings') : ($state.snapshot(store.state!.settings) as Settings)
     } catch (e) {
       store.toast((e as Error).message, 'err')
       onclose()
@@ -123,6 +128,13 @@
     draft = { ...defaults(), ...effective($state.snapshot(s.appearance) as Appearance, l), weather: l.weather ?? true, search: l.search ?? true, host: l.host ?? true }
     store.showPage = id // show that page behind the drawer
   }
+  // no default to change: the Appearance tab starts on the page you have
+  // open, if it's yours, else your first page
+  $effect(() => {
+    if (tab !== 'look' || canDefault || scope || !s) return
+    const here = lookPages.find((p) => p.id === store.pageId) ?? lookPages[0]
+    if (here) pickScope(here.id)
+  })
   // the page's own settings: what differs from the default
   $effect(() => {
     if (scope && draft && s) looks[scope] = diff(defaults() as unknown as Record<string, unknown>, $state.snapshot(draft) as unknown as Record<string, unknown>)
@@ -157,6 +169,11 @@
       if (JSON.stringify(was) === JSON.stringify(l)) continue
       const ok = await store.run(() => api.put(`/api/pages/${id}`, { name: '', look: l }))
       if (!ok) return void (saving = false)
+    }
+    if (!canDefault) {
+      await store.load()
+      store.toast('Saved')
+      return void (saving = false)
     }
     const r = await store.run(() => api.put<Settings>('/api/settings', s), 'Settings saved')
     if (r) s = r
@@ -390,17 +407,19 @@
   {:else}
     <nav class="tabs">
       {#each tabs as [k, label] (k)}
-        <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
+        <button class:active={tab === k} onclick={(e) => ((tab = k as typeof tab), (e.currentTarget as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>{label}</button>
       {/each}
     </nav>
 
-    {#if tab === 'look'}
+    {#if tab === 'look' && !canDefault && !scope}
+      <p class="muted">You can style your own pages here. Make one with <strong>+ My page</strong> in edit mode first.</p>
+    {:else if tab === 'look'}
       <div class="scope">
         <label class="field">
           <span>Settings for</span>
           <select value={scope} onchange={(e) => pickScope(+(e.target as HTMLSelectElement).value)}>
-            <option value={0}>Every page (the default)</option>
-            {#each store.state?.pages ?? [] as p (p.id)}
+            {#if canDefault}<option value={0}>Every page (the default)</option>{/if}
+            {#each lookPages as p (p.id)}
               <option value={p.id}>Page “{p.name}”{ownCount(p.id) ? ` · ${ownCount(p.id)} own` : ''}</option>
             {/each}
           </select>
@@ -675,7 +694,7 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.public} /> Host stats visible without login</label>
       <p class="muted small">
         Visitors see what's marked <em>Visible without login</em>: pages, apps and widgets, with the addresses they link to. Reachable from the
-        internet? Hide widgets like Pulse or Pi-hole.
+        internet? Hide widgets that show private details, for example server or network stats.
       </p>
     {:else if tab === 'plugins'}
       <PluginsTab bind:s={s!} goto={(t) => (tab = t)} />
@@ -942,6 +961,17 @@
   .tabs button.active {
     background: var(--accent);
     color: #fff;
+  }
+  /* phones: one row that scrolls sideways, not four rows of tabs */
+  @media (max-width: 600px) {
+    .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tabs button {
+      flex: 0 0 auto;
+    }
   }
   h4 {
     margin: 20px 0 10px;

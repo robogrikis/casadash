@@ -12,6 +12,11 @@
   const MASK = '••••••••'
   let users = $state<User[] | null>(null)
   let groups = $state<UserGroup[]>([])
+  // groups people new to CasaDash may join by signing in: none that manage
+  // users, the system or tokens (the server refuses those too)
+  let newcomerGroups = $derived(
+    groups.filter((g) => g.id !== 'owner' && g.id !== 'admin' && !g.perms.some((p) => p === 'users' || p === 'system' || p === 'tokens')),
+  )
   let si = $state<SignInSettings | null>(null)
   let callbackUrl = $state('')
   let yourAddress = $state('')
@@ -251,12 +256,14 @@
     </label>
     <label class="field"
       ><span>Unknown people</span>
-      <select bind:value={si.oidc.autoCreate}><option value="">Refuse</option>{#each groups.filter((g) => g.id !== 'owner' && g.id !== 'admin') as g (g.id)}<option value={g.id}>Add to {g.name}</option>{/each}</select>
+      <select bind:value={si.oidc.autoCreate}><option value="">Refuse</option>{#each newcomerGroups as g (g.id)}<option value={g.id}>Add to {g.name}</option>{/each}</select>
     </label>
   </div>
+  <label class="check"><input type="checkbox" bind:checked={si.oidc.admins} /> The owner and admins may sign in this way too</label>
+  <p class="muted small">Off: people whose group has System use their password. Each CasaDash user is tied to the provider account that first signs in as them; changing the provider’s address unties everyone.</p>
 
   <h4>Login through a reverse proxy</h4>
-  <p class="muted small">If Authelia, Authentik or Nginx Proxy Manager with an auth provider signs people in before they reach CasaDash, it can pass the user name in a header. CasaDash believes that header only on connections that come straight from the addresses below.</p>
+  <p class="muted small">If an authentication proxy such as Authelia or Authentik (on its own, or behind a proxy like Nginx Proxy Manager or Traefik) signs people in before they reach CasaDash, it can pass the user name in a header. CasaDash believes that header only on connections that come straight from the addresses below.</p>
   <label class="check"><input type="checkbox" bind:checked={si.proxy.enabled} /> Turn on proxy login</label>
   <label class="field"
     ><span>Your proxy’s addresses or networks, one per line</span>
@@ -267,11 +274,15 @@
     <label class="field grow"><span>User name header</span><input type="text" bind:value={si.proxy.header} placeholder="Remote-User" /></label>
     <label class="field"
       ><span>Unknown names</span>
-      <select bind:value={si.proxy.autoCreate}><option value="">Refuse</option>{#each groups.filter((g) => g.id !== 'owner' && g.id !== 'admin') as g (g.id)}<option value={g.id}>Add to {g.name}</option>{/each}</select>
+      <select bind:value={si.proxy.autoCreate}><option value="">Refuse</option>{#each newcomerGroups as g (g.id)}<option value={g.id}>Add to {g.name}</option>{/each}</select>
     </label>
   </div>
   <label class="field"><span>Log out address (optional, the proxy’s own logout)</span><input type="url" bind:value={si.proxy.logoutUrl} placeholder="https://auth.example.com/logout" /></label>
-  <p class="muted small">Make sure people can’t reach CasaDash around the proxy, or anyone could send that header. Authelia sends <code>Remote-User</code>; Authentik sends <code>X-authentik-username</code>. Your owner account is called <strong>{users.find((u) => u.group === 'owner')?.name}</strong>: the proxy signs in as the owner only for that name.</p>
+  <label class="check"><input type="checkbox" bind:checked={si.proxy.admins} /> The owner and admins may sign in this way too</label>
+  <p class="muted small">
+    Make sure people can’t reach CasaDash around the proxy, and that the proxy <strong>overwrites or removes this header on every request</strong>, on every address that leads to CasaDash. A proxy host without forward authentication passes a visitor’s own header straight through. Authelia sends <code>Remote-User</code>; Authentik sends <code>X-authentik-username</code>.
+    {#if si.proxy.admins}Your owner account is called <strong>{users.find((u) => u.group === 'owner')?.name}</strong>: whoever the proxy names that way is the owner.{:else}The owner and admins keep using their password.{/if}
+  </p>
   <button class="btn primary" disabled={busy} onclick={saveSignIn}><Icon name="check" /> Save sign-in settings</button>
 {/if}
 

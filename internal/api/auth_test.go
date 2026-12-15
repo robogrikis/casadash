@@ -258,10 +258,30 @@ func TestProxyAuth(t *testing.T) {
 	if code, _, _ := k.do("POST", "/api/groups", map[string]any{"name": "x"}, true); code != 201 {
 		t.Errorf("proxy editor: %d", code)
 	}
-	// auto-create makes viewers
+	// the owner and admins sign in with their password unless the owner allows the proxy for them
+	addUser(t, owner, "boss", "admin", "member-password-test")
+	for _, n := range []string{"admin", "boss"} {
+		if via("192.0.2.10:3333", n).state()["authed"] != false {
+			t.Errorf("proxy signed in %s without the owner allowing it", n)
+		}
+	}
+	owner.do("PUT", "/api/signin", map[string]any{"proxy": map[string]any{"enabled": true, "trusted": []string{"192.0.2.10"}, "admins": true}}, true)
+	if roleOf(via("192.0.2.10:3333", "admin").state()) != "owner" {
+		t.Error("owner through the proxy when allowed")
+	}
+	// auto-create makes users, never members of a group that manages users, the system or tokens
 	owner.do("PUT", "/api/signin", map[string]any{"proxy": map[string]any{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": "user"}}, true)
 	if roleOf(via("192.0.2.10:3333", "guest").state()) != "user" {
 		t.Error("auto-created viewer")
+	}
+	for _, perms := range [][]string{{"own_pages", "users"}, {"system"}, {"system", "tokens"}} {
+		code, g, _ := owner.do("POST", "/api/usergroups", map[string]any{"name": "Strong " + strings.Join(perms, " "), "perms": perms}, true)
+		if code != 201 && code != 200 {
+			t.Fatalf("group %v: %d %v", perms, code, g)
+		}
+		if code, _, _ := owner.do("PUT", "/api/signin", map[string]any{"proxy": map[string]any{"enabled": true, "trusted": []string{"192.0.2.10"}, "autoCreate": idOf(t, g)}}, true); code != 400 {
+			t.Errorf("auto-create into %v: %d", perms, code)
+		}
 	}
 	// off again: nobody through the header
 	owner.do("PUT", "/api/signin", map[string]any{"proxy": map[string]any{"enabled": false, "trusted": []string{"192.0.2.10"}}}, true)
@@ -316,7 +336,7 @@ func newIdP(t *testing.T) *fakeIdP {
 	})
 	p.claims = func(nonce string) map[string]any {
 		return map[string]any{"iss": iss, "aud": "casadash", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
-			"nonce": nonce, "preferred_username": "kid", "email": "kid@example.com", "email_verified": true}
+			"nonce": nonce, "sub": "sub-kid", "preferred_username": "kid", "email": "kid@example.com", "email_verified": true}
 	}
 	return p
 }
@@ -408,10 +428,19 @@ func TestOIDC(t *testing.T) {
 		"expired":                    func(url.Values, *client) { p.claims = withClaim(p.claims, "exp", time.Now().Add(-time.Hour).Unix()) },
 		"wrong nonce":                func(url.Values, *client) { p.claims = withClaim(p.claims, "nonce", "other") },
 		"other azp":                  func(url.Values, *client) { p.claims = withClaim(p.claims, "azp", "other-client") },
-		"unknown user":               func(url.Values, *client) { p.claims = withClaim(p.claims, "preferred_username", "stranger") },
-		"no name":                    func(url.Values, *client) { p.claims = withClaim(p.claims, "preferred_username", "") },
-		"alg none":                   func(url.Values, *client) { p.alg = "none" },
-		"alg HS256":                  func(url.Values, *client) { p.alg = "HS256" },
+		"unknown user": func(url.Values, *client) {
+			p.claims = withClaim(withClaim(p.claims, "preferred_username", "stranger"), "sub", "sub-stranger")
+		},
+		"no subject": func(url.Values, *client) { p.claims = withClaim(p.claims, "sub", "") },
+		// kid is tied to sub-kid now: another provider account with the same name isn't kid
+		"same name, other account": func(url.Values, *client) { p.claims = withClaim(p.claims, "sub", "sub-impostor") },
+		// the owner and admins use their password unless the owner allows SSO for them
+		"owner by name": func(url.Values, *client) {
+			p.claims = withClaim(withClaim(p.claims, "preferred_username", "admin"), "sub", "sub-owner")
+		},
+		"no name":   func(url.Values, *client) { p.claims = withClaim(p.claims, "preferred_username", "") },
+		"alg none":  func(url.Values, *client) { p.alg = "none" },
+		"alg HS256": func(url.Values, *client) { p.alg = "HS256" },
 		"another key": func(url.Values, *client) {
 			k, _ := rsa.GenerateKey(rand.Reader, 2048)
 			p.signer = k
@@ -447,6 +476,8 @@ func TestOIDC(t *testing.T) {
 	cfg["claim"], cfg["clientSecret"] = "email", tokenMask
 	owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true)
 	addUser(t, owner, "kid@example.com", "manager", "")
+	base = withClaim(base, "sub", "sub-kid-mail")
+	p.claims = base
 	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "manager" {
 		t.Error("email sign-in")
 	}
@@ -459,9 +490,45 @@ func TestOIDC(t *testing.T) {
 	// auto-create never makes owners, even for the owner's name
 	cfg["claim"], cfg["autoCreate"] = "preferred_username", "user"
 	owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true)
-	p.claims = withClaim(base, "preferred_username", "newkid")
+	p.claims = withClaim(withClaim(base, "preferred_username", "newkid"), "sub", "sub-newkid")
 	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "user" {
 		t.Error("auto-created user")
+	}
+	// never into a group that manages users, the system or tokens
+	code, g, _ := owner.do("POST", "/api/usergroups", map[string]any{"name": "Owner2", "perms": allPerms}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("custom group: %d %v", code, g)
+	}
+	strong := idOf(t, g)
+	cfg["autoCreate"] = strong
+	if code, _, _ := owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true); code != 400 {
+		t.Errorf("auto-create into a group with every switch: %d", code)
+	}
+	code, g, _ = owner.do("POST", "/api/usergroups", map[string]any{"name": "Family", "perms": []string{"own_pages"}}, true)
+	if code != 201 && code != 200 {
+		t.Fatalf("custom group: %d %v", code, g)
+	}
+	fam := idOf(t, g)
+	cfg["autoCreate"] = fam
+	if code, out, _ := owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true); code != 200 {
+		t.Fatalf("auto-create into Family: %d %v", code, out)
+	}
+	// the group gains admin switches later: sign-in refuses then
+	if code, out, _ := owner.do("PUT", "/api/usergroups/"+fam, map[string]any{"name": "Family", "perms": []string{"own_pages", "users"}}, true); code != 200 {
+		t.Fatalf("widen Family: %d %v", code, out)
+	}
+	p.claims = withClaim(withClaim(base, "preferred_username", "newkid2"), "sub", "sub-newkid2")
+	if c, _ := ssoLogin(t, s, p, nil); c.state()["authed"] != false {
+		t.Error("auto-created into a group that manages users")
+	}
+	// the owner may allow SSO for the owner and admins
+	cfg["autoCreate"], cfg["admins"] = "", true
+	if code, out, _ := owner.do("PUT", "/api/signin", map[string]any{"oidc": cfg}, true); code != 200 {
+		t.Fatalf("allow admins: %d %v", code, out)
+	}
+	p.claims = withClaim(withClaim(base, "preferred_username", "admin"), "sub", "sub-owner")
+	if c, _ := ssoLogin(t, s, p, nil); roleOf(c.state()) != "owner" {
+		t.Error("owner by SSO when allowed")
 	}
 
 	// the secret stays out of backups; off means off; the password always works

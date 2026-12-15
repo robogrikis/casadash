@@ -118,20 +118,37 @@ func canCtx(ctx context.Context, perm string) bool {
 }
 
 // mayManage: me may change or remove user u (never the owner, unless me is
-// the owner changing themself, and never someone stronger).
+// the owner changing themself, and never someone stronger). People whose
+// group has System are the owner's alone to manage: otherwise any admin
+// could take over any other.
 func (s *Server) mayManage(ctx context.Context, me identity, u store.User) bool {
 	if u.Group == store.GroupOwner {
 		return me.isOwner() && me.ID == u.ID
 	}
-	return me.isOwner() || me.can(PermUsers) && subset(s.groupPerms(ctx, u.Group), me.Perms)
+	if me.isOwner() {
+		return true
+	}
+	theirs := s.groupPerms(ctx, u.Group)
+	return me.can(PermUsers) && !slices.Contains(theirs, PermSystem) && subset(theirs, me.Perms)
 }
 
-// mayAssign: me may put someone in group g.
+// mayAssign: me may put someone in group g. Only the owner makes admins
+// (groups with System).
 func (s *Server) mayAssign(ctx context.Context, me identity, g string) bool {
 	if g == store.GroupOwner || !s.groupExists(ctx, g) {
 		return false
 	}
-	return me.isOwner() || me.can(PermUsers) && subset(s.groupPerms(ctx, g), me.Perms)
+	if me.isOwner() {
+		return true
+	}
+	theirs := s.groupPerms(ctx, g)
+	return me.can(PermUsers) && !slices.Contains(theirs, PermSystem) && subset(theirs, me.Perms)
+}
+
+// mayShapeGroup: me may make, change or remove a custom group with these
+// switches: only ones they hold, and System only for the owner.
+func mayShapeGroup(me identity, perms []string) bool {
+	return me.isOwner() || !slices.Contains(perms, PermSystem) && subset(perms, me.Perms)
 }
 
 // groupName for messages.

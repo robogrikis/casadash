@@ -121,7 +121,7 @@
             <ul class="small">
               <li>CasaDash stops for about a minute while the new version is downloaded, checked and started.</li>
               <li>The database is backed up and the old version kept. If the new one doesn't start, the old one is put back by itself.</li>
-              <li><strong>The first time,</strong> keep a way back you control: on Proxmox, take a snapshot of this LXC (<em>Snapshots → Take Snapshot</em>) before you click.</li>
+              <li><strong>The first time,</strong> keep a way back you control: if CasaDash runs in a VM or container (Proxmox, Unraid, TrueNAS…), take a snapshot first; otherwise back up its data folder.</li>
             </ul>
             <div class="row">
               <button class="btn primary small" onclick={startUpdate}>Update now</button>

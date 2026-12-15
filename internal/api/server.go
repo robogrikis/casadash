@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -45,6 +46,7 @@ type Server struct {
 	// histMu runs recorded changes one at a time, so each set holds only
 	// its own changes (history.go)
 	histMu    sync.Mutex
+	reports   reportLimiter // bug reports per user and hour (report.go), in memory
 	store     *store.Store
 	pinger    *health.Pinger
 	host      *hoststats.Collector
@@ -371,6 +373,16 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		g.Tiles = tiles
 		visGroups = append(visGroups, g)
 	}
+	// names of the users whose own pages the caller sees (their display
+	// name if they set one), so the page bar can say whose page it is
+	owners := map[int64]string{}
+	for _, p := range visPages {
+		if p.Owner != 0 && authed && p.Owner != me.ID {
+			if u, err := s.store.UserByID(ctx, p.Owner); err == nil {
+				owners[p.Owner] = cmp.Or(u.DisplayName, u.Name)
+			}
+		}
+	}
 	widgets := s.visibleWidgets(ps, v, pluginAdmin)
 	placed := []string{}
 	for ref := range v.placed {
@@ -381,6 +393,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(placed)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pages":       visPages,
+		"owners":      owners,
 		"groups":      visGroups,
 		"settings":    st.public(),
 		"widgets":     widgets,
@@ -393,6 +406,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"needsSetup":  !s.authConfigured(r.Context()),
 		"dockerEndpoints": func() []map[string]string {
 			out := []map[string]string{}
+			if !authed {
+				return out // visitors have no Docker panel
+			}
 			for _, d := range st.Docker {
 				out = append(out, map[string]string{"id": d.ID, "name": d.Name})
 			}

@@ -11,6 +11,7 @@
   let pw2 = $state('')
   let err = $state(ssoError())
   let busy = $state(false)
+  let tried = $state(false) // a login failed: then say the owner may leave the name empty
 
   // after a failed single sign-on, CasaDash comes back with ?login_error=...
   function ssoError(): string {
@@ -18,7 +19,8 @@
     if (!code) return ''
     history.replaceState(null, '', location.pathname + location.hash)
     const msgs: Record<string, string> = {
-      user: 'Single sign-on worked, but that account is not a CasaDash user. Ask the owner to add you.',
+      user: "Single sign-on worked, but that account is not a CasaDash user (or is tied to another account). Ask the owner.",
+      admin: 'The owner and admins sign in with their name and password here.',
       email: 'Your provider has not verified your email address.',
       denied: 'The sign-in was cancelled at the provider.',
       state: 'That sign-in expired or was started in another browser. Try again.',
@@ -44,6 +46,7 @@
       onclose()
     } catch (e) {
       err = (e as Error).message
+      tried = true
     }
     busy = false
   }
@@ -55,7 +58,7 @@
       <p class="muted">First run: choose a password. You'll need it to edit the dashboard. Anyone can still view it.</p>
     {:else}
       <label class="field">
-        <span>Name <span class="muted small">(leave empty if you're the owner)</span></span>
+        <span>Name {#if tried && !name}<span class="muted small">(the owner may leave it empty)</span>{/if}</span>
         <input type="text" bind:value={name} autocomplete="username" autocapitalize="off" spellcheck="false" />
       </label>
     {/if}

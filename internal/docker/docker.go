@@ -205,12 +205,12 @@ func Suggest(cs []Container, hostAddr string) []Suggestion {
 			})
 			continue
 		}
-		if hostAddr == "" {
-			continue
+		if hostAddr == "" || ownImage(c.Image) {
+			continue // CasaDash's own agent has no web page
 		}
 		var ports []Port
 		for _, p := range c.Ports {
-			if p.Public != 0 && p.Type == "tcp" {
+			if p.Public != 0 && p.Type == "tcp" && !notWeb[p.Private] && !notWeb[p.Public] {
 				ports = append(ports, p)
 			}
 		}
@@ -234,6 +234,23 @@ func Suggest(cs []Container, hostAddr string) []Suggestion {
 		}
 	}
 	return out
+}
+
+// notWeb: well-known ports that never serve a web page (file sharing,
+// mail, databases, torrents, DNS, SSH...), so they aren't offered as apps.
+var notWeb = map[int]bool{
+	21: true, 22: true, 23: true, 25: true, 53: true, 110: true, 139: true, 143: true, 445: true, 465: true,
+	587: true, 993: true, 995: true, 1883: true, 3306: true, 5432: true, 6379: true, 6881: true, 8883: true,
+	9380: true, 27017: true, 51413: true,
+}
+
+// ownImage: a CasaDash image (the dashboard or its Docker agent).
+func ownImage(img string) bool {
+	img = strings.ToLower(img)
+	if i := strings.LastIndex(img, ":"); i > strings.LastIndex(img, "/") {
+		img = img[:i]
+	}
+	return strings.HasSuffix(img, "robogrikis/casadash")
 }
 
 func guessIcon(c Container) string {
