@@ -51,7 +51,19 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - login through a reverse proxy (Authelia, Authentik forward auth)
 - per-group layouts (list or compact)
 - uptime history and response-time sparklines on tiles
-- down/up notifications (ntfy, Gotify, Discord)
+- **notification center:** a bell in the header (admin only, never shown to visitors) that collects what needs attention, with read/unread and a short history. It replaces the separate "down/up notifications" idea. Possible sources, each switched on or off on its own:
+  - a new CasaDash release (from the About page's update check) and plugin updates;
+  - apps going down or coming back (from health checks), per app or per group;
+  - MCP actions waiting for approval (v0.11);
+  - new detected apps (Docker, plugins such as the PS5);
+  - plugin errors, API tokens about to expire, a finished update or backup.
+  Settings are scoped: per source, per destination (the bell only, or also ntfy, Gotify, Discord), per app/group for health, and quiet hours. External destinations hold their URLs and tokens as secrets (masked, left out of backups and diagnostics).
+- **update from the dashboard (LXC / script installs):** an *Update* button next to the update check, for installs made with `install.sh`. Docker installs keep updating by pulling the image, and the button shows that command instead. The CasaDash service is sandboxed (`ProtectSystem=strict`, its own user) and can't replace its own binary, so the update runs in a separate root `casadash-update` unit, started through a systemd path unit when the dashboard asks for it. Things to settle:
+  - the admin confirms first; the release notes are shown before updating; no automatic updates unless switched on;
+  - the download is checked against the release checksum before anything is replaced;
+  - a backup of the database is made first, and the old binary is kept, so a failed start rolls back by itself;
+  - progress and the result show in the dashboard (and in the notification center), including after the restart;
+  - the Docker agent (`casadash agent`) on other hosts is updated separately, and the dashboard says when its version differs.
 - **hide apps that are down:** a per-app switch (and a default in Settings for new apps, such as detected links) that hides a tile from the normal dashboard while its health check reports it down. Edit mode still shows it. Only for apps with a health check. Example: the PS5's homebrew links show only while the PS5 is on. Edge cases to settle:
   - right after the page loads, an app that was down last time stays hidden, so tiles don't appear and then vanish;
   - hide only after 2–3 failed checks in a row, and show again on the first good one, so flapping apps don't jump around;
