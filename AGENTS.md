@@ -18,7 +18,7 @@ A homelab dashboard configured entirely from the browser. One Go binary with an 
 | `internal/builtin` | native plugins: casadash-plugins packages compiled into CasaDash (Pulse, Pi-hole, PS5) |
 | `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates), the WebAssembly sandbox for code plugins (`wasm.go`) |
 | `plugins/` | copies of the Light plugins that shipped inside CasaDash up to 0.7, embedded only to upgrade old installs and for the fresh-install RSS widget. The plugins themselves live in casadash-plugins |
-| `docs/plugins.md` | plugin design and manifest spec; `docs/plugin-review.md`: how users check a plugin |
+| `docs/plugins.md` | plugin design and manifest spec; `docs/plugin-review.md`: how users check a plugin; `docs/mcp.md`: connecting AI assistants |
 | `internal/diag` | diagnostics report helpers: recent log lines, redaction of addresses and secrets |
 | `internal/health`, `hoststats`, `importer` | health pings, `/proc` stats, homepage YAML import |
 | `internal/webui/dist` | built UI, embedded (only `.gitkeep` is committed) |
@@ -47,6 +47,7 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 
 **Secrets**
 - Tokens (Docker agent, plugin secret settings) stay on the server. The admin API returns them masked (`tokenMask`), `normalize()` keeps the stored value when the mask comes back, `public()` strips them, and backups leave them out. Follow the same pattern for any new secret, and add a test. The diagnostics report (`internal/api/diagnostics.go`) must also stay free of them: register new secrets and user-typed addresses with its redactor, and keep `TestDiagnosticsHidesPrivateData` passing.
+- API tokens (`internal/store/tokens.go`) are shown once and stored only as a SHA-256 hash, in their own table so backups never hold them. They work only at `/mcp` and are read-only (`scopes` = `read`); a new scope such as `actions` must be granted explicitly per token and its tools must ask for confirmation. MCP tools (`internal/api/mcp.go`) may return what the admin sees but never secrets; keep `TestMCPEndToEnd` passing, including its leak and revoked-token checks.
 - Never pass secrets on a command line (they show in `ps`). Use environment files with mode 0600 or stdin.
 
 **Security model**

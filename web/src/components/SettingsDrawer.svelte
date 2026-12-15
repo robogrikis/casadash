@@ -11,11 +11,12 @@
   import Modal from './Modal.svelte'
   import AboutTab from './AboutTab.svelte'
   import PluginsTab from './PluginsTab.svelte'
+  import TokensTab from './TokensTab.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  let tab = $state<'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'account' | 'about'>('look')
+  let tab = $state<'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'account' | 'about'>('look')
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
   let fbInput = $state<HTMLInputElement>()!
@@ -237,7 +238,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
+      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
@@ -513,6 +514,8 @@
         <a class="btn" href="/api/diagnostics" download><Icon name="download" /> Download diagnostics</a>
       </div>
       <p class="muted small">For bug reports. App names, addresses and keys are replaced by placeholders; check it before you share it.</p>
+    {:else if tab === 'tokens'}
+      <TokensTab />
     {:else if tab === 'account'}
       <h4>Change password</h4>
       <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
@@ -526,7 +529,7 @@
   {/if}
 
   {#snippet footer()}
-    {#if tab !== 'import' && tab !== 'account' && tab !== 'about'}
+    {#if tab !== 'import' && tab !== 'tokens' && tab !== 'account' && tab !== 'about'}
       <button class="btn" onclick={close}>Close</button>
       <button class="btn primary" onclick={save} disabled={saving || !s}><Icon name="check" /> Save</button>
     {:else}

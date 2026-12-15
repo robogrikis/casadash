@@ -36,13 +36,13 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 
 ### 2. AI and MCP
 
-- **MCP server built into CasaDash.** It would expose the homelab to AI assistants (Claude Desktop, Claude Code and other MCP clients) through tools such as `list_apps`, `app_status`, `proxmox_overview`, `docker_containers`, `add_app` and `restart_container`. It would use per-client API tokens, be read-only by default, and require explicit confirmation for anything that changes state.
-- **Assistant panel in the dashboard.** A chat box that uses the same tools, for questions like *"why is Jellyfin red?"* or *"what's using all the RAM on pve?"*. You'd choose the model: Claude via an API key, or a local model (Ollama) for fully offline use.
+- [x] **Read-only MCP server built into CasaDash.** AI assistants (Claude Code, Claude Desktop and other MCP clients) can read the homelab at `/mcp` with tools such as `list_apps`, `app_status`, `docker_containers`, `widget_data` and `detected_apps`, using per-client API tokens made in **Settings → API tokens**. See [docs/mcp.md](docs/mcp.md). An assistant panel inside the dashboard is not planned: an MCP client does that job, with the model you choose (Claude, or a local model).
+- **MCP actions with confirmation.** Tools that change things, such as `add_app` and `restart_container`, with a token permission for them and an explicit confirmation for anything that changes state.
 - **AI-assisted setup.** It would scan Docker hosts and the LAN, then propose groups, names, icons and health-check URLs that you accept or reject in one click. The suggested-apps flow and the LAN access for native plugins are the first building blocks.
 
 ### 3. Everything else
 
-- API tokens for automation (needed by the MCP server)
+- [x] API tokens for automation: read-only for now, used by the MCP server
 - SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
 - [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)

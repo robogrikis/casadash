@@ -385,3 +385,16 @@ export interface UploadFile {
   usedBy: string[]
   video?: { codec?: string; sound: boolean; fragmented?: boolean }
 }
+
+// ---- API tokens (for MCP clients; see docs/mcp.md) ----
+
+export interface ApiToken {
+  id: number
+  name: string
+  /** the first characters, to tell tokens apart */
+  prefix: string
+  scopes: string[]
+  created: string
+  expires?: string
+  lastUsed?: string
+}
