@@ -9,7 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"log"
 	"net/http"
 	"slices"
@@ -182,28 +182,41 @@ func (s *Server) handleDismiss(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "give the key of the suggestion")
 		return
 	}
-	if body.Widget != "" {
-		r.SetPathValue("id", body.Widget)
-		b, _ := json.Marshal(map[string]string{"key": body.Key})
-		r.Body = io.NopCloser(bytes.NewReader(b))
-		s.handleSuggestionDismiss(w, r)
-		return
+	found, err := s.dismissSuggestion(r.Context(), body.Widget, body.Key)
+	s.answerEdit(w, found, err)
+}
+
+// dismissSuggestion hides a suggestion: a plugin widget's when widget is
+// set, else a Docker one. found is false for an unknown widget.
+func (s *Server) dismissSuggestion(ctx context.Context, widget, key string) (bool, error) {
+	if widget != "" {
+		if len(key) > 80 {
+			return true, errors.New("key too long")
+		}
+		found, err := s.editWidget(ctx, widget, func(wd *pluginWidget) bool {
+			if slices.Contains(wd.Dismissed, key) {
+				return false
+			}
+			if len(wd.Dismissed) >= 500 { // forget the oldest
+				wd.Dismissed = wd.Dismissed[1:]
+			}
+			wd.Dismissed = append(wd.Dismissed, key)
+			return true
+		})
+		s.plugEng.Forget(widget) // the plugin may hide it in the widget too
+		return found, err
 	}
 	s.widgetMu.Lock()
 	defer s.widgetMu.Unlock()
 	var d dismissedState
-	_, _ = s.store.GetJSON(r.Context(), "suggestions", &d)
-	if !slices.Contains(d.Docker, body.Key) {
+	_, _ = s.store.GetJSON(ctx, "suggestions", &d)
+	if !slices.Contains(d.Docker, key) {
 		if len(d.Docker) >= 500 {
 			d.Docker = d.Docker[1:]
 		}
-		d.Docker = append(d.Docker, body.Key)
+		d.Docker = append(d.Docker, key)
 	}
-	if err := s.store.SetJSON(r.Context(), "suggestions", d); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return true, s.store.SetJSON(ctx, "suggestions", d)
 }
 
 // handleRestoreAll brings back every dismissed suggestion.
@@ -235,17 +248,7 @@ func (s *Server) handleSuggestionDismiss(w http.ResponseWriter, r *http.Request)
 		httpErr(w, http.StatusBadRequest, "give the key of the suggestion")
 		return
 	}
-	found, err := s.editWidget(r.Context(), r.PathValue("id"), func(wd *pluginWidget) bool {
-		if slices.Contains(wd.Dismissed, body.Key) {
-			return false
-		}
-		if len(wd.Dismissed) >= 500 { // forget the oldest
-			wd.Dismissed = wd.Dismissed[1:]
-		}
-		wd.Dismissed = append(wd.Dismissed, body.Key)
-		return true
-	})
-	s.plugEng.Forget(r.PathValue("id")) // the plugin may hide it in the widget too
+	found, err := s.dismissSuggestion(r.Context(), r.PathValue("id"), body.Key)
 	s.answerEdit(w, found, err)
 }
 

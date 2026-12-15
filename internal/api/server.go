@@ -81,6 +81,8 @@ type Server struct {
 
 	weatherURL, geoURL string // Open-Meteo (tests point them elsewhere)
 	weather            weatherCache
+
+	actions actionQueue // MCP requests waiting for the admin's approval
 }
 
 // LogSource gives the most recent log lines (see diag.Ring).
@@ -206,6 +208,8 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/tokens", s.handleTokenList)
 	a("POST /api/tokens", s.handleTokenCreate)
 	a("DELETE /api/tokens/{id}", s.handleTokenDelete)
+	a("GET /api/actions", s.handleActionList)
+	a("POST /api/actions/{id}/{decision}", s.handleActionDecide)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
 	m.HandleFunc("/", s.handleStatic)

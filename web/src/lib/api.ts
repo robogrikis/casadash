@@ -398,3 +398,19 @@ export interface ApiToken {
   expires?: string
   lastUsed?: string
 }
+
+/** A change an AI assistant asked for through MCP; it waits for the admin. */
+export interface ActionRequest {
+  id: string
+  tool: string
+  summary: string
+  details?: Record<string, unknown>
+  destructive?: boolean
+  /** the name of the API token that asked */
+  token: string
+  created: string
+  expires: string
+  status: 'pending' | 'running' | 'done' | 'failed' | 'rejected' | 'expired'
+  result?: Record<string, unknown>
+  error?: string
+}

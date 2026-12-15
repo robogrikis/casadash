@@ -1,7 +1,8 @@
 package api
 
-// A read-only MCP server (Model Context Protocol), so AI assistants such as
-// Claude Code or Claude Desktop can look at the dashboard.
+// An MCP server (Model Context Protocol), so AI assistants such as Claude
+// Code or Claude Desktop can look at the dashboard, and, with a token that
+// may, ask for changes the admin approves (see actions.go).
 //
 // Transport: Streamable HTTP, stateless. Each POST /mcp carries one
 // JSON-RPC message and gets one JSON reply (no event stream, no sessions).
@@ -113,12 +114,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	result, rerr := s.mcpCall(r.Context(), req)
+	result, rerr := s.mcpCall(r.Context(), tok, req)
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) mcpCall(ctx context.Context, req rpcRequest) (any, *rpcError) {
+func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -129,18 +130,29 @@ func (s *Server) mcpCall(ctx context.Context, req rpcRequest) (any, *rpcError) {
 		if slices.Contains(mcpVersions, p.ProtocolVersion) {
 			v = p.ProtocolVersion
 		}
+		instr := "CasaDash is a homelab dashboard. These tools read it: the apps (links) on its pages, " +
+			"their health checks, Docker containers, plugin widgets and apps it detected but that aren't on the dashboard yet. "
+		switch {
+		case !tok.Has(store.ScopeActions):
+			instr += "This token can only read: nothing here changes anything."
+		case tok.Has(store.ScopeDirect):
+			instr += "This token may also change things (add, edit or remove apps, add or dismiss detected apps, start, stop or restart containers). " +
+				"Changes run at once, so say what you are about to do and only do what the user asked for."
+		default:
+			instr += "This token may also ask for changes (add, edit or remove apps, add or dismiss detected apps, start, stop or restart containers). " +
+				"Nothing changes until the user approves the request in CasaDash: a card appears on their dashboard. " +
+				"A change tool waits a while for that; if it answers 'pending', tell the user and check later with action_status."
+		}
 		return map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "casadash", "title": "CasaDash", "version": s.version},
-			"instructions": "CasaDash is a homelab dashboard. These tools read it: the apps (links) on its pages, " +
-				"their health checks, Docker containers, plugin widgets and apps it detected but that aren't on the dashboard yet. " +
-				"Nothing here changes anything.",
+			"instructions":    instr,
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": mcpToolList()}, nil
+		return map[string]any{"tools": mcpToolList(tok)}, nil
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -150,6 +162,9 @@ func (s *Server) mcpCall(ctx context.Context, req rpcRequest) (any, *rpcError) {
 			return nil, &rpcError{rpcInvalidParams, "bad params"}
 		}
 		t := findTool(p.Name)
+		if t != nil && t.Scope != "" && !tok.Has(t.Scope) {
+			t = nil // as if it didn't exist: tools/list doesn't show it either
+		}
 		if t == nil {
 			return nil, &rpcError{rpcInvalidParams, "unknown tool " + strconv.Quote(p.Name)}
 		}
@@ -158,6 +173,21 @@ func (s *Server) mcpCall(ctx context.Context, req rpcRequest) (any, *rpcError) {
 			if err := json.Unmarshal(p.Arguments, &args); err != nil {
 				return nil, &rpcError{rpcInvalidParams, "arguments must be an object"}
 			}
+		}
+		if t.plan != nil {
+			pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			p, err := t.plan(s, pctx, args)
+			cancel()
+			if err != nil {
+				return toolResult(map[string]any{"error": err.Error()}, true), nil
+			}
+			out, isErr := s.requestAction(ctx, t, tok, p)
+			return toolResult(out, isErr), nil
+		}
+		if t.Name == "action_status" {
+			// waits for the admin, longer than the usual tool timeout
+			out, isErr := s.mcpActionStatus(ctx, args)
+			return toolResult(out, isErr), nil
 		}
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -192,7 +222,15 @@ type mcpTool struct {
 	Description string
 	Props       map[string]any // input properties (all optional unless in Required)
 	Required    []string
-	run         func(s *Server, ctx context.Context, args map[string]any) (map[string]any, error)
+	// Scope the token needs to see and call it ("" = every token).
+	Scope string
+	// Destructive: it removes or interrupts something (a hint for clients,
+	// and shown on the admin's approval card).
+	Destructive bool
+	// run answers a read tool; plan checks an action and says what it will
+	// do (it runs once approved).
+	run  func(s *Server, ctx context.Context, args map[string]any) (map[string]any, error)
+	plan func(s *Server, ctx context.Context, args map[string]any) (*actionPlan, error)
 }
 
 func strProp(desc string) map[string]any {
@@ -242,18 +280,32 @@ var mcpTools = []mcpTool{
 	},
 }
 
-func findTool(name string) *mcpTool {
+func allTools() []*mcpTool {
+	out := make([]*mcpTool, 0, len(mcpTools)+len(mcpActionTools))
 	for i := range mcpTools {
-		if mcpTools[i].Name == name {
-			return &mcpTools[i]
+		out = append(out, &mcpTools[i])
+	}
+	for i := range mcpActionTools {
+		out = append(out, &mcpActionTools[i])
+	}
+	return out
+}
+
+func findTool(name string) *mcpTool {
+	for _, t := range allTools() {
+		if t.Name == name {
+			return t
 		}
 	}
 	return nil
 }
 
-func mcpToolList() []map[string]any {
-	out := make([]map[string]any, 0, len(mcpTools))
-	for _, t := range mcpTools {
+func mcpToolList(tok store.APIToken) []map[string]any {
+	out := []map[string]any{}
+	for _, t := range allTools() {
+		if t.Scope != "" && !tok.Has(t.Scope) {
+			continue
+		}
 		props := t.Props
 		if props == nil {
 			props = map[string]any{}
@@ -264,7 +316,7 @@ func mcpToolList() []map[string]any {
 		}
 		out = append(out, map[string]any{
 			"name": t.Name, "title": t.Title, "description": t.Description, "inputSchema": schema,
-			"annotations": map[string]any{"title": t.Title, "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+			"annotations": map[string]any{"title": t.Title, "readOnlyHint": t.plan == nil, "destructiveHint": t.Destructive, "idempotentHint": t.plan == nil, "openWorldHint": false},
 		})
 	}
 	return out

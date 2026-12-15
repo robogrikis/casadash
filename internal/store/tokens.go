@@ -35,9 +35,15 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 // for secret scanners to find).
 const TokenPrefix = "cdt_"
 
-// ScopeRead is the only scope so far: read the dashboard. Scopes are a
-// space-separated list, so later ones (e.g. "actions") need no migration.
-const ScopeRead = "read"
+// Scopes are a space-separated list. Every token can read the dashboard;
+// "actions" lets it ask for changes, which the admin approves in CasaDash,
+// unless "direct" is there too (then the AI client's own prompt is the
+// only check).
+const (
+	ScopeRead    = "read"
+	ScopeActions = "actions"
+	ScopeDirect  = "direct"
+)
 
 // APIToken is a token as the admin sees it: never the token itself.
 type APIToken struct {

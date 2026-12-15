@@ -37,12 +37,12 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 ### 2. AI and MCP
 
 - [x] **Read-only MCP server built into CasaDash (v0.10).** AI assistants (Claude Code, Claude Desktop and other MCP clients) can read the homelab at `/mcp` with tools such as `list_apps`, `app_status`, `docker_containers`, `widget_data` and `detected_apps`, using per-client API tokens made in **Settings → API tokens**. See [docs/mcp.md](docs/mcp.md). An assistant panel inside the dashboard is not planned: an MCP client does that job, with the model you choose (Claude, or a local model).
-- **MCP actions with confirmation.** Tools that change things, such as `add_app` and `restart_container`, with a token permission for them and an explicit confirmation for anything that changes state.
+- [x] **MCP actions with confirmation.** A token can be allowed to ask for changes: add, edit or remove apps, add or dismiss detected apps, and start, stop or restart containers. Each request waits as a card on the dashboard until the admin approves or rejects it (it expires after 10 minutes); a token can instead be trusted to skip that, leaving the AI client's own prompt as the only check. Settings, plugins and tokens stay out of reach.
 - **AI-assisted setup.** It would scan Docker hosts and the LAN, then propose groups, names, icons and health-check URLs that you accept or reject in one click. The suggested-apps flow and the LAN access for native plugins are the first building blocks.
 
 ### 3. Everything else
 
-- [x] API tokens for automation: read-only for now, used by the MCP server (v0.10)
+- [x] API tokens for automation, used by the MCP server: read-only (v0.10), or allowed to ask for changes
 - SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
 - [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)

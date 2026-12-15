@@ -10,8 +10,9 @@ import (
 
 // ---------- API tokens (admin) ----------
 //
-// Tokens let MCP clients read the dashboard through /mcp. The admin makes
-// them in Settings; each is shown once and only its hash is kept.
+// Tokens let MCP clients read the dashboard through /mcp and, with the
+// "actions" scope, ask for changes. The admin makes them in Settings; each
+// is shown once and only its hash is kept.
 
 const maxTokens = 50
 
@@ -28,6 +29,10 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 		Days int    `json:"days"` // 0: never expires
+		// Actions: may ask for changes. Direct: they run without approval in
+		// CasaDash (the AI client's own prompt is the only check).
+		Actions bool `json:"actions"`
+		Direct  bool `json:"direct"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad request")
@@ -51,7 +56,18 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 		e := time.Now().Add(time.Duration(body.Days) * 24 * time.Hour).Truncate(time.Second)
 		exp = &e
 	}
-	plain, tok, err := s.store.CreateToken(r.Context(), name, []string{store.ScopeRead}, exp)
+	if body.Direct && !body.Actions {
+		httpErr(w, http.StatusBadRequest, "skipping approval only makes sense for a token that may make changes")
+		return
+	}
+	scopes := []string{store.ScopeRead}
+	if body.Actions {
+		scopes = append(scopes, store.ScopeActions)
+	}
+	if body.Direct {
+		scopes = append(scopes, store.ScopeDirect)
+	}
+	plain, tok, err := s.store.CreateToken(r.Context(), name, scopes, exp)
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return

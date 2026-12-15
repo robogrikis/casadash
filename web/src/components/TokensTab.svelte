@@ -1,6 +1,7 @@
 <script lang="ts">
   // API tokens let AI assistants (MCP clients such as Claude Code) read the
-  // dashboard through /mcp. A token is shown once; the server keeps a hash.
+  // dashboard through /mcp and, if allowed, ask for changes that the admin
+  // approves on the dashboard. A token is shown once; the server keeps a hash.
   import { onMount } from 'svelte'
   import { api, type ApiToken } from '../lib/api'
   import { store } from '../lib/store.svelte'
@@ -10,6 +11,8 @@
   let tokens = $state<ApiToken[] | null>(null)
   let name = $state('Claude Code')
   let days = $state(90)
+  /** read: only read; ask: changes wait for approval here; direct: changes run at once */
+  let perm = $state<'read' | 'ask' | 'direct'>('read')
   let made = $state<{ token: string; name: string } | null>(null)
   let busy = $state(false)
 
@@ -25,7 +28,7 @@
   async function create() {
     busy = true
     try {
-      const r = await api.post<{ token: string; info: ApiToken }>('/api/tokens', { name, days })
+      const r = await api.post<{ token: string; info: ApiToken }>('/api/tokens', { name, days, actions: perm !== 'read', direct: perm === 'direct' })
       made = { token: r.token, name: r.info.name }
       await load()
     } catch (e) {
@@ -57,6 +60,8 @@
 
   const endpoint = `${location.origin}/mcp`
   const command = (tok: string) => `claude mcp add --transport http casadash ${endpoint} --header "Authorization: Bearer ${tok}"`
+  const permText = (t: ApiToken) =>
+    !t.scopes.includes('actions') ? 'read only' : t.scopes.includes('direct') ? 'changes without approval' : 'changes need your approval'
   const expired = (t: ApiToken) => !!t.expires && new Date(t.expires).getTime() <= Date.now()
   const ago = (s?: string) => {
     if (!s) return 'never used'
@@ -67,8 +72,12 @@
 
 <p class="muted small first">
   AI assistants such as Claude Code and Claude Desktop can read your dashboard through CasaDash's MCP server at
-  <code>{endpoint}</code>: apps, health checks, Docker containers, widgets and detected apps. Tokens are read-only and
-  never see passwords or other secrets.
+  <code>{endpoint}</code>: apps, health checks, Docker containers, widgets and detected apps. Tokens never see passwords or
+  other secrets.
+</p>
+<p class="muted small">
+  A token can also be allowed to <strong>ask for changes</strong>: add, edit or remove apps, add or dismiss detected apps, and
+  start, stop or restart containers. Each request then waits as a card on your dashboard until you approve or reject it.
 </p>
 
 <h4>New token</h4>
@@ -83,8 +92,22 @@
       <option value={0}>never</option>
     </select>
   </label>
+  <label class="field"
+    ><span>It may</span>
+    <select bind:value={perm}>
+      <option value="read">only read</option>
+      <option value="ask">ask for changes (you approve here)</option>
+      <option value="direct">change things without asking you</option>
+    </select>
+  </label>
   <button class="btn primary" disabled={busy || !name.trim()} onclick={create}><Icon name="plus" /> Create</button>
 </div>
+{#if perm === 'direct'}
+  <p class="small warn-text">
+    Changes from this token run at once. The only check left is your AI app's own “allow this tool?” prompt, which can be
+    switched to “always allow”. Choose this only for an assistant you watch.
+  </p>
+{/if}
 
 {#if made}
   <div class="card made">
@@ -117,7 +140,7 @@
     {#each tokens as t (t.id)}
       <li class:expired={expired(t)}>
         <div class="grow">
-          <div><strong>{t.name}</strong> <code class="small">{t.prefix}…</code></div>
+          <div><strong>{t.name}</strong> <code class="small">{t.prefix}…</code> <span class="perm" class:can={t.scopes.includes('actions')}>{permText(t)}</span></div>
           <div class="muted small">
             made {dayText(t.created)} ·
             {#if expired(t)}<span class="err-text">expired {dayText(t.expires!)}</span>{:else if t.expires}expires {dayText(t.expires)}{:else}never expires{/if}
@@ -142,6 +165,9 @@
   }
   .new .field {
     margin: 0;
+  }
+  .new .grow {
+    flex-basis: 100%;
   }
   .new .btn {
     margin-bottom: 1px;
@@ -189,6 +215,21 @@
     gap: 10px;
     padding: 8px 0;
     border-bottom: 1px solid var(--glass-border);
+  }
+  .perm {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    opacity: 0.8;
+    white-space: nowrap;
+  }
+  .perm.can {
+    border-color: var(--accent);
+  }
+  .warn-text {
+    color: var(--warn, #e0a030);
+    margin: 8px 0 0;
   }
   .list li.expired strong {
     opacity: 0.6;

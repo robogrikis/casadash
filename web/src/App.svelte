@@ -7,6 +7,7 @@
   import { formatDate, formatTime, hourIn } from './lib/time'
   import { every } from './lib/util'
   import DockerPanel from './components/DockerPanel.svelte'
+  import ActionRequests from './components/ActionRequests.svelte'
   import GridWidget from './components/GridWidget.svelte'
   import ResizeHandle from './components/ResizeHandle.svelte'
   import HostWidget from './components/HostWidget.svelte'
@@ -589,6 +590,7 @@
 {#if store.loginOpen}<LoginModal onclose={() => (store.loginOpen = false)} />{/if}
 {#if store.settingsOpen}<SettingsDrawer onclose={() => (store.settingsOpen = false)} />{/if}
 {#if store.dockerOpen}<DockerPanel onclose={() => (store.dockerOpen = false)} />{/if}
+{#if store.state?.authed}<ActionRequests />{/if}
 {#if store.tileEditor}
   <TileEditor tile={store.tileEditor.tile} groupId={store.tileEditor.groupId} onclose={() => (store.tileEditor = null)} />
 {/if}
