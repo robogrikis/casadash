@@ -9,11 +9,11 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 **Needs testing on real hardware**, so please report what breaks:
 
 - [ ] `proxmox-lxc.sh` on a real Proxmox VE 8 host (only tested against mocked `pct`/`pveam`)
-- [ ] the systemd sandbox inside an unprivileged LXC (look for `226/NAMESPACE`)
+- [x] the systemd sandbox inside an unprivileged LXC (look for `226/NAMESPACE`): runs on the maintainer's LXC through every release since v0.9, updated from the dashboard (v0.17, v0.18)
 - [x] the Pulse widget against a real Pulse instance (checked on one homelab with ~340 resources)
 - [ ] the CasaDash agent on real Docker hosts (compose and `install.sh --agent`)
 - [ ] the Docker image (`ghcr.io/robogrikis/casadash`) running as a compose stack (e.g. in Dockge or Portainer)
-- [ ] behind Nginx Proxy Manager over HTTPS (`CASADASH_SECURE_COOKIE=1`)
+- [x] behind Nginx Proxy Manager over HTTPS (`CASADASH_SECURE_COOKIE=1`): checked with v0.18, including installing it as an app on a phone
 - [x] mobile layout (v0.18): the dashboard, edit mode, Settings (every tab), the app editor and the theme dialog checked at phone (375 px) and tablet (768 px) widths in Chromium; fixed the edit bar and group header on phones, and room for the notch and status bar when installed
 - [ ] Safari / WebKit (iPhone, iPad, macOS): deferred by the user (2026-12-15) until it is needed; dragging on a real touch screen not tested either
 - [ ] installing the PWA on a real phone (Android and iPhone)
