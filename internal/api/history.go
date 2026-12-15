@@ -595,7 +595,7 @@ func (s *Server) recorded(h http.HandlerFunc, risky string) http.HandlerFunc {
 		if !batchRe.MatchString(batch) {
 			batch = ""
 		}
-		_, _ = s.tracked(r.Context(), "you", "browser", batch, "", risky, func(context.Context) error {
+		_, _ = s.tracked(r.Context(), whoName(r.Context()), "browser", batch, "", risky, func(context.Context) error {
 			sw := &statusWriter{ResponseWriter: w}
 			h(sw, r)
 			if sw.code >= 300 {
@@ -1105,7 +1105,18 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 		WithLater bool `json:"withLater"`
 	}
 	_ = readJSON(r, &body)
-	e, warnings, err := s.undo(r.Context(), id, body.WithLater, "you", "undo")
+	if !isOwnerCtx(r.Context()) {
+		// editors undo their own changes, one at a time
+		me := whoName(r.Context())
+		if he, err := s.store.HistoryEntry(r.Context(), id); err != nil || he.Actor != me || (he.Source != "browser" && he.Source != "undo") {
+			httpErr(w, http.StatusForbidden, "you can undo your own changes; ask the owner to undo others")
+			return
+		} else if body.WithLater {
+			httpErr(w, http.StatusForbidden, "only the owner can undo several changes at once")
+			return
+		}
+	}
+	e, warnings, err := s.undo(r.Context(), id, body.WithLater, whoName(r.Context()), "undo")
 	var ue *undoError
 	switch {
 	case errors.Is(err, store.ErrNotFound):

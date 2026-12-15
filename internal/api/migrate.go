@@ -10,6 +10,13 @@ import (
 // migrate upgrades data saved by older versions. It runs at every start and
 // after a backup is imported, so each step must be safe to repeat.
 func (s *Server) migrate(ctx context.Context) error {
+	// 0.19: the single admin password becomes the owner user
+	var old authData
+	if ok, _ := s.store.GetJSON(ctx, "auth", &old); ok {
+		if err := s.store.MigrateOwner(ctx, old.Hash); err != nil {
+			return fmt.Errorf("making the owner user: %w", err)
+		}
+	}
 	// a fresh install: nothing saved yet and no admin password
 	var none pluginState
 	saved, err := s.store.GetJSON(ctx, "plugins", &none)

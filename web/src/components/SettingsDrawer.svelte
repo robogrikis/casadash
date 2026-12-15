@@ -13,15 +13,20 @@
   import AboutTab from './AboutTab.svelte'
   import PluginsTab from './PluginsTab.svelte'
   import TokensTab from './TokensTab.svelte'
+  import UsersTab from './UsersTab.svelte'
   import HistoryTab from './HistoryTab.svelte'
   import NotifyTab from './NotifyTab.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
   let s = $state<Settings | null>(null)
-  type Tab = 'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'history' | 'notify' | 'account' | 'about'
+  type Tab = 'look' | 'media' | 'widgets' | 'plugins' | 'docker' | 'import' | 'tokens' | 'users' | 'history' | 'notify' | 'account' | 'about'
+  // the tabs this user may open: editors change the dashboard, viewers only their account
+  const allTabs: [Tab, string][] = [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['users', 'Users'], ['history', 'History'], ['notify', 'Notifications'], ['account', 'Account'], ['about', 'About']]
+  const editorTabs: Tab[] = ['look', 'media', 'plugins', 'history', 'account']
+  const tabs = $derived(store.isOwner ? allTabs : store.canEdit ? allTabs.filter(([k]) => editorTabs.includes(k)).map(([k, l]): [Tab, string] => [k, k === 'plugins' ? 'Widgets' : l]) : allTabs.filter(([k]) => k === 'account'))
   // opened from the bell: straight to the right tab
-  let tab = $state<Tab>((store.settingsTab as Tab) || 'look')
+  let tab = $state<Tab>(store.canEdit ? (store.settingsTab as Tab) || 'look' : 'account')
   store.settingsTab = ''
   let saving = $state(false)
   let wpInput = $state<HTMLInputElement>()!
@@ -74,7 +79,8 @@
 
   onMount(async () => {
     try {
-      s = await api.get<Settings>('/api/settings')
+      // viewers change only their own password: no settings to load
+      s = store.canEdit ? await api.get<Settings>('/api/settings') : ($state.snapshot(store.state!.settings) as Settings)
     } catch (e) {
       store.toast((e as Error).message, 'err')
       onclose()
@@ -320,6 +326,12 @@
   }
   async function logout() {
     await api.post('/api/auth/logout')
+    // signed in by the proxy: only the proxy can sign you out
+    const u = store.state?.user
+    if (u?.via === 'proxy') {
+      if (u.logoutUrl) return void (location.href = u.logoutUrl)
+      store.toast('Your reverse proxy signed you in; log out there.', 'err')
+    }
     store.editing = false
     await store.load()
     onclose()
@@ -342,7 +354,7 @@
     <p class="muted">Loading…</p>
   {:else}
     <nav class="tabs">
-      {#each [['look', 'Appearance'], ['media', 'Media'], ['widgets', 'Widgets'], ['plugins', 'Plugins'], ['docker', 'Docker'], ['import', 'Import / Backup'], ['tokens', 'API tokens'], ['history', 'History'], ['notify', 'Notifications'], ['account', 'Account'], ['about', 'About']] as [k, label] (k)}
+      {#each tabs as [k, label] (k)}
         <button class:active={tab === k} onclick={() => (tab = k as typeof tab)}>{label}</button>
       {/each}
     </nav>
@@ -701,6 +713,8 @@
       <p class="muted small">For bug reports. App names, addresses and keys are replaced by placeholders; check it before you share it.</p>
     {:else if tab === 'tokens'}
       <TokensTab />
+    {:else if tab === 'users'}
+      <UsersTab />
     {:else if tab === 'history'}
       <!-- an undo may change the appearance: reload, so Save doesn't put the old one back -->
       <HistoryTab
@@ -710,6 +724,7 @@
           if (s && days) s.history.days = days
         }}
       />
+      {#if store.isOwner}
       <label class="field">
         <span>Keep the history for</span>
         <select bind:value={s.history.days}>
@@ -720,13 +735,25 @@
         </select>
       </label>
       <p class="muted small">At most the last 500 changes. Restore points are kept 30 days. Click <strong>Save</strong> after changing this.</p>
+      {/if}
     {:else if tab === 'notify'}
       <NotifyTab bind:n={s.notify} timeFormat={s.appearance.timeFormat} />
     {:else if tab === 'account'}
-      <h4>Change password</h4>
-      <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
-      <label class="field"><span>New password (8+ characters)</span><input type="password" bind:value={pwNew} autocomplete="new-password" /></label>
-      <button class="btn" disabled={!pwCur || pwNew.length < 8} onclick={changePw}>Change password</button>
+      {@const u = store.state?.user}
+      {#if u}
+        <p class="muted small">
+          Signed in as <strong>{u.name}</strong> ({u.role}){u.via === 'proxy' ? ' through your reverse proxy' : ''}.
+          {#if u.role === 'viewer'}You can see private pages and apps; the owner can let you edit.{/if}
+        </p>
+      {/if}
+      {#if !u || u.password}
+        <h4>Change password</h4>
+        <label class="field"><span>Current password</span><input type="password" bind:value={pwCur} autocomplete="current-password" /></label>
+        <label class="field"><span>New password (8+ characters)</span><input type="password" bind:value={pwNew} autocomplete="new-password" /></label>
+        <button class="btn" disabled={!pwCur || pwNew.length < 8} onclick={changePw}>Change password</button>
+      {:else}
+        <p class="muted small">Your account signs in through single sign-on or the proxy. The owner can give it a password.</p>
+      {/if}
       <h4>Session</h4>
       <button class="btn danger" onclick={logout}>Log out</button>
     {:else if tab === 'about'}
@@ -736,7 +763,7 @@
 
   
   {#snippet footer()}
-    {#if tab !== 'import' && tab !== 'tokens' && tab !== 'account' && tab !== 'about'}
+    {#if tab !== 'import' && tab !== 'tokens' && tab !== 'users' && tab !== 'account' && tab !== 'about'}
       <button class="btn" onclick={close}>Close</button>
       <button class="btn primary" onclick={save} disabled={saving || !s}><Icon name="check" /> Save</button>
     {:else}

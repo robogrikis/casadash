@@ -125,6 +125,10 @@ export interface AppState {
   /** the host stats widget may be shown to this visitor */
   hostVisible: boolean
   authed: boolean
+  /** who is signed in (null for visitors) */
+  user?: SignedIn | null
+  /** the single sign-on button's label, "" when it's off */
+  sso?: string
   /** admin: a plugin widget (shown or hidden) found apps to add */
   suggests?: boolean
   needsSetup: boolean
@@ -560,4 +564,40 @@ export interface RestorePoint {
   id: number
   at: string
   reason: string
+}
+
+export type Role = 'owner' | 'editor' | 'viewer'
+
+export interface SignedIn {
+  name: string
+  role: Role
+  /** session (password or SSO) or proxy */
+  via: 'session' | 'proxy'
+  /** has a password (else SSO or proxy only) */
+  password: boolean
+  /** the proxy's own logout address */
+  logoutUrl?: string
+}
+
+export interface User {
+  id: number
+  name: string
+  role: Role
+  created: number
+  password: boolean
+  you: boolean
+}
+
+export interface SignInSettings {
+  proxy: { enabled: boolean; header: string; trusted: string[]; autoCreate: '' | 'viewer' | 'editor'; logoutUrl: string }
+  oidc: {
+    enabled: boolean
+    issuer: string
+    clientId: string
+    clientSecret: string
+    label: string
+    claim: 'preferred_username' | 'email'
+    autoCreate: '' | 'viewer' | 'editor'
+    publicUrl: string
+  }
 }

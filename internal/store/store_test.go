@@ -46,9 +46,38 @@ func TestLayoutOrderAndMerge(t *testing.T) {
 		t.Fatalf("cascade delete failed, %d tiles left", len(tiles))
 	}
 
-	tok, _ := s.NewSession(ctx, 3600e9)
-	if !s.ValidSession(ctx, tok) || s.ValidSession(ctx, "nope") {
+	// sessions belong to users; old ones (user 0) to the owner made from the old password
+	if _, err := s.db.Exec(`INSERT INTO sessions(token, expires) VALUES('old', ?)`, 4102444800); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.SessionUser(ctx, "old"); ok {
+		t.Fatal("a session without a user")
+	}
+	if err := s.MigrateOwner(ctx, "$2a$10$hash"); err != nil {
+		t.Fatal(err)
+	}
+	if u, ok := s.SessionUser(ctx, "old"); !ok || u.Role != RoleOwner || u.Name != "admin" {
+		t.Fatalf("old session: %+v %v", u, ok)
+	}
+	v, err := s.CreateUser(ctx, User{Name: "Kid", Role: RoleViewer})
+	if err != nil || v.Name != "kid" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if _, err := s.CreateUser(ctx, User{Name: "KID", Role: RoleViewer}); err != ErrNameTaken {
+		t.Fatalf("duplicate name: %v", err)
+	}
+	tok, _ := s.NewSession(ctx, v.ID, 3600e9)
+	if u, ok := s.SessionUser(ctx, tok); !ok || u.ID != v.ID {
 		t.Fatal("session check")
+	}
+	if _, ok := s.SessionUser(ctx, "nope"); ok {
+		t.Fatal("unknown session")
+	}
+	if err := s.DeleteUser(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.SessionUser(ctx, tok); ok {
+		t.Fatal("deleted user still signed in")
 	}
 }
 

@@ -31,7 +31,7 @@ class Store {
     try {
       this.state = await api.get<AppState>('/api/state')
       this.error = ''
-      if (!this.state.authed) this.editing = false
+      if (!this.state.authed || !this.canEdit) this.editing = false
     } catch (e) {
       this.error = (e as Error).message
     }
@@ -67,6 +67,18 @@ class Store {
       this.toast(err.message, 'err')
       return undefined
     }
+  }
+
+  /** the signed-in user's role: owner, editor, viewer, or "" for visitors */
+  get role() {
+    return this.state?.user?.role ?? (this.state?.authed ? 'owner' : '')
+  }
+  get isOwner() {
+    return this.role === 'owner'
+  }
+  /** owners and editors change the dashboard */
+  get canEdit() {
+    return this.role === 'owner' || this.role === 'editor'
   }
 
   requireAuth(then: () => void) {

@@ -1,6 +1,6 @@
 # Roadmap
 
-## Where things stand: v0.15.x, early testing
+## Where things stand: v0.19, early testing
 
 CasaDash works, but it has only been tested in one homelab. Expect rough edges and breaking changes before v1.0.
 
@@ -47,14 +47,14 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 ### 3. Everything else
 
 - [x] API tokens for automation, used by the MCP server: read-only (v0.10), or allowed to ask for changes (v0.11)
-- SSO through OIDC (Authentik, Authelia), and several users with viewer and editor roles
+- [x] **users and sign-in (v0.19):** several users with editor and viewer roles (the admin stays the owner), single sign-on through OpenID Connect (Authentik, Authelia, Keycloak, any standard provider; code flow with PKCE, signed ID tokens checked), and the history names who changed what. All off until the owner turns it on; the password login is unchanged and always works as the way back in. Tested with a fake provider, not yet against a real Authentik or Authelia.
 - [x] several pages, with per-page, per-app and per-widget visibility for visitors (v0.7)
 - [x] media library for uploads, weather next to the date, per-device video wallpaper switch with a fallback, logo/title/greeting switches (v0.8.1)
 - [x] tidy-up (v0.8.2): shorter Settings texts, widget errors hidden from visitors and written in plain words, no polling in hidden tabs, icons kept on the server, foldable groups and full app names on phones, keyboard focus ring
 - [x] **links widget (v0.16):** a compact list of links (name, http(s) address, optional icon) edited in the GUI, in the side column or a group, as many as you like. Part of CasaDash rather than a plugin: it contacts nothing, runs no code and holds no secrets, so it's dashboard data like app tiles; it is stored like a plugin widget, so private widgets, the history, backups and MCP (`list_plugins`, `add_widget`, `update_widget`) work the same.
 - [x] **notes and embed widgets (v0.17):** part of CasaDash like Links. *Notes*: your own text with simple Markdown (escaped first, http(s) links only), up to 20,000 characters. *Embed*: another web page in an iframe, http(s) only, never CasaDash itself; sandboxed without top navigation, with a switch to turn scripts off; its height in the side column, or the cell's size in a group. The page loads in the viewer's browser, not through CasaDash.
 - [x] **calendar (v0.17):** a Sandboxed plugin in casadash-plugins rather than part of CasaDash, since it fetches addresses and holds API keys: up to two iCal calendars (repeating events included) and upcoming Sonarr, Radarr and Lidarr releases in one list. The keys are secret settings; it contacts only the addresses typed into it.
-- login through a reverse proxy (Authelia, Authentik forward auth)
+- [x] **login through a reverse proxy (v0.19):** forward auth from Authelia, Authentik or Nginx Proxy Manager with an auth provider; the user-name header is believed only from the proxy addresses the owner lists, and writes still need the CSRF header. Off by default.
 - [x] **per-group layouts (v0.17):** each group shows its apps as tiles (the default), a **list** (one row per app with its description and status) or **compact** (small icons with names); picked in edit mode next to the group name. Widgets placed in such a group take the full width. Kept in the history, backups, duplicated pages and MCP (`update_group` with `layout`, `list_apps` shows it).
 - ~~uptime history and response-time sparklines on tiles~~ dropped (2026-12-15): the current up/down status is enough, and Uptime Kuma does uptime history well; link it as an app instead.
 - [x] **notification center (v0.15):** a bell in the header (admin only, never shown to visitors) with read/unread and the last 200 notifications (30 days). Sources, each with its own *Bell* and *Push* switch in *Settings → Notifications*: apps down for 5 minutes and back up (groups can be left out), AI requests waiting for approval, changes an AI made without approval (linked to History), new detected apps (checked every 10 minutes), API tokens expiring within a week, and new CasaDash and plugin versions (off by default: it makes CasaDash ask GitHub every 12 hours). Push to Discord webhooks and generic JSON webhooks, with a test button and quiet hours. Webhook addresses and tokens are secrets: masked, left out of backups, state and diagnostics. Still open: ntfy and Gotify (a generic webhook reaches both through e.g. Apprise), plugin errors, per-app (not only per-group) health switches, a finished update or backup.

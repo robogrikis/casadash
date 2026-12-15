@@ -31,7 +31,6 @@ import (
 	"github.com/robogrikis/casadash/internal/hoststats"
 	"github.com/robogrikis/casadash/internal/importer"
 	"github.com/robogrikis/casadash/internal/store"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -52,6 +51,7 @@ type Server struct {
 	uploadDir string
 	web       fs.FS
 	secure    bool // set Secure on cookies
+	oidc      *oidcClient
 
 	mu     sync.Mutex
 	docker map[string]*docker.Client
@@ -137,6 +137,7 @@ func New(o Options) (*Server, error) {
 		natives: natives, legacy: legacy, starter: o.Starter, codeDir: code, catalogURL: pluginCatalogURL,
 		version: o.Version, dataDir: o.DataDir, started: time.Now(), logs: o.Logs, releaseURL: latestReleaseAPI, weatherURL: weatherAPI, geoURL: geoAPI, iconClient: http.DefaultClient,
 		scanDial: tcpOpen, scanNets: ownNetworks, notifier: newNotifier(), updaterDir: o.UpdaterDir,
+		oidc:    newOIDC(),
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
@@ -157,6 +158,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/auth/setup", s.handleSetup)
 	m.HandleFunc("POST /api/auth/login", s.handleLogin)
 	m.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	m.HandleFunc("GET /api/auth/oidc/start", s.handleOIDCStart)
+	m.HandleFunc("GET "+oidcCallbackPath, s.handleOIDCCallback)
 	m.HandleFunc("GET /api/widgets/host", s.handleHost)
 	m.HandleFunc("GET /api/weather", s.handleWeather)
 	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
@@ -171,39 +174,51 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("/.well-known/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
 
 	// admin
-	a := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireAuth(h)) }
-	a("GET /api/settings", s.handleGetSettings)
+	a := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireRole(store.RoleOwner, h)) }
+	viewer := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireRole(store.RoleViewer, h)) }
+	// editors change the dashboard: pages, groups, apps, the appearance and
+	// CasaDash's own widgets (the handlers refuse plugin widgets to them)
+	ed := func(p string, h http.HandlerFunc) { m.Handle(p, s.requireRole(store.RoleEditor, h)) }
+	ed("GET /api/settings", s.handleGetSettings)
 	// changes to the dashboard are recorded in the history (history.go);
 	// risky ones take a restore point first
 	rec := func(p string, h http.HandlerFunc) { a(p, s.recorded(h, "")) }
+	recE := func(p string, h http.HandlerFunc) { ed(p, s.recorded(h, "")) }
 	risky := func(p, reason string, h http.HandlerFunc) { a(p, s.recorded(h, reason)) }
-	rec("PUT /api/settings", s.handlePutSettings)
-	a("GET /api/theme", s.handleThemeExport)
-	a("POST /api/theme/check", s.handleThemeCheck)
-	rec("POST /api/theme", s.handleThemeApply)
-	a("POST /api/auth/password", s.handlePassword)
-	rec("POST /api/groups", s.handleCreateGroup)
-	rec("PUT /api/groups/{id}", s.handleRenameGroup)
-	rec("DELETE /api/groups/{id}", s.handleDeleteGroup)
-	rec("POST /api/tiles", s.handleCreateTile)
-	rec("PUT /api/tiles/{id}", s.handleUpdateTile)
-	rec("DELETE /api/tiles/{id}", s.handleDeleteTile)
-	rec("PUT /api/tiles/{id}/size", s.handleTileSize)
+	riskyE := func(p, reason string, h http.HandlerFunc) { ed(p, s.recorded(h, reason)) }
+	recE("PUT /api/settings", s.handlePutSettings)
+	ed("GET /api/theme", s.handleThemeExport)
+	ed("POST /api/theme/check", s.handleThemeCheck)
+	recE("POST /api/theme", s.handleThemeApply)
+	viewer("POST /api/auth/password", s.handlePassword)
+	a("GET /api/users", s.handleUsers)
+	a("POST /api/users", s.handleUserCreate)
+	a("PUT /api/users/{id}", s.handleUserUpdate)
+	a("DELETE /api/users/{id}", s.handleUserDelete)
+	a("GET /api/signin", s.handleSignInGet)
+	a("PUT /api/signin", s.handleSignInPut)
+	recE("POST /api/groups", s.handleCreateGroup)
+	recE("PUT /api/groups/{id}", s.handleRenameGroup)
+	recE("DELETE /api/groups/{id}", s.handleDeleteGroup)
+	recE("POST /api/tiles", s.handleCreateTile)
+	recE("PUT /api/tiles/{id}", s.handleUpdateTile)
+	recE("DELETE /api/tiles/{id}", s.handleDeleteTile)
+	recE("PUT /api/tiles/{id}/size", s.handleTileSize)
 	a("POST /api/widgets/plugin/{id}/action", s.handleWidgetAction)
 	a("GET /api/plugins/catalog", s.handlePluginCatalog)
 	a("PUT /api/plugins/repos", s.handlePluginRepos)
-	rec("PUT /api/order", s.handleOrder)
-	a("POST /api/upload", s.handleUpload)
-	a("GET /api/uploads", s.handleUploadList)
-	a("DELETE /api/uploads/{name}", s.handleUploadDelete)
-	a("POST /api/uploads/{name}/mute", s.handleUploadMute)
+	recE("PUT /api/order", s.handleOrder)
+	ed("POST /api/upload", s.handleUpload)
+	ed("GET /api/uploads", s.handleUploadList)
+	ed("DELETE /api/uploads/{name}", s.handleUploadDelete)
+	ed("POST /api/uploads/{name}/mute", s.handleUploadMute)
 	a("GET /api/weather/places", s.handleWeatherPlaces)
 	risky("POST /api/import/homepage", "Before importing a homepage config", s.handleImportHomepage)
-	rec("POST /api/pages", s.handleCreatePage)
-	rec("PUT /api/pages/order", s.handlePageOrder)
-	rec("PUT /api/pages/{id}", s.handleUpdatePage)
-	risky("DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
-	rec("POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
+	recE("POST /api/pages", s.handleCreatePage)
+	recE("PUT /api/pages/order", s.handlePageOrder)
+	recE("PUT /api/pages/{id}", s.handleUpdatePage)
+	riskyE("DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
+	recE("POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
 	a("GET /api/export", s.handleExport)
 	a("GET /api/diagnostics", s.handleDiagnostics)
 	a("GET /api/about", s.handleAbout)
@@ -216,14 +231,14 @@ func (s *Server) Handler() http.Handler {
 	a("DELETE /api/suggestions/dismissed", s.handleRestoreAll)
 	a("POST /api/plugins/widgets/{id}/dismiss", s.handleSuggestionDismiss)
 	a("DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
-	a("GET /api/plugins", s.handlePluginsList)
+	ed("GET /api/plugins", s.handlePluginsList)
 	a("POST /api/plugins", s.handlePluginInstall)
 	rec("DELETE /api/plugins/{id}", s.handlePluginUninstall)
-	rec("POST /api/plugins/widgets", s.handleWidgetCreate)
-	rec("PUT /api/plugins/widgets/order", s.handleWidgetOrder)
-	rec("PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
-	rec("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
-	a("POST /api/plugins/test", s.handleWidgetTest)
+	recE("POST /api/plugins/widgets", s.handleWidgetCreate)
+	recE("PUT /api/plugins/widgets/order", s.handleWidgetOrder)
+	recE("PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
+	recE("DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
+	ed("POST /api/plugins/test", s.handleWidgetTest)
 	a("POST /api/test/docker", s.handleTestDocker)
 	a("GET /api/tokens", s.handleTokenList)
 	a("POST /api/tokens", s.handleTokenCreate)
@@ -239,9 +254,9 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/notifications/read", s.handleNotificationsRead)
 	a("DELETE /api/notifications", s.handleNotificationsClear)
 	a("POST /api/notifications/test", s.handleNotifyTest)
-	a("GET /api/history", s.handleHistory)
-	a("POST /api/history/{id}/undo", s.handleUndo)
-	a("POST /api/history/points", s.handleSaveRestorePoint)
+	ed("GET /api/history", s.handleHistory)
+	ed("POST /api/history/{id}/undo", s.handleUndo)
+	ed("POST /api/history/points", s.handleSaveRestorePoint)
 	a("POST /api/history/points/{id}/restore", s.handleRestorePoint)
 
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpErr(w, http.StatusNotFound, "not found") })
@@ -281,143 +296,6 @@ func securityHeaders(h http.Handler) http.Handler {
 	})
 }
 
-// ---------- auth ----------
-
-type authData struct {
-	Hash string `json:"hash"`
-}
-
-func (s *Server) authConfigured(ctx context.Context) bool {
-	var a authData
-	ok, _ := s.store.GetJSON(ctx, "auth", &a)
-	return ok && a.Hash != ""
-}
-
-func (s *Server) isAuthed(r *http.Request) bool {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return false
-	}
-	return s.store.ValidSession(r.Context(), c.Value)
-}
-
-// requireAuth checks the session and, for writes, a custom header. Browsers can't send custom
-// headers cross-site without a CORS preflight (which we never allow), so this blocks CSRF.
-func (s *Server) requireAuth(h http.HandlerFunc) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.isAuthed(r) {
-			httpErr(w, http.StatusUnauthorized, "login required")
-			return
-		}
-		if r.Method != http.MethodGet && r.Header.Get("X-CasaDash") != "1" {
-			httpErr(w, http.StatusForbidden, "missing X-CasaDash header")
-			return
-		}
-		h(w, r)
-	})
-}
-
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request) error {
-	tok, err := s.store.NewSession(r.Context(), sessionTTL)
-	if err != nil {
-		return err
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.secure || r.TLS != nil,
-		SameSite: http.SameSiteLaxMode, MaxAge: int(sessionTTL.Seconds()),
-	})
-	return nil
-}
-
-func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-CasaDash") != "1" {
-		httpErr(w, http.StatusForbidden, "missing X-CasaDash header")
-		return
-	}
-	if s.authConfigured(r.Context()) {
-		httpErr(w, http.StatusConflict, "already set up")
-		return
-	}
-	var body struct{ Password string }
-	if err := readJSON(r, &body); err != nil || len(body.Password) < 8 {
-		httpErr(w, http.StatusBadRequest, "password must be at least 8 characters")
-		return
-	}
-	if err := s.setPassword(r.Context(), body.Password); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.startSession(w, r); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) setPassword(ctx context.Context, pw string) error {
-	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	return s.store.SetJSON(ctx, "auth", authData{Hash: string(h)})
-}
-
-func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-CasaDash") != "1" {
-		httpErr(w, http.StatusForbidden, "missing X-CasaDash header")
-		return
-	}
-	var body struct{ Password string }
-	if err := readJSON(r, &body); err != nil {
-		httpErr(w, http.StatusBadRequest, "bad request")
-		return
-	}
-	var a authData
-	if ok, _ := s.store.GetJSON(r.Context(), "auth", &a); !ok {
-		httpErr(w, http.StatusConflict, "not set up")
-		return
-	}
-	if bcrypt.CompareHashAndPassword([]byte(a.Hash), []byte(body.Password)) != nil {
-		time.Sleep(700 * time.Millisecond) // slow down guessing
-		httpErr(w, http.StatusUnauthorized, "wrong password")
-		return
-	}
-	if err := s.startSession(w, r); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(cookieName); err == nil {
-		s.store.DeleteSession(r.Context(), c.Value)
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Current, New string }
-	if err := readJSON(r, &body); err != nil || len(body.New) < 8 {
-		httpErr(w, http.StatusBadRequest, "new password must be at least 8 characters")
-		return
-	}
-	var a authData
-	_, _ = s.store.GetJSON(r.Context(), "auth", &a)
-	if bcrypt.CompareHashAndPassword([]byte(a.Hash), []byte(body.Current)) != nil {
-		httpErr(w, http.StatusUnauthorized, "current password is wrong")
-		return
-	}
-	if err := s.setPassword(r.Context(), body.New); err != nil {
-		httpErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.store.DeleteAllSessions(r.Context())
-	_ = s.startSession(w, r)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
 // ---------- state & settings ----------
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -433,7 +311,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.loadSettings(ctx)
-	authed := s.isAuthed(r)
+	me, authed := s.identify(r)
+	owner := authed && me.Role == store.RoleOwner
 	ps := s.loadPlugins(ctx)
 	v := s.viewFor(ctx, authed, st, ps, pages, groups)
 
@@ -458,7 +337,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		g.Tiles = tiles
 		visGroups = append(visGroups, g)
 	}
-	widgets := s.visibleWidgets(ps, v, authed)
+	widgets := s.visibleWidgets(ps, v, owner)
 	placed := []string{}
 	for ref := range v.placed {
 		if v.widget(ref) {
@@ -474,7 +353,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"placed":      placed, // widgets in a group, so not in the side column
 		"hostVisible": st.Widgets.Host && v.widget("host"),
 		"authed":      authed,
-		"suggests":    authed && s.pluginSuggests(r.Context(), ps),
+		"user":        stateUser(me, authed, s.loadSignIn(ctx)),
+		"suggests":    owner && s.pluginSuggests(r.Context(), ps),
+		"sso":         ssoButton(s.loadSignIn(ctx)),
 		"needsSetup":  !s.authConfigured(r.Context()),
 		"dockerEndpoints": func() []map[string]string {
 			out := []map[string]string{}
@@ -499,7 +380,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.loadSettings(r.Context()).admin())
+	st := s.loadSettings(r.Context())
+	if !isOwnerCtx(r.Context()) {
+		writeJSON(w, http.StatusOK, editorSettings(st))
+		return
+	}
+	writeJSON(w, http.StatusOK, st.admin())
 }
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -513,6 +399,12 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prev := s.loadSettings(r.Context())
+	if !isOwnerCtx(r.Context()) {
+		// editors change the title and the appearance only
+		title, look := st.Title, st.Appearance
+		st = prev
+		st.Title, st.Appearance = title, look
+	}
 	st.normalize(prev)
 	if err := s.store.SetJSON(r.Context(), "settings", st); err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
@@ -521,6 +413,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.docker = map[string]*docker.Client{}
 	s.mu.Unlock()
+	if !isOwnerCtx(r.Context()) {
+		writeJSON(w, http.StatusOK, editorSettings(st))
+		return
+	}
 	writeJSON(w, http.StatusOK, st.admin())
 }
 

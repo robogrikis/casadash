@@ -43,7 +43,17 @@ func TestDiagnosticsHidesPrivateData(t *testing.T) {
 	if code, out := call(t, s.handleWidgetData, "GET", "/", nil, "id", wid); code != 200 || out["error"] == nil {
 		t.Fatalf("expected a failed run: %d %v", code, out)
 	}
+	// sign-in settings and user names stay out too
+	const ssoSecret = "sso-0123456789abcdef-test"
+	if err := s.store.SetJSON(ctx, "signin", SignIn{OIDC: OIDCConfig{Issuer: "https://auth.example.invalid/app", ClientID: "client-0123456789abcdef-test",
+		ClientSecret: ssoSecret, PublicURL: "https://dash2.example.invalid"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.CreateUser(ctx, store.User{Name: "kid@example.org", Role: store.RoleViewer}); err != nil {
+		t.Fatal(err)
+	}
 	logger := log.New(ring, "", 0)
+	logger.Printf("sso: %s from %s with %s refused", "kid@example.org", "https://auth.example.invalid/app", ssoSecret)
 	logger.Printf("agent %s token %s failed at 192.168.1.77, nas.example.invalid and owner@example.com", "docker1.example.invalid", agentToken)
 
 	req := httptest.NewRequest("GET", "/api/diagnostics", nil)
@@ -54,7 +64,7 @@ func TestDiagnosticsHidesPrivateData(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Disposition"), "casadash-diagnostics-") {
 		t.Fatalf("%d %v", rec.Code, rec.Header())
 	}
-	for _, leak := range []string{agentToken, testPulseToken, "example.invalid", "192.168.1.77", "owner@example.com", tileName, "Private Group"} {
+	for _, leak := range []string{agentToken, testPulseToken, "example.invalid", "192.168.1.77", "owner@example.com", tileName, "Private Group", ssoSecret, "client-0123456789abcdef-test", "kid@example.org"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("report contains %q:\n%s", leak, body)
 		}

@@ -128,7 +128,14 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 // adminRequest returns a request carrying a valid session cookie.
 func adminRequest(t *testing.T, s *Server, method, target string) *http.Request {
 	t.Helper()
-	tok, err := s.store.NewSession(context.Background(), time.Hour)
+	owner, err := s.store.Owner(context.Background())
+	if err != nil {
+		owner, err = s.store.CreateUser(context.Background(), store.User{Name: "admin", Role: store.RoleOwner})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.store.NewSession(context.Background(), owner.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

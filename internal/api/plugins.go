@@ -229,6 +229,18 @@ type pluginView struct {
 
 func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	ps := s.loadPlugins(r.Context())
+	if !isOwnerCtx(r.Context()) {
+		// editors: CasaDash's own widgets only
+		widgets := []pluginWidget{}
+		for _, wd := range ps.Widgets {
+			if builtinPkgs[wd.Plugin] != nil {
+				widgets = append(widgets, wd)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"installed": []pluginView{}, "available": []pluginView{}, "widgets": widgets,
+			"repos": []string{}, "builtin": builtinManifests})
+		return
+	}
 	installed := []pluginView{}
 	have := map[string]bool{}
 	for _, ip := range ps.Installed {
@@ -509,6 +521,10 @@ func (s *Server) handleWidgetCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ps := s.loadPlugins(r.Context())
+	if !mayUseWidget(r.Context(), body.Plugin) {
+		httpErr(w, http.StatusForbidden, errOwnerWidget)
+		return
+	}
 	m := s.manifestFor(ps, body.Plugin)
 	if m == nil {
 		httpErr(w, http.StatusBadRequest, "plugin not installed")
@@ -544,6 +560,10 @@ func (s *Server) handleWidgetUpdate(w http.ResponseWriter, r *http.Request) {
 		wd := &ps.Widgets[i]
 		if wd.ID != id {
 			continue
+		}
+		if !mayUseWidget(r.Context(), wd.Plugin) {
+			httpErr(w, http.StatusForbidden, errOwnerWidget)
+			return
 		}
 		m := s.manifestFor(ps, wd.Plugin)
 		if m == nil {
@@ -581,6 +601,12 @@ func (s *Server) handleWidgetUpdate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleWidgetDelete(w http.ResponseWriter, r *http.Request) {
 	ps := s.loadPlugins(r.Context())
 	id := r.PathValue("id")
+	for _, wd := range ps.Widgets {
+		if wd.ID == id && !mayUseWidget(r.Context(), wd.Plugin) {
+			httpErr(w, http.StatusForbidden, errOwnerWidget)
+			return
+		}
+	}
 	out := ps.Widgets[:0]
 	for _, wd := range ps.Widgets {
 		if wd.ID != id {
@@ -645,6 +671,10 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !mayUseWidget(r.Context(), body.Plugin) {
+		httpErr(w, http.StatusForbidden, errOwnerWidget)
+		return
+	}
 	ps := s.loadPlugins(r.Context())
 	m := s.manifestFor(ps, body.Plugin)
 	if m == nil {
@@ -688,7 +718,7 @@ type widgetSummary struct {
 	Private bool             `json:"private,omitempty"`
 }
 
-func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSummary {
+func (s *Server) visibleWidgets(ps pluginState, v view, owner bool) []widgetSummary {
 	out := []widgetSummary{}
 	for _, wd := range ps.Widgets {
 		if !wd.Enabled || !v.widget("plugin:"+wd.ID) {
@@ -702,7 +732,7 @@ func (s *Server) visibleWidgets(ps pluginState, v view, authed bool) []widgetSum
 		if p := s.pluginPkg(ps, wd.Plugin); p != nil && p.UI != "" {
 			ws.UI = true
 		}
-		if authed {
+		if owner { // actions are the owner's
 			ws.Actions = m.Actions
 		}
 		out = append(out, ws)
@@ -806,7 +836,7 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 	res := s.plugEng.Get(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
 	s.keepState(r.Context(), wd, res.State)
 	out := *res
-	if s.isAuthed(r) {
+	if s.isOwner(r) {
 		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
 	} else {
 		// Suggestions are for the admin. Errors name the addresses behind

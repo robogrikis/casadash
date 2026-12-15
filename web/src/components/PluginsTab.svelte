@@ -41,7 +41,7 @@
   }
   onMount(() => {
     load()
-    loadCatalog()
+    if (store.isOwner) loadCatalog()
   })
   const REVIEW = 'https://github.com/robogrikis/casadash/blob/main/docs/plugin-review.md'
   const OFFICIAL = 'https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/'
@@ -338,6 +338,7 @@
 
   <h4>Part of CasaDash</h4>
   <div class="card">
+    {#if store.isOwner}
     <div class="bi">
       <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
     </div>
@@ -345,6 +346,7 @@
       <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
+    {/if}
     {#each data?.builtin ?? [] as m (m.id)}
       <div class="bi col">
         <span><strong>{m.name}</strong> · {m.description}</span>
@@ -368,7 +370,9 @@
     {/each}
   </div>
 
-  {#if !data}
+  {#if !store.isOwner}
+    <p class="muted small">Plugins and their widgets are managed by the owner.</p>
+  {:else if !data}
     <p class="muted">Loading…</p>
   {:else}
     <h4>Installed</h4>

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -129,7 +128,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite: serialize writers, plenty for a dashboard
-	if _, err := db.Exec(schema + tokenSchema + historySchema + notifySchema); err != nil {
+	if _, err := db.Exec(schema + tokenSchema + historySchema + notifySchema + userSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
@@ -153,6 +152,7 @@ func migrate(db *sql.DB) error {
 		{"pages", "look", "TEXT NOT NULL DEFAULT ''"},
 		{"groups", "layout", "TEXT NOT NULL DEFAULT ''"},
 		{"groups", "page_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"sessions", "user_id", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, c.table, c.col).Scan(&n); err != nil {
@@ -585,36 +585,12 @@ func (s *Store) SetJSON(ctx context.Context, key string, v any) error {
 	return err
 }
 
-// ---- sessions ----
-
-func (s *Store) NewSession(ctx context.Context, ttl time.Duration) (string, error) {
-	b := make([]byte, 32)
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	tok := hex.EncodeToString(b)
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires < ?`, time.Now().Unix())
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(token, expires) VALUES(?,?)`, tok, time.Now().Add(ttl).Unix())
-	return tok, err
-}
-
-func (s *Store) ValidSession(ctx context.Context, tok string) bool {
-	if tok == "" {
-		return false
-	}
-	var exp int64
-	if err := s.db.QueryRowContext(ctx, `SELECT expires FROM sessions WHERE token=?`, tok).Scan(&exp); err != nil {
-		return false
-	}
-	return exp > time.Now().Unix()
-}
-
-func (s *Store) DeleteSession(ctx context.Context, tok string) {
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token=?`, tok)
-}
-
-func (s *Store) DeleteAllSessions(ctx context.Context) {
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions`)
+	return hex.EncodeToString(b), nil
 }
 
 func affected(res sql.Result, err error) error {

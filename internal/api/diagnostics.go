@@ -165,6 +165,21 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 	for _, a := range widgetAddresses(s.loadPlugins(ctx)) {
 		red.Address(a)
 	}
+	// sign-in (signin.go): the provider and the client secret; user names
+	// can be email addresses
+	si := s.loadSignIn(ctx)
+	red.Address(si.OIDC.Issuer)
+	red.Address(si.OIDC.PublicURL)
+	red.Address(si.Proxy.LogoutURL)
+	red.Secret(si.OIDC.ClientSecret)
+	red.Secret(si.OIDC.ClientID)
+	if us, err := s.store.Users(ctx); err == nil {
+		for _, u := range us {
+			if len(u.Name) >= 3 && u.Name != "admin" {
+				red.Secret(u.Name)
+			}
+		}
+	}
 	red.Address(st.Appearance.Wallpaper)
 	red.Address(st.Appearance.Fallback)
 	if pages, err := s.store.Pages(ctx); err == nil {

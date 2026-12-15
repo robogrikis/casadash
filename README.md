@@ -34,6 +34,15 @@ A fast homelab dashboard you set up **entirely from the browser**.
 - **About and updates.** **Settings → About** shows the versions, links to the project, and whether a newer CasaDash is out (checked only while that tab is open, at most twice a day), with its release notes. Installed with `install.sh` (LXC, VM)? An **Update** button installs it for you: the download is checked against the release checksums, the database is backed up and the old version kept, and if the new one doesn't start, the old one is put back by itself. With Docker it shows the command to pull the new image.
 - **Small and simple.** One Go binary with an embedded Svelte UI and SQLite. No Node at runtime.
 
+## Users and sign-in
+
+Out of the box nothing changes: you log in with the admin password, as before. Everything below is optional and off until you turn it on in **Settings → Users** (only the owner sees that tab).
+
+- **Several users.** You are the *owner* (the admin password; after an update your account is called `admin`). Add people as **editors** (they change pages, groups, apps, the appearance and CasaDash's own Links, Notes and Embed widgets, and can undo their own changes) or **viewers** (they see private pages and apps, and change nothing). Only the owner manages users, plugins, Docker, API tokens, backups, notifications and AI approvals. They log in with their name and password; the owner can still leave the name empty. The history shows who made each change.
+- **Single sign-on (OpenID Connect).** For Authentik, Authelia, Keycloak, Pocket ID and other OpenID providers: create an OAuth2/OpenID client there with the *Redirect URI* that the Users tab shows (`https://<your dashboard>/api/auth/oidc/callback`), then fill in the provider address (issuer), client ID and secret. A *Sign in with …* button appears on the login form. People sign in as the CasaDash user with the same user name (or verified email); unknown people are refused unless you let CasaDash add them as viewers or editors.
+- **Login through a reverse proxy (forward auth).** If Authelia, Authentik or Nginx Proxy Manager with an auth provider already signs people in, it can pass the user name in a header (`Remote-User` for Authelia, `X-authentik-username` for Authentik). CasaDash believes that header **only** on connections that come straight from the proxy addresses you list; never from anyone else, and never through `X-Forwarded-For`. Make sure CasaDash can't be reached around the proxy.
+- **Your way back in.** The password login always works, also while single sign-on is on and the provider is down or misconfigured: open the login form and type the owner password (leave the name empty).
+
 ## Run it with Docker Compose
 
 1. Create a compose stack from [`docker-compose.yml`](docker-compose.yml): paste it into Dockge or Portainer, or save it in a folder and run `docker compose up -d`.
@@ -135,7 +144,8 @@ Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,impo
 
 ## Security notes
 
-- Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard.
+- Changes need a login: a bcrypt password, an HttpOnly session cookie and a custom-header CSRF guard. The guard also applies to people signed in by single sign-on or a reverse proxy. Editors and viewers can only do what their role allows; the server checks it on every request.
+- Users, their password hashes and the sign-in settings (with the single sign-on client secret) are never in backups or the diagnostics report. The client secret is never sent back to the browser.
 - Docker access goes through the token-protected CasaDash agent, which only allows listing, starting, stopping and restarting containers.
 - Docker agent tokens and plugin passwords or API keys stay on the server. They are never sent to the browser and are left out of backups. Visitors who aren't logged in don't see Docker host addresses either.
 - You choose what visitors who aren't logged in can see: pages are private until you tick *Visible without login*, and any app or widget can be made private. The server enforces this; private things are never sent to a visitor's browser. Host stats have their own switch (**Settings → Widgets → Visitors**).

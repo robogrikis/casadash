@@ -274,7 +274,8 @@
     const onHash = () => (hash = decodeURIComponent(location.hash.slice(1)))
     window.addEventListener('hashchange', onHash)
     store.load().then(() => {
-      if (store.state?.needsSetup) store.loginOpen = true
+      // first run, or back from a single sign-on that failed
+      if (store.state?.needsSetup || new URLSearchParams(location.search).has('login_error')) store.loginOpen = true
     })
     store.loadHealth()
     const h = every(() => store.loadHealth(), 15000)
@@ -414,6 +415,7 @@
 
   function toggleEdit() {
     store.requireAuth(() => {
+      if (!store.canEdit) return
       store.editing = !store.editing
       query = ''
     })
@@ -450,16 +452,18 @@
         </div>
       {/if}
       <div class="spacer"></div>
-      {#if st.authed}
+      {#if store.isOwner}
         <!-- always there for the admin: the network scan lives in this panel -->
         <button class="icon-btn" title="Detected apps (Docker, plugins, network scan)" aria-label="Detected apps" onclick={() => (store.dockerOpen = true)}><Icon name="box" /></button>
         <NotifyBell />
       {/if}
-      <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
-        <Icon name={store.editing ? 'check' : 'edit'} />
-      </button>
+      {#if !st.authed || store.canEdit}
+        <button class="icon-btn" class:active={store.editing} title={store.editing ? 'Done editing' : 'Edit dashboard'} aria-label={store.editing ? 'Done editing' : 'Edit dashboard'} onclick={toggleEdit}>
+          <Icon name={store.editing ? 'check' : 'edit'} />
+        </button>
+      {/if}
       <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="gear" /></button>
-      <button class="icon-btn" title={st.authed ? 'Logged in' : 'Log in'} aria-label={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
+      <button class="icon-btn" title={st.authed ? `Logged in${st.user && st.user.role !== 'owner' ? ' as ' + st.user.name : ''}` : 'Log in'} aria-label={st.authed ? 'Logged in' : 'Log in'} onclick={() => (st.authed ? (store.settingsOpen = true) : (store.loginOpen = true))}>
         <Icon name={st.authed ? 'unlock' : 'lock'} />
       </button>
     </header>
@@ -559,11 +563,13 @@
               <h2>{page.name} is empty</h2>
               <p class="muted">Add a group, then apps or widgets to it.</p>
             {/if}
-            {#if st.authed}
+            {#if store.canEdit}
               <div class="row">
                 <button class="btn primary" onclick={() => store.requireAuth(() => (store.tileEditor = { tile: {} }))}><Icon name="plus" /> Add app</button>
                 <button class="btn" onclick={addGroup}><Icon name="plus" /> Add group</button>
-                <button class="btn" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="upload" /> Import from homepage</button>
+                {#if store.isOwner}
+                  <button class="btn" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="upload" /> Import from homepage</button>
+                {/if}
               </div>
             {/if}
           </div>
@@ -680,7 +686,7 @@
 {#if store.loginOpen}<LoginModal onclose={() => (store.loginOpen = false)} />{/if}
 {#if store.settingsOpen}<SettingsDrawer onclose={() => (store.settingsOpen = false)} />{/if}
 {#if store.dockerOpen}<DockerPanel onclose={() => (store.dockerOpen = false)} />{/if}
-{#if store.state?.authed}<ActionRequests />{/if}
+{#if store.isOwner}<ActionRequests />{/if}
 {#if store.tileEditor}
   <TileEditor tile={store.tileEditor.tile} groupId={store.tileEditor.groupId} onclose={() => (store.tileEditor = null)} />
 {/if}

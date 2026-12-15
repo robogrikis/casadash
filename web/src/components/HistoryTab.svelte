@@ -81,7 +81,13 @@
     await load()
   }
 
-  const who = (e: HistoryEntry) => (e.actor === 'you' ? 'You' : e.actor ? `${e.actor} (AI)` : 'CasaDash')
+  // "you" is the owner; other people are named; AI assistants by their token's name
+  const me = $derived(store.state?.user)
+  const mine = (e: HistoryEntry) => (e.actor === 'you' ? store.isOwner : e.source !== 'mcp' && e.actor === me?.name)
+  const who = (e: HistoryEntry) =>
+    mine(e) ? 'You' : e.actor === 'you' ? 'The owner' : e.source === 'mcp' ? `${e.actor} (AI)` : e.actor || 'CasaDash'
+  // editors undo their own changes; the owner undoes any
+  const mayUndo = (e: HistoryEntry) => store.isOwner || mine(e)
 </script>
 
 <p class="muted small">
@@ -107,7 +113,7 @@
               {#if !e.undoable}· <span class="tag">can't be undone</span>{/if}
             </div>
           </div>
-          {#if e.undoable && !e.undoneBy}
+          {#if e.undoable && !e.undoneBy && mayUndo(e)}
             <button class="btn small" disabled={busy} onclick={() => undo(e)}><Icon name="undo" /> Undo</button>
           {/if}
         </div>
@@ -124,13 +130,15 @@
             <p>{blocked.error}.</p>
             {#if blocked.conflicts.length}
               <ul class="lines">
-                {#each blocked.conflicts as c (c.id)}<li>{c.summary} <span class="muted">({c.actor === 'you' ? 'you' : c.actor})</span></li>{/each}
+                {#each blocked.conflicts as c (c.id)}<li>{c.summary} <span class="muted">({c.actor === 'you' ? (store.isOwner ? 'you' : 'the owner') : c.actor})</span></li>{/each}
               </ul>
             {/if}
             <div class="row">
-              <button class="btn small danger" disabled={busy} onclick={() => undo(e, true)}>
-                {blocked.conflicts.length ? `Undo this and ${blocked.conflicts.length} later` : 'Undo anyway'}
-              </button>
+              {#if store.isOwner}
+                <button class="btn small danger" disabled={busy} onclick={() => undo(e, true)}>
+                  {blocked.conflicts.length ? `Undo this and ${blocked.conflicts.length} later` : 'Undo anyway'}
+                </button>
+              {/if}
               <button class="btn small" onclick={() => (blocked = null)}>Cancel</button>
             </div>
           </div>
@@ -156,7 +164,7 @@
           <div>{p.reason}</div>
           <div class="muted small">{when(p.at)}</div>
         </div>
-        <button class="btn small" disabled={busy} onclick={() => restore(p)}>Go back</button>
+        {#if store.isOwner}<button class="btn small" disabled={busy} onclick={() => restore(p)}>Go back</button>{/if}
       </li>
     {/each}
   </ul>
