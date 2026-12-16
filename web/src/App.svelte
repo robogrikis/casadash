@@ -960,7 +960,15 @@
     gap: 8px;
     justify-content: center;
     flex-wrap: wrap;
-    margin: -12px auto 22px;
+    margin: 20px auto 22px;
+  }
+  /* only tucked up into the clock and search block's bottom margin when that
+     block is there: a page can hide all of it, then the tabs sit under the header */
+  .hero + .pagetabs {
+    margin-top: -12px;
+  }
+  .top + main {
+    margin-top: 20px;
   }
   .pagetab {
     display: inline-flex;
@@ -1309,11 +1317,14 @@
       justify-content: flex-start;
       overflow-x: auto;
       scrollbar-width: none;
-      margin: -14px -14px 18px;
+      margin: 14px -14px 18px;
       padding: 0 14px;
       /* faded edges: there is more to scroll to */
       mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 28px), transparent);
       -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 28px), transparent);
+    }
+    .hero + .pagetabs {
+      margin-top: -14px;
     }
     .page {
       --tile: 100px;
