@@ -39,6 +39,7 @@
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     display: grid;
+    grid-template-columns: minmax(0, 1fr); /* the panel never grows wider than the screen */
     place-items: center;
     padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
       max(20px, env(safe-area-inset-left));
@@ -46,6 +47,7 @@
   }
   .panel {
     width: min(var(--w), 100%);
+    min-width: 0;
     max-height: calc(100vh - 40px);
     max-height: calc(100dvh - 40px); /* phones: the visible height, without the browser bars */
     display: flex;

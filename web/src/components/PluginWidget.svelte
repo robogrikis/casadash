@@ -1,3 +1,10 @@
+<script module lang="ts">
+  import type { WidgetResult as Result } from '../lib/api'
+  // what each widget showed last (in this tab only), so switching pages
+  // shows it at once while it refreshes, instead of "Loading…"
+  const last = new Map<string, Result>()
+</script>
+
 <script lang="ts">
   // Renders one plugin widget. Data comes from the server, which fetches
   // and caches it; this only polls the cached result. A plugin with its own
@@ -13,7 +20,9 @@
   import { markdown } from '../lib/markdown'
 
   let { w }: { w: WidgetSummary } = $props()
-  let res = $state<WidgetResult | null>(null)
+  // keyed by who is signed in too, so nothing carries over to another login
+  const cacheKey = () => `${store.state?.user?.id ?? 0}:${w.id}`
+  let res = $state<WidgetResult | null>(last.get(cacheKey()) ?? null)
   let err = $state('')
   let frame = $state<HTMLIFrameElement>()
   let frameH = $state(120)
@@ -26,6 +35,7 @@
   async function tick() {
     try {
       res = await api.get<WidgetResult>(`/api/widgets/plugin/${encodeURIComponent(w.id)}`)
+      last.set(cacheKey(), res)
       err = ''
     } catch (e) {
       err = (e as Error).message

@@ -16,6 +16,7 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 - [x] behind Nginx Proxy Manager over HTTPS (`CASADASH_SECURE_COOKIE=1`): checked with v0.18, including installing it as an app on a phone
 - [x] mobile layout (v0.18): the dashboard, edit mode, Settings (every tab), the app editor and the theme dialog checked at phone (375 px) and tablet (768 px) widths in Chromium; fixed the edit bar and group header on phones, and room for the notch and status bar when installed
 - [ ] Safari / WebKit (iPhone, iPad, macOS): deferred by the user (2026-12-15) until it is needed; dragging on a real touch screen not tested either
+- [x] phone fixes (v0.19.2), from a recording of the installed app on Android: drawers and the notification list stay on screen, nothing makes the page wider than the screen, two columns of apps and full-width widgets that fit their content, one solid edit bar, arrows and hold-to-drag for rearranging, the open page's tab centred with faded edges, clearer text on other people's pages, widgets keep their last data while switching pages. Checked at 360 and 375 px in Chromium
 - [ ] installing the PWA on a real phone (Android and iPhone)
 
 ## Planned / ideas

@@ -152,6 +152,17 @@
     box-shadow: var(--shadow);
     overflow: hidden;
   }
+  /* phones: under the header, the full width, whatever button the bell is */
+  @media (max-width: 600px) {
+    .panel {
+      position: fixed;
+      top: calc(64px + env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      right: max(10px, env(safe-area-inset-right));
+      width: auto;
+      max-height: calc(100dvh - 90px - env(safe-area-inset-top));
+    }
+  }
   .head {
     display: flex;
     align-items: center;

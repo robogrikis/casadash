@@ -4,6 +4,7 @@
   --text-dim: rgba(244, 246, 251, 0.68);
   --glass: rgba(22, 26, 36, 0.52);
   --glass-strong: rgba(20, 24, 33, 0.94);
+  --solid: rgb(20, 24, 33); /* bars that stay over content */
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-hover: rgba(255, 255, 255, 0.14);
   --input: rgba(255, 255, 255, 0.08);
@@ -26,6 +27,7 @@
   --text-dim: rgba(27, 33, 48, 0.66);
   --glass: rgba(255, 255, 255, 0.58);
   --glass-strong: rgba(250, 251, 254, 0.96);
+  --solid: rgb(250, 251, 254);
   --glass-border: rgba(20, 30, 60, 0.1);
   --glass-hover: rgba(255, 255, 255, 0.85);
   --input: rgba(20, 30, 60, 0.06);
@@ -43,6 +45,10 @@ html,
 body {
   margin: 0;
   min-height: 100%;
+  /* Nothing may make the page wider than the screen: on Android, a page
+     that is wider stretches the area fixed panels are placed in, so the
+     settings drawer and other panels end up off-screen. */
+  overflow-x: clip;
 }
 
 button,

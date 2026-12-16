@@ -109,7 +109,11 @@
   let pageBar = $state<HTMLElement>()
   $effect(() => {
     void page?.id
-    queueMicrotask(() => pageBar?.querySelector<HTMLElement>('.pagetab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+    // centre it in the bar (sideways only: the page itself doesn't move)
+    requestAnimationFrame(() => {
+      const tab = pageBar?.querySelector<HTMLElement>('.pagetab.active')
+      if (pageBar && tab && pageBar.scrollWidth > pageBar.clientWidth) pageBar.scrollLeft = tab.offsetLeft - (pageBar.clientWidth - tab.offsetWidth) / 2
+    })
   })
 
   let showHost = $derived(!!st?.settings.widgets.host && (st.authed || st.hostVisible) && page?.look?.host !== false)
@@ -189,11 +193,15 @@
   let tileMin = $derived(innerW <= 900 ? 100 : ap?.tileSize === 's' ? 94 : ap?.tileSize === 'l' ? 146 : 118)
   let rowH = $derived.by(() => {
     const desc = ap?.descriptions ?? true
+    if (innerW <= 600) return desc ? 112 : 96 // phones: two columns of shorter tiles
     if (ap?.tileSize === 's') return 96
     if (ap?.tileSize === 'l') return desc ? 172 : 148
     return desc ? 138 : 114
   })
-  let cols = $derived(Math.max(1, Math.floor((groupsW + GAP) / (tileMin + GAP))))
+  // phones: apps in two columns, widgets the full width at their content's
+  // height; the sizes set on a wider screen stay for wider screens
+  let phone = $derived(innerW <= 600)
+  let cols = $derived(phone ? (groupsW >= 2 * tileMin + GAP ? 2 : 1) : Math.max(1, Math.floor((groupsW + GAP) / (tileMin + GAP))))
   let cellW = $derived(cols > 0 ? (groupsW - (cols - 1) * GAP) / cols : tileMin)
 
   function cellsOf(t: Tile): [number, number] {
@@ -202,9 +210,20 @@
   }
   function span(t: Tile, g?: Group) {
     const [w, h] = cellsOf(t)
+    // phones: widgets the full width and as tall as their content, apps one row
+    if (phone) return t.widget ? 'grid-column: 1 / -1' : g?.layout ? '' : `grid-column: span ${Math.min(w, cols)}`
     // list and compact groups: apps take one cell, widgets the full width
     if (g?.layout) return t.widget ? `grid-column: 1 / -1; height: ${h * rowH + (h - 1) * GAP}px` : ''
     return `grid-column: span ${Math.min(w, cols)}; grid-row: span ${h}`
+  }
+  // move an app or widget one place within its group (phones: no dragging needed)
+  function moveTile(gi: number, ti: number, dir: -1 | 1) {
+    const tiles = layout[gi].tiles
+    const j = ti + dir
+    if (j < 0 || j >= tiles.length) return
+    ;[tiles[ti], tiles[j]] = [tiles[j], tiles[ti]]
+    dragging = true // keep this order on screen until it's saved
+    saveOrder()
   }
   async function setLayout(g: Group, layout: string) {
     await store.run(() => api.put(`/api/groups/${g.id}`, { name: '', layout }))
@@ -478,7 +497,7 @@
     <button class="btn" onclick={() => store.load()}>Retry</button>
   </div>
 {:else if st}
-  <div class="page" style="--row: {rowH}px; --gap: {GAP}px" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
+  <div class="page" class:phone style="--row: {rowH}px; --gap: {GAP}px; --cols: {cols}" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
     <header class="top">
       <h1 class="sr-only">{st.settings.title || 'CasaDash'}</h1>
       {#if ap?.brand !== false}
@@ -558,17 +577,24 @@
     {/if}
 
     {#if store.editing && !store.editHere}
+      {@const ownerName = page?.owner ? (st?.owners?.[page.owner] ?? 'Someone') : ''}
       <div class="editbar glass">
         <Icon name="lock" />
-        <span class="hint">This page isn’t yours to change.{store.can('own_pages') ? ' Make your own with + My page.' : ''}</span>
+        <span class="hint">
+          {#if page?.owner && store.isAdmin}{ownerName}’s own page: only they change it. You can remove it.
+          {:else if page?.owner}{ownerName}’s own page: only they change it.
+          {:else}This page isn’t yours to change.{/if}
+        </span>
         <span class="spacer"></span>
+        {#if page?.owner && store.isAdmin}<button class="btn small danger" onclick={() => deletePage(page!)}><Icon name="trash" /> Remove</button>{/if}
+        {#if store.can('own_pages')}<button class="btn small" onclick={() => addPage(true)}><Icon name="plus" /> My page</button>{/if}
         <button class="btn small primary" onclick={toggleEdit}>Done</button>
       </div>
     {/if}
     {#if store.editHere}
       <div class="editbar glass">
         <Icon name="edit" />
-        <span class="hint">Edit mode: drag to reorder or move between groups, drag a corner to resize.</span>
+        <span class="hint">{phone ? 'Hold an app to drag it, or use its arrows.' : 'Edit mode: drag to reorder or move between groups, drag a corner to resize.'}</span>
         <span class="spacer"></span>
         <button class="btn small" onclick={() => (store.tileEditor = { tile: {} })}><Icon name="plus" /> App</button>
         <button class="btn small" onclick={addGroup}><Icon name="plus" /> Group</button>
@@ -617,7 +643,9 @@
           <div class="empty glass">
             {#if !store.editsPage(page)}
               <h2>Nothing here yet</h2>
-              {#if st.authed && store.can('own_pages')}
+              {#if page.owner && page.owner !== store.me}
+                <p class="muted">{st.owners?.[page.owner] ?? 'Someone'} hasn’t added anything to their page yet.</p>
+              {:else if st.authed && store.can('own_pages')}
                 <p class="muted">You can make a page of your own: turn on edit mode and use <strong>+ My page</strong>.</p>
               {/if}
             {:else if pages.length === 1 && (st.groups ?? []).length === 0}
@@ -668,7 +696,14 @@
                 class="grid"
                 class:list={g.layout === 'list'}
                 class:compact={g.layout === 'compact'}
-                use:dndzone={{ items: layout[gi].tiles, flipDurationMs: FLIP, type: 'tile', dropTargetStyle: { outline: '2px dashed var(--accent)', borderRadius: '18px' } }}
+                use:dndzone={{
+                  items: layout[gi].tiles,
+                  flipDurationMs: FLIP,
+                  type: 'tile',
+                  dropTargetStyle: { outline: '2px dashed var(--accent)', borderRadius: '18px' },
+                  // touch: hold a moment to drag, so a swipe still scrolls the page
+                  delayTouchStart: 350,
+                }}
                 onconsider={(e) => consider(gi, e)}
                 onfinalize={(e) => finalize(gi, e)}
               >
@@ -681,9 +716,14 @@
                     {#if t.widget}
                       <GridWidget ref={t.widget} visible={widgetVisible(t.widget)} onremove={() => unplaceWidget(t)} />
                     {:else}
-                      <TileCard tile={t} cells={[Math.min(w, cols), h]} layout={g.layout ?? ''} onedit={() => (store.tileEditor = { tile: t })} ondelete={() => deleteTile(t)} />
+                      <TileCard tile={t} cells={[Math.min(w, cols), phone ? 1 : h]} layout={g.layout ?? ''} onedit={() => (store.tileEditor = { tile: t })} ondelete={() => deleteTile(t)} />
                     {/if}
-                    {#if !g.layout}<ResizeHandle
+                    {#if phone}
+                      <div class="moves" class:app={!t.widget}>
+                        <button class="mini" title="Move earlier" aria-label="Move earlier" disabled={ti === 0} onclick={() => moveTile(gi, ti, -1)}><Icon name="up" /></button>
+                        <button class="mini" title="Move later" aria-label="Move later" disabled={ti === layout[gi].tiles.length - 1} onclick={() => moveTile(gi, ti, 1)}><Icon name="down" /></button>
+                      </div>
+                    {:else if !g.layout}<ResizeHandle
                       w={Math.min(w, cols)}
                       {h}
                       maxW={Math.min(4, cols)}
@@ -724,7 +764,7 @@
                     {#if t.widget}
                       <GridWidget ref={t.widget} visible={true} onremove={() => {}} />
                     {:else}
-                      <TileCard tile={t} cells={[Math.min(w, cols), h]} layout={g.layout ?? ''} onedit={() => {}} ondelete={() => {}} />
+                      <TileCard tile={t} cells={[Math.min(w, cols), phone ? 1 : h]} layout={g.layout ?? ''} onedit={() => {}} ondelete={() => {}} />
                     {/if}
                   </div>
                 {/each}
@@ -803,6 +843,7 @@
   .brand {
     display: flex;
     align-items: center;
+    min-width: 0; /* a long title shrinks rather than pushing the buttons off-screen */
     gap: 10px;
     font-weight: 700;
     font-size: 17px;
@@ -811,6 +852,27 @@
   .brand img {
     width: 28px;
     height: 28px;
+    flex: none;
+  }
+  .brand > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .top > :global(*) {
+    flex-shrink: 0;
+  }
+  .top > .brand {
+    flex-shrink: 1;
+  }
+  @media (max-width: 420px) {
+    .top {
+      gap: 6px;
+    }
+    .top :global(.icon-btn) {
+      width: 36px;
+      height: 36px;
+    }
   }
   .hero {
     text-align: center;
@@ -870,6 +932,21 @@
   }
   .editbar .hint {
     flex: 1 1 220px;
+  }
+  /* phones: one solid bar (nothing shows through it), the hint small above the buttons */
+  .phone .editbar {
+    background: var(--solid);
+    gap: 6px 8px;
+    padding: 8px 10px;
+    top: max(6px, env(safe-area-inset-top));
+  }
+  .phone .editbar .hint {
+    flex-basis: 100%;
+    font-size: 12.5px;
+    color: var(--text-dim);
+  }
+  .phone .editbar > :global(svg) {
+    display: none;
   }
   .editbar .spacer {
     display: none;
@@ -1070,7 +1147,9 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+    /* as many columns as the script worked out, so a wide app or widget
+       never adds columns past the screen's edge */
+    grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
     grid-auto-rows: var(--row);
     grid-auto-flow: row dense;
     gap: var(--gap);
@@ -1080,6 +1159,45 @@
     position: relative;
     min-width: 0;
     min-height: 0;
+  }
+  /* phones: rows as tall as what's in them (widgets fit their content, up
+     to most of the screen, and scroll inside beyond that) */
+  .phone .grid:not(.list):not(.compact) {
+    grid-auto-rows: minmax(var(--row), auto);
+  }
+  .phone .grid .item {
+    max-height: 75vh;
+    max-height: 75dvh;
+  }
+  .moves {
+    position: absolute;
+    bottom: 6px;
+    right: 6px;
+    z-index: 3;
+    display: flex;
+    gap: 6px;
+  }
+  /* apps: stacked on the left edge, clear of the name and the icon */
+  .moves.app {
+    flex-direction: column;
+    top: 6px;
+    left: 6px;
+    right: auto;
+    bottom: auto;
+  }
+  .moves.app .mini {
+    width: 30px;
+    height: 30px;
+  }
+  .phone .item .lockbadge {
+    top: auto;
+    bottom: 6px;
+  }
+  .moves .mini {
+    width: 34px;
+    height: 34px;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
   }
   .addrow {
     display: flex;
@@ -1193,6 +1311,9 @@
       scrollbar-width: none;
       margin: -14px -14px 18px;
       padding: 0 14px;
+      /* faded edges: there is more to scroll to */
+      mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 28px), transparent);
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 28px), transparent);
     }
     .page {
       --tile: 100px;
