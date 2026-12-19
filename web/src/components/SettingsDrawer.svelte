@@ -47,6 +47,9 @@
   let tab = $state<Tab>(((t: Tab) => (tabOpen[t]?.() ? t : tabOpen.look() ? 'look' : 'account'))((store.settingsTab as Tab) || 'look'))
   store.settingsTab = ''
   let saving = $state(false)
+  // Appearance is judged on the page itself: no tint over it, and on phones
+  // (where the drawer covers the page) the drawer can be put away for a look
+  let peek = $state(false)
   let wpInput = $state<HTMLInputElement>()!
   let fbInput = $state<HTMLInputElement>()!
   let logoInput = $state<HTMLInputElement>()!
@@ -401,7 +404,7 @@
   {/if}
 {/snippet}
 
-<Modal title="Settings" onclose={close} side width={520}>
+<Modal title="Settings" onclose={close} side width={520} clear={tab === 'look'} bind:peek>
   {#if !s}
     <p class="muted">Loading…</p>
   {:else}
@@ -830,6 +833,9 @@
 
   
   {#snippet footer()}
+    {#if tab === 'look' && s}
+      <button class="btn peekbtn" data-peek title="Put the drawer away to see the whole page" onclick={() => (peek = true)}><Icon name="eye" /> Preview</button>
+    {/if}
     {#if tab !== 'import' && tab !== 'tokens' && tab !== 'users' && tab !== 'account' && tab !== 'about'}
       <button class="btn" onclick={close}>Close</button>
       <button class="btn primary" onclick={save} disabled={saving || !s}><Icon name="check" /> Save</button>
@@ -840,6 +846,9 @@
 </Modal>
 
 <style>
+  .peekbtn {
+    margin-right: auto;
+  }
   .profile {
     align-items: flex-end;
   }
