@@ -335,7 +335,14 @@ export interface CatalogEntry {
   icon?: string
   homepage?: string
   kind?: PluginKind
+  /** "" when needs is set: no release runs on this CasaDash */
   manifest: string
+  /** the CasaDash version this plugin needs (none of its releases runs here) */
+  needs?: string
+  /** a newer release than version exists, but it needs a newer CasaDash */
+  later?: { version: string; needs: string }
+  /** newer than the version installed from this repository (compared by the server) */
+  update?: boolean
 }
 
 export interface RepoCatalog {

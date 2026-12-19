@@ -31,7 +31,36 @@ type catalogEntry struct {
 	Icon        string `json:"icon,omitempty"`
 	Homepage    string `json:"homepage,omitempty"`
 	Kind        string `json:"kind,omitempty"` // light, sandboxed or native (as the repository says)
-	Manifest    string `json:"manifest"`       // absolute URL after loading
+	Manifest    string `json:"manifest"`       // absolute URL after loading; "" if Needs is set
+	// As read from the catalog (see docs/plugins.md, "Minimum CasaDash
+	// version"): the CasaDash that version/manifest needs, and every
+	// release with its own minimum. Both are resolved and emptied when the
+	// catalog is loaded: Version, Manifest and Kind then name the newest
+	// release this CasaDash can run.
+	MinCasaDash string           `json:"minCasaDash,omitempty"`
+	Releases    []catalogRelease `json:"releases,omitempty"`
+	// Needs: no release runs on this CasaDash; this version is the oldest
+	// that runs one. Later: a newer release than Version exists but needs a
+	// newer CasaDash.
+	Needs string        `json:"needs,omitempty"`
+	Later *catalogLater `json:"later,omitempty"`
+	// Update (plugin list only): newer than the version installed from
+	// this repository, and runs on this CasaDash.
+	Update bool `json:"update,omitempty"`
+}
+
+// catalogRelease is one version of a plugin in a catalog's "releases".
+type catalogRelease struct {
+	Version     string `json:"version"`
+	Manifest    string `json:"manifest"`
+	Kind        string `json:"kind,omitempty"`
+	MinCasaDash string `json:"minCasaDash,omitempty"`
+	Description string `json:"description,omitempty"` // if it differs from the entry's
+}
+
+type catalogLater struct {
+	Version string `json:"version"`
+	Needs   string `json:"needs"`
 }
 
 type catalogDoc struct {
@@ -86,12 +115,14 @@ func (s *Server) catalogFor(ctx context.Context, raw string) (catalogDoc, error)
 	if !c.at.IsZero() && time.Since(c.at) < ttl {
 		return c.doc, c.err
 	}
-	c.doc, c.err = fetchCatalog(ctx, raw)
+	c.doc, c.err = fetchCatalog(ctx, raw, s.version)
 	c.at = time.Now()
 	return c.doc, c.err
 }
 
-func fetchCatalog(ctx context.Context, raw string) (catalogDoc, error) {
+// fetchCatalog loads a repository's catalog.json and resolves each plugin
+// to the newest release CasaDash version have can run.
+func fetchCatalog(ctx context.Context, raw, have string) (catalogDoc, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	base, err := url.Parse(raw)
@@ -112,27 +143,26 @@ func fetchCatalog(ctx context.Context, raw string) (catalogDoc, error) {
 		API     int            `json:"api"`
 		Name    string         `json:"name"`
 		Plugins []catalogEntry `json:"plugins"`
+		// NewerPlugins: plugins no CasaDash before 0.20 can run. They are
+		// kept out of "plugins" because 0.19 and older would offer them
+		// and then fail to read their manifests.
+		NewerPlugins []catalogEntry `json:"newerPlugins"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&doc); err != nil {
 		return catalogDoc{}, errors.New("plugin catalog is not valid JSON")
 	}
 	out := catalogDoc{Name: clip(doc.Name, 60), Entries: []catalogEntry{}}
-	for _, e := range doc.Plugins {
-		ref, err := url.Parse(e.Manifest)
-		if err != nil || e.ID == "" {
+	seen := map[string]bool{}
+	for _, e := range append(doc.Plugins, doc.NewerPlugins...) {
+		if e.ID == "" || seen[e.ID] {
 			continue
 		}
-		mu := base.ResolveReference(ref)
-		if mu.Scheme != "https" && mu.Scheme != "http" {
+		e, ok := resolveEntry(e, base, have)
+		if !ok {
 			continue
 		}
-		e.Manifest = mu.String()
-		e.Name, e.Description, e.Version = clip(e.Name, 60), clip(e.Description, 300), clip(e.Version, 30)
-		switch e.Kind {
-		case "light", "sandboxed", "native":
-		default:
-			e.Kind = ""
-		}
+		seen[e.ID] = true
+		e.Name, e.Description = clip(e.Name, 60), clip(e.Description, 300)
 		if e.Homepage != "" {
 			if u, err := url.Parse(e.Homepage); err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 				e.Homepage = ""
@@ -144,6 +174,75 @@ func fetchCatalog(ctx context.Context, raw string) (catalogDoc, error) {
 		}
 	}
 	return out, nil
+}
+
+// resolveEntry picks the newest release of a catalog entry that CasaDash
+// version have can run. Without "releases" the entry's own version,
+// manifest and minCasaDash are its only release. If none runs here, the
+// entry comes back with Needs set and no manifest. ok is false if the entry
+// has no usable release at all.
+func resolveEntry(e catalogEntry, base *url.URL, have string) (catalogEntry, bool) {
+	rels := e.Releases
+	if len(rels) == 0 {
+		rels = []catalogRelease{{Version: e.Version, Manifest: e.Manifest, Kind: e.Kind, MinCasaDash: e.MinCasaDash}}
+	}
+	if len(rels) > 50 {
+		rels = rels[:50]
+	}
+	var best, newest *catalogRelease
+	needs := ""
+	for _, r := range rels {
+		ref, err := url.Parse(r.Manifest)
+		if err != nil || r.Manifest == "" {
+			continue
+		}
+		mu := base.ResolveReference(ref)
+		if mu.Scheme != "https" && mu.Scheme != "http" {
+			continue
+		}
+		if _, ok := parseVersion(r.MinCasaDash); r.MinCasaDash != "" && !ok {
+			continue // a requirement we can't read: never offer it
+		}
+		r.Manifest, r.Version = mu.String(), clip(r.Version, 30)
+		switch r.Kind {
+		case "light", "sandboxed", "native":
+		case "":
+			r.Kind = e.Kind
+		default:
+			r.Kind = ""
+		}
+		if newest == nil || newerVersion(r.Version, newest.Version) {
+			newest = &r
+		}
+		if meetsVersion(have, r.MinCasaDash) {
+			if best == nil || newerVersion(r.Version, best.Version) {
+				best = &r
+			}
+		} else if needs == "" || newerVersion(needs, r.MinCasaDash) {
+			needs = r.MinCasaDash
+		}
+	}
+	if newest == nil {
+		return e, false
+	}
+	e.MinCasaDash, e.Releases = "", nil
+	switch e.Kind {
+	case "light", "sandboxed", "native":
+	default:
+		e.Kind = ""
+	}
+	if best == nil {
+		e.Version, e.Manifest, e.Kind, e.Needs = newest.Version, "", newest.Kind, needs
+		return e, true
+	}
+	e.Version, e.Manifest, e.Kind = best.Version, best.Manifest, best.Kind
+	if best.Description != "" {
+		e.Description = best.Description
+	}
+	if newest != best && newerVersion(newest.Version, best.Version) {
+		e.Later = &catalogLater{Version: newest.Version, Needs: newest.MinCasaDash}
+	}
+	return e, true
 }
 
 func unwrapErr(err error) error {
@@ -192,11 +291,15 @@ func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request) {
 			if i == 0 {
 				rc.Name = "casadash-plugins"
 			}
+			root := u[:strings.LastIndex(u, "/")+1]
 			for _, e := range doc.Entries {
 				// plugins compiled into CasaDash install from the list, without
 				// a download; another repository can't offer native code at all
 				if s.native(e.ID) != nil || i > 0 && e.Kind == "native" {
 					continue
+				}
+				if ip, ok := ps.find(e.ID); ok {
+					e.Update = s.offersUpdate(ip, e, root)
 				}
 				rc.Plugins = append(rc.Plugins, e)
 			}
@@ -205,6 +308,22 @@ func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 	writeJSON(w, http.StatusOK, map[string]any{"repos": out})
+}
+
+// offersUpdate: catalog entry e (from the repository published under root)
+// is a newer version of installed plugin ip that this CasaDash can run.
+// Only the repository the plugin came from offers its updates, and only
+// newer versions (by semantic version, never a downgrade or a "different"
+// version).
+func (s *Server) offersUpdate(ip installedPlugin, e catalogEntry, root string) bool {
+	if e.Needs != "" || e.Manifest == "" || ip.Source == sourceNative || !strings.HasPrefix(ip.Source, root) {
+		return false
+	}
+	p := s.pkg(ip)
+	if p == nil || p.Manifest == nil {
+		return false
+	}
+	return newerVersion(e.Version, p.Manifest.Version)
 }
 
 // handlePluginRepos replaces the list of extra plugin repositories.

@@ -3,6 +3,7 @@
   "id": "rss",
   "name": "RSS feed",
   "version": "1.1.0",
+  "minCasaDash": "0.20.0",
   "description": "The latest items from one or more RSS or Atom feeds: news, blogs, release notes, subreddits. As a list, cards with pictures, or compact rows.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",

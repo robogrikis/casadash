@@ -586,7 +586,7 @@ func (s *Server) checkReleases(ctx context.Context) {
 	ps := s.loadPlugins(ctx)
 	for _, e := range doc.Entries {
 		ip, ok := ps.find(e.ID)
-		if !ok || ip.Manifest == nil || !s.verified(ip.Source) || e.Version == "" || !newerVersion("v"+e.Version, "v"+ip.Manifest.Version) {
+		if !ok || ip.Manifest == nil || !s.verified(ip.Source) || e.Needs != "" || e.Version == "" || !newerVersion("v"+e.Version, "v"+ip.Manifest.Version) {
 			continue
 		}
 		s.notify(ctx, store.Notification{Source: "releases", Title: fmt.Sprintf("Plugin %s %s is out", e.Name, e.Version),
