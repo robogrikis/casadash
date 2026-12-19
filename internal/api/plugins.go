@@ -715,6 +715,11 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if m.ID == releasesID {
+		who, _ := userFrom(r.Context())
+		writeJSON(w, http.StatusOK, s.releasesResult(r.Context(), pluginWidget{Plugin: releasesID, Settings: clean}, &who, false))
+		return
+	}
 	res, err := s.plugEng.Run(plugins.WithRun(r.Context(), opts), m, clean)
 	if err != nil {
 		httpErr(w, http.StatusBadGateway, err.Error())
@@ -852,6 +857,14 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 	wd, p, ok := s.visibleWidget(r)
 	if !ok || p.Manifest == nil {
 		httpErr(w, http.StatusNotFound, "widget not found")
+		return
+	}
+	if wd.Plugin == releasesID {
+		var who *identity
+		if id, ok := s.identify(r); ok {
+			who = &id
+		}
+		writeJSON(w, http.StatusOK, s.releasesResult(r.Context(), wd, who, false))
 		return
 	}
 	ps := s.loadPlugins(r.Context())

@@ -165,7 +165,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	if err := affected(tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id)); err != nil {
 		return err
 	}
-	for _, q := range []string{`DELETE FROM sessions WHERE user_id=?`, `DELETE FROM api_tokens WHERE user_id=?`,
+	for _, q := range []string{`DELETE FROM sessions WHERE user_id=?`, `DELETE FROM api_tokens WHERE user_id=?`, `DELETE FROM release_views WHERE user_id=?`,
 		`DELETE FROM groups WHERE page_id IN (SELECT id FROM pages WHERE owner=?)`, `DELETE FROM pages WHERE owner=?`} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
 			return err

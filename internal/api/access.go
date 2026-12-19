@@ -154,6 +154,9 @@ func newWidgetOwner(ctx context.Context, plugin string, own bool) (int64, bool) 
 	if builtinPkgs[plugin] == nil {
 		return 0, id.can(PermPlugins)
 	}
+	if plugin == releasesID { // it makes the server contact other hosts: never a user's own widget
+		return 0, id.can(PermEdit) || id.can(PermPlugins)
+	}
 	if !own && (id.can(PermEdit) || id.can(PermPlugins)) {
 		return 0, true
 	}

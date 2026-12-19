@@ -148,7 +148,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite: serialize writers, plenty for a dashboard
-	if _, err := db.Exec(schema + tokenSchema + historySchema + notifySchema + userSchema); err != nil {
+	if _, err := db.Exec(schema + tokenSchema + historySchema + notifySchema + userSchema + releaseSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}

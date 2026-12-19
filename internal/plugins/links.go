@@ -89,12 +89,18 @@ func clipText(s string, n int) string {
 const MaxNote = 20000
 
 // BuiltinType: widget types of CasaDash's own widgets (links, notes,
-// embed). They fetch nothing: what they show comes from their settings.
-func BuiltinType(t string) bool { return t == "links" || t == "notes" || t == "embed" }
+// embed, releases). The engine fetches nothing for them: what Links, Notes
+// and Embed show comes from their settings; the server fills in Releases
+// (internal/api/releases.go).
+func BuiltinType(t string) bool {
+	return t == "links" || t == "notes" || t == "embed" || t == "releases"
+}
 
 // BuiltinResult: what a built-in widget shows.
 func BuiltinResult(typ string, settings map[string]any) *Result {
 	switch typ {
+	case "releases":
+		return &Result{Type: "releases"}
 	case "notes":
 		text, _ := settings["text"].(string)
 		b, _ := json.Marshal(map[string]any{"text": text})

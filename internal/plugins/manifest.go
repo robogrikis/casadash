@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/robogrikis/casadash/internal/releases"
 )
 
 // APIVersion is the manifest format this CasaDash understands.
@@ -71,7 +73,7 @@ type ActionRequest struct {
 type Field struct {
 	Key         string   `json:"key"`
 	Label       string   `json:"label"`
-	Type        string   `json:"type"` // text url number bool select secret; links (built-in Links widget only)
+	Type        string   `json:"type"` // text url number bool select secret; links, note, projects (built-in widgets only)
 	Required    bool     `json:"required,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	Help        string   `json:"help,omitempty"`
@@ -157,7 +159,7 @@ func (m *Manifest) Validate() error {
 	if !versionRe.MatchString(m.Version) {
 		bad("version must look like 1.2.3")
 	}
-	if m.ID == "links" || m.ID == "notes" || m.ID == "embed" {
+	if m.ID == "links" || m.ID == "notes" || m.ID == "embed" || m.ID == "releases" {
 		bad("id %s is taken by one of CasaDash's own widgets", m.ID)
 	}
 	if len(m.Description) > 300 {
@@ -379,6 +381,13 @@ func (m *Manifest) CleanSettings(in map[string]any) (map[string]any, error) {
 			out[f.Key] = b
 		case "links":
 			l, err := cleanLinks(v)
+			if err != nil {
+				errs = append(errs, f.Label+": "+err.Error())
+				continue
+			}
+			out[f.Key] = l
+		case "projects": // the built-in Releases widget
+			l, err := releases.Clean(v)
 			if err != nil {
 				errs = append(errs, f.Label+": "+err.Error())
 				continue

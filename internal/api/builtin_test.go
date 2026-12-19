@@ -70,7 +70,7 @@ func TestLinksWidget(t *testing.T) {
 
 	// the plugin list shows it as part of CasaDash; it can't be uninstalled
 	_, pl := call("GET", "/api/plugins", nil)
-	if b := pl["builtin"].([]any); len(b) != 3 || b[0].(map[string]any)["id"] != "links" {
+	if b := pl["builtin"].([]any); len(b) != 4 || b[0].(map[string]any)["id"] != "links" {
 		t.Fatalf("builtin: %v", pl["builtin"])
 	}
 	if code, _ := call("DELETE", "/api/plugins/links", nil); code == 200 {

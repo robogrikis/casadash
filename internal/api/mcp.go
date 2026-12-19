@@ -177,7 +177,8 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 		if t == nil {
 			return nil, &rpcError{rpcInvalidParams, "unknown tool " + strconv.Quote(p.Name)}
 		}
-		if who, ok := s.tokenUser(ctx, tok); !ok || !who.can(mcpToolPerm(t.Name)) {
+		who, ok := s.tokenUser(ctx, tok)
+		if !ok || !who.can(mcpToolPerm(t.Name)) {
 			return toolResult(map[string]any{"error": "The CasaDash user this token belongs to (" + cmp.Or(who.Name, "a removed user") + ") isn't allowed to do this. " +
 				"An admin can change their group in CasaDash: Settings → Users."}, true), nil
 		}
@@ -210,6 +211,9 @@ func (s *Server) mcpCall(ctx context.Context, tok store.APIToken, req rpcRequest
 		}
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
+		if t.Name == "releases" { // "new" is per user: the token's
+			ctx = withUser(ctx, who)
+		}
 		out, err := t.run(s, ctx, args)
 		if err != nil {
 			return toolResult(map[string]any{"error": err.Error()}, true), nil
@@ -294,6 +298,12 @@ var mcpTools = []mcpTool{
 		Name: "detected_apps", Title: "Detected apps",
 		Description: "Apps CasaDash found (from Docker containers and plugins) that are not on the dashboard yet and were not dismissed.",
 		run:         (*Server).mcpDetected,
+	},
+	{
+		Name: "releases", Title: "Releases",
+		Description: "What has new releases: the projects tracked in Releases widgets (GitHub, Forgejo / Gitea / Codeberg, Docker Hub, GHCR) with their latest version, when it came out, the version installed here (if known) and whether it is new for the token's user (newer than what they marked as viewed, or than the installed version).",
+		Props:       map[string]any{"new_only": map[string]any{"type": "boolean", "description": "Only projects with a new release."}},
+		run:         (*Server).mcpReleases,
 	},
 	{
 		Name: "host_stats", Title: "Host stats",
@@ -618,8 +628,13 @@ func (s *Server) mcpWidgetData(ctx context.Context, args map[string]any) (map[st
 		if p == nil || p.Manifest == nil || p.Manifest.Widget == nil {
 			return nil, fmt.Errorf("the plugin of widget %q is not installed", want)
 		}
-		res := s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
-		s.keepState(ctx, wd, res.State)
+		var res *plugins.Result
+		if wd.Plugin == releasesID {
+			res = s.releasesResult(ctx, wd, nil, false) // the latest of each project; the releases tool says what is new
+		} else {
+			res = s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
+			s.keepState(ctx, wd, res.State)
+		}
 		r := *res
 		r.Found = nil // for the widget editor only
 		r.Suggestions = s.openSuggestions(ctx, wd, res.Suggestions)

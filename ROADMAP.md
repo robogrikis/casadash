@@ -27,7 +27,7 @@ These are directions, not promises. The order is a rough priority.
 
 Details and the reasons are in [docs/expansion-plan.md](docs/expansion-plan.md).
 
-- [ ] **Releases widget v2:** many projects in one widget, "N new of M tracked", release notes, *mark as viewed* per user, GitHub, Forgejo/Gitea and container tags, optionally compared with the version that runs here
+- [x] **Releases widget v2:** many projects in one widget, "N new of M tracked", release notes, *mark as viewed* per user, GitHub, Forgejo/Gitea and container tags, optionally compared with the version that runs here
 - [ ] **RSS cards with images:** a list, cards or compact layout; a picture only when the feed has one, loaded through CasaDash; several feeds in one widget
 - [ ] **Connections:** a service's address and secrets set up once and shared by its widgets, with a *Test* button and separate internal and external addresses
 - [ ] **Appearance without the dark tint:** while Appearance is open, the drawer doesn't darken or blur the dashboard, so wallpaper, blur and dim can be judged live

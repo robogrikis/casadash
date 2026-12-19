@@ -61,6 +61,7 @@
     if (l === 'history') settings('history')
     else if (l.startsWith('settings:')) settings(l.slice(9))
     else if (l === 'detected') store.dockerOpen = true
+    else if (/^https?:\/\//i.test(l)) window.open(l, '_blank', 'noopener,noreferrer') // e.g. a project's new release
     else if (l.startsWith('app:')) {
       // show the page the app is on
       const id = Number(l.slice(4))

@@ -71,6 +71,7 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 | `list_widgets` | Your plugin widgets: id, plugin, title, whether shown or private, whose they are (users' own widgets), how untitled notes start, and where they are placed. |
 | `widget_data` | What one widget currently shows (by its id or title). |
 | `detected_apps` | Apps CasaDash found (Docker ports with image and compose stack, plugin suggestions, network scan results) that aren't on your dashboard yet. |
+| `releases` | What has new releases: the projects in Releases widgets with their latest version, release date, the installed version (if known) and whether it is new for the token's user. `new_only` lists just the new ones. |
 | `host_stats` | CPU, memory, disk and uptime of the CasaDash machine (only if the host widget is on). |
 | `find_icon` | Icon names from the dashboard-icons collection that match an app, e.g. *jellyfin*. |
 | `network_scan_status` | Whether a network scan is running and what the last one found. |
@@ -103,7 +104,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 | `set_appearance` | Change the title, theme, accent colour, wallpaper (image, colour or gradient), blur, dim, tile size, clock, greeting or logo, or the tile style (`tileCss`, custom CSS for every tile; not per page). With `page`, only that page's own look (plus whether the weather, search bar and host stats show there); `reset` puts settings of that page back to the default. |
 | `upload_image` | Upload an image (up to 5 MB) to the media library, and use it as the wallpaper, the logo or an app's icon. |
 | `install_plugin`, `uninstall_plugin` | Install a plugin built into CasaDash or from the official catalog, or uninstall one with its widgets. **Always waits for your approval**, even for a token that may change things without asking. |
-| `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. CasaDash's own widgets are always there: **Links** (plugin `links`, settings `{"links": [{"name", "url", "icon"}]}`, http(s) only), **Notes** (`notes`, `{"text": "Markdown"}`) and **Embed** (`embed`, `{"url", "height", "scripts"}`). |
+| `add_widget`, `update_widget`, `remove_widget`, `reorder_widgets` | Add a widget of an installed plugin, change its title or settings, show or hide it, place it in a group or back in the side column, remove it, or order the side column. CasaDash's own widgets are always there: **Links** (plugin `links`, settings `{"links": [{"name", "url", "icon"}]}`, http(s) only), **Notes** (`notes`, `{"text": "Markdown"}`) **Embed** (`embed`, `{"url", "height", "scripts"}`) and **Releases** (`releases`, `{"projects": [{"provider": "github", "repo": "owner/name", "installed"}]}`; providers `github`, `forgejo` with `base`, `dockerhub`, `ghcr`). |
 | `undo_change` | Undo a change from the history (with `withLater`, also later changes to the same things). |
 | `action_status` | Check what happened to a request. |
 

@@ -9,7 +9,8 @@
     footer,
     width = 520,
     side = false,
-  }: { title: string; onclose: () => void; children: Snippet; footer?: Snippet; width?: number; side?: boolean } = $props()
+    sheet = false,
+  }: { title: string; onclose: () => void; children: Snippet; footer?: Snippet; width?: number; side?: boolean; sheet?: boolean } = $props()
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') onclose()
@@ -19,7 +20,7 @@
 <svelte:window {onkeydown} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" class:side onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="backdrop" class:side class:sheet onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="panel" role="dialog" aria-modal="true" aria-label={title} style="--w:{width}px">
     <header>
       <h2>{title}</h2>
@@ -73,6 +74,27 @@
     padding-bottom: env(safe-area-inset-bottom);
     border-radius: 20px 0 0 20px;
     animation: slide 0.2s ease;
+  }
+  /* sheet: a drawer from the bottom on phones */
+  @media (max-width: 640px) {
+    .sheet {
+      place-items: end stretch;
+      padding: 0;
+    }
+    .sheet .panel {
+      width: 100%;
+      max-height: 85vh;
+      max-height: 85dvh;
+      padding-bottom: env(safe-area-inset-bottom);
+      border-radius: 20px 20px 0 0;
+      animation: rise 0.2s ease;
+    }
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(40px);
+      opacity: 0;
+    }
   }
   header {
     display: flex;

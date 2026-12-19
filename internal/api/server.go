@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/robogrikis/casadash/internal/plugins"
+	"github.com/robogrikis/casadash/internal/releases"
 	bundled "github.com/robogrikis/casadash/plugins"
 	"io"
 	"io/fs"
@@ -65,10 +66,15 @@ type Server struct {
 	iconFiles  iconFiles
 	iconClient *http.Client // fetches icon files (tests replace it)
 
-	natives     []plugins.Package // compiled into CasaDash
-	legacy      []plugins.Package // Light plugins that shipped inside CasaDash up to 0.7
-	starter     bool              // fresh install: add the release notes feed
-	plugEng     *plugins.Engine
+	natives []plugins.Package // compiled into CasaDash
+	legacy  []plugins.Package // Light plugins that shipped inside CasaDash up to 0.7
+	starter bool              // fresh install: add the release notes feed
+	plugEng *plugins.Engine
+	// the Releases widget's shared cache (releases.go) and container tags
+	rel         *releases.Fetcher
+	relMu       sync.Mutex
+	relTags     map[string]string
+	relTagsAt   time.Time
 	actionLimit rateLimit // widget actions per minute
 	codeDir     string    // .wasm files of installed code plugins, by checksum
 
@@ -141,6 +147,7 @@ func New(o Options) (*Server, error) {
 		scanDial: tcpOpen, scanNets: ownNetworks, notifier: newNotifier(), updaterDir: o.UpdaterDir,
 		oidc:    newOIDC(),
 		plugEng: plugins.NewEngine("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
+		rel:     releases.New("CasaDash/" + o.Version + " (+https://github.com/robogrikis/casadash)"),
 	}
 	s.plugEng.LoadCode = s.loadCode
 	s.plugEng.Natives = runs
@@ -166,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/weather", s.handleWeather)
 	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
 	m.HandleFunc("GET /api/widgets/plugin/{id}/ui", s.handleWidgetUI)
+	m.HandleFunc("GET /api/widgets/plugin/{id}/notes", s.handleReleaseNotes)
 	m.HandleFunc("GET /api/icons", s.handleIcons)
 	m.HandleFunc("GET /uploads/", s.handleUploads)
 
@@ -191,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	need("", "POST /api/auth/password", s.handlePassword)
 	need("", "PUT /api/profile", s.handleProfile)
 	need("", "POST /api/report", s.handleReport)
+	need("", "POST /api/widgets/plugin/{id}/viewed", s.handleReleasesViewed) // per user, not a dashboard change
 	need(anyOf(PermOwnPages, PermEdit), "GET /api/share", s.handleShareTargets)
 
 	// the shared look
@@ -222,6 +231,8 @@ func (s *Server) Handler() http.Handler {
 	rec(widgets, "PUT /api/plugins/widgets/{id}", s.handleWidgetUpdate)
 	rec(anyOf(PermEdit, PermOwnPages, PermPlugins, PermSystem), "DELETE /api/plugins/widgets/{id}", s.handleWidgetDelete)
 	need(widgets, "POST /api/plugins/test", s.handleWidgetTest)
+	need(anyOf(PermEdit, PermPlugins), "POST /api/widgets/plugin/{id}/refresh", s.handleReleasesRefresh)
+	rec(PermPlugins, "POST /api/releases/merge", s.handleReleasesMerge)
 
 	// pictures: wallpapers, icons, avatars
 	need(media, "POST /api/upload", s.handleUpload)

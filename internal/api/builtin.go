@@ -1,9 +1,11 @@
 package api
 
-// CasaDash's own widgets: Links, Notes and Embed. They are part of
-// CasaDash rather than plugins: they fetch nothing on the server, run no
-// code and hold no secrets; what they show is dashboard data the admin
-// typed, like app tiles. They are stored and placed like plugin widgets
+// CasaDash's own widgets: Links, Notes, Embed and Releases. They are part
+// of CasaDash rather than plugins. Links, Notes and Embed fetch nothing on
+// the server, run no code and hold no secrets; what they show is dashboard
+// data the admin typed, like app tiles. Releases (releases.go) reads public
+// release lists through a shared cache and may hold a GitHub token as a
+// secret setting; only people with Edit or Plugins add it. They are stored and placed like plugin widgets
 // (so the visitor rules, history, backups and MCP widget tools apply),
 // with these built-in manifests that are always there.
 
@@ -44,6 +46,7 @@ var builtinManifests = []*plugins.Manifest{
 				Help: "Off: the page shows as a still document, without scripts, forms or its own logins."},
 		},
 	},
+	releasesManifest, // releases.go
 }
 
 // builtinManifest: one of CasaDash's own widgets by id or name, or nil.
@@ -64,7 +67,7 @@ var builtinPkgs = func() map[string]*plugins.Package {
 	return out
 }()
 
-// widgetAddresses: the addresses typed into Links and Embed widgets, for
+// widgetAddresses: the addresses typed into Links, Embed and Releases widgets, for
 // the diagnostics redactor.
 func widgetAddresses(ps pluginState) []string {
 	var out []string
@@ -77,6 +80,12 @@ func widgetAddresses(ps pluginState) []string {
 		case "embed":
 			if u, ok := wd.Settings["url"].(string); ok {
 				out = append(out, u)
+			}
+		case releasesID: // self-hosted Forgejo / Gitea servers
+			for _, p := range widgetProjects(wd) {
+				if p.Base != "" {
+					out = append(out, p.Base)
+				}
 			}
 		}
 	}

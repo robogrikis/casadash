@@ -1,7 +1,8 @@
 <script lang="ts">
   import LinksEditor from './LinksEditor.svelte'
+  import ProjectsEditor from './ProjectsEditor.svelte'
   import { onMount } from 'svelte'
-  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginAction, type PluginField, type PluginManifest, type PluginView, type PluginWidget, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
+  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginAction, type PluginField, type PluginManifest, type PluginView, type PluginWidget, type ReleaseProject, type ReleasesData, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
   import { markdown } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
@@ -136,8 +137,15 @@
   }
 
   const widgetsOf = (id: string) => data?.widgets.filter((w) => w.plugin === id) ?? []
+  // single-repository GitHub releases widgets that one Releases widget can replace
+  let oldReleases = $derived(data?.widgets.filter((w) => w.plugin === 'github-releases' && !w.owner && w.settings.repo) ?? [])
+  async function mergeReleases() {
+    const n = oldReleases.length
+    if (!confirm(`Replace ${n} GitHub releases widget${n === 1 ? '' : 's'} with one Releases widget?`)) return
+    if (await act(() => api.post('/api/releases/merge', {}), `Merged ${n} widget${n === 1 ? '' : 's'} into one Releases widget`)) store.widgetRev++
+  }
   const manifestOf = (id: string) => data?.installed.find((p) => p.manifest.id === id)?.manifest ?? data?.builtin?.find((m) => m.id === id)
-  const empty = (f: PluginField) => (f.type === 'links' ? [] : f.type === 'bool' ? false : '')
+  const empty = (f: PluginField) => (f.type === 'links' || f.type === 'projects' ? [] : f.type === 'bool' ? false : '')
 
   function hosts(m: PluginManifest): string {
     const h = [...(m.permissions?.hosts ?? [])]
@@ -169,6 +177,10 @@
     for (const f of edit.plugin.settings ?? []) {
       const v = edit.values[f.key]
       if (v === '' || v === null || v === undefined) continue
+      if (f.type === 'projects') {
+        settings[f.key] = (v as ReleaseProject[]).filter((p) => p.repo?.trim())
+        continue
+      }
       settings[f.key] = f.type === 'number' ? Number(v) : v
     }
     return { plugin: edit.plugin.id, title: edit.title.trim(), private: !edit.visible, settings }
@@ -263,6 +275,11 @@
         <textarea rows="10" maxlength="20000" bind:value={edit.values[f.key]} placeholder="- Renew the domain in March&#10;- **Backup** the NAS"></textarea>
         {#if f.help}<small>{f.help}</small>{/if}
       </label>
+    {:else if f.type === 'projects'}
+      <div class="field">
+        <span>{f.label}</span>
+        <ProjectsEditor bind:projects={edit.values[f.key] as ReleaseProject[]} />
+      </div>
     {:else if f.type === 'links'}
       <div class="field">
         <span>{f.label}</span>
@@ -319,6 +336,12 @@
       {#if preview.suggestions?.length}
         <button class="link small" onclick={openDetected}>{preview.suggestions.length} found app{preview.suggestions.length === 1 ? '' : 's'} to add →</button>
       {/if}
+      {#if preview.type === 'releases'}
+        {@const rd = preview.data as ReleasesData}
+        <ul class="small">
+          {#each rd.projects.slice(0, 8) as p (p.i)}<li>{p.name}: {#if p.version}<strong>{p.version}</strong>{:else}<span class="err-text">{p.error || 'nothing yet'}</span>{/if}</li>{/each}
+        </ul>
+      {/if}
       {#if preview.items}
         <ul class="small">{#each preview.items.slice(0, 5) as it, i (i)}<li>{it.title}{#if it.meta} <span class="muted">· {it.meta}</span>{/if}</li>{/each}</ul>
       {/if}
@@ -351,7 +374,7 @@
       <button class="link" onclick={() => goto('docker')}>Settings</button>
     </div>
     {/if}
-    {#each data?.builtin ?? [] as m (m.id)}
+    {#each (data?.builtin ?? []).filter((m) => m.id !== 'releases' || store.can('edit') || store.can('plugins')) as m (m.id)}
       <div class="bi col">
         <span><strong>{m.name}</strong> · {m.description}</span>
         {#each widgetsOf(m.id) as w (w.id)}
@@ -360,7 +383,8 @@
             <span class="wt"
               >{w.title || m.name}
               {#if m.id === 'links'}<span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span>{/if}
-              {#if m.id === 'embed'}<span class="muted small">· {w.settings.url}</span>{/if}</span
+              {#if m.id === 'embed'}<span class="muted small">· {w.settings.url}</span>{/if}
+              {#if m.id === 'releases'}<span class="muted small">· {((w.settings.projects as unknown[]) ?? []).length} projects</span>{/if}</span
             >
             {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
@@ -369,6 +393,16 @@
             <button class="icon-btn" title="Remove" onclick={() => removeWidget(w)}><Icon name="trash" /></button>
           </div>
         {/each}
+        {#if m.id === 'releases' && oldReleases.length && store.can('plugins')}
+          <div class="merge">
+            <span class="small">
+              You have {oldReleases.length} single-repository <strong>GitHub releases</strong> widget{oldReleases.length === 1 ? '' : 's'}
+              ({oldReleases.map((w) => w.title || w.settings.repo).join(', ')}). Merge {oldReleases.length === 1 ? 'it' : 'them'} into one Releases widget?
+              It takes the place of the first; the old ones are removed (you can undo it in History).
+            </span>
+            <button class="btn small primary" disabled={busy} onclick={mergeReleases}>Merge into one</button>
+          </div>
+        {/if}
         <button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add {m.name.toLowerCase()} widget</button>
       </div>
     {/each}
@@ -503,6 +537,15 @@
 {/if}
 
 <style>
+  .merge {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px dashed var(--accent);
+  }
   h4 {
     margin: 20px 0 10px;
     font-size: 14px;

@@ -279,7 +279,7 @@ export const api = {
 export interface PluginField {
   key: string
   label: string
-  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret' | 'links' | 'note'
+  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret' | 'links' | 'note' | 'projects'
   required?: boolean
   default?: unknown
   help?: string
@@ -429,7 +429,7 @@ export interface UpdateInfo {
 }
 
 export interface WidgetResult {
-  type: 'list' | 'stats' | 'auto' | 'links' | 'notes' | 'embed'
+  type: 'list' | 'stats' | 'auto' | 'links' | 'notes' | 'embed' | 'releases'
   title?: string
   link?: string
   items?: { title: string; link?: string; meta?: string; icon?: string }[]
@@ -444,6 +444,48 @@ export interface WidgetResult {
   found?: Record<string, string>
   fetched: string
   error?: string
+}
+
+/** One project of a Releases widget (internal/api/releases.go). */
+export interface ReleaseRow {
+  i: number
+  key: string
+  name: string
+  icon: string
+  link: string
+  provider: string
+  version?: string
+  title?: string
+  url?: string
+  published?: string
+  pre?: boolean
+  notes?: boolean
+  /** signed-in users only */
+  installed?: string
+  from?: 'typed' | 'container'
+  status?: 'new' | 'current'
+  error?: string
+}
+
+export interface ReleasesData {
+  tracked: number
+  new: number
+  /** signed in: New / Up to date and mark as viewed */
+  personal: boolean
+  projects: ReleaseRow[]
+}
+
+/** A tracked project as stored in the widget's settings. */
+export interface ReleaseProject {
+  provider: 'github' | 'forgejo' | 'dockerhub' | 'ghcr'
+  repo: string
+  base?: string
+  name?: string
+  icon?: string
+  filter?: string
+  pre?: boolean
+  installed?: string
+  container?: string
 }
 
 export interface WeatherSettings {
@@ -541,6 +583,7 @@ export interface NotifySettings {
   detected: NotifySource
   tokens: NotifySource
   releases: NotifySource
+  projects: NotifySource
   reports: NotifySource
   healthSkip: number[]
   quiet: { on: boolean; from: string; to: string }

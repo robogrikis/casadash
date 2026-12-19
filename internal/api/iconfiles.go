@@ -61,7 +61,7 @@ type iconFiles struct {
 }
 
 // iconsInUse lists the icon names the dashboard shows: apps, plugin
-// widgets and the logo.
+// widgets, the projects in Releases widgets and the logo.
 func (s *Server) iconsInUse(ctx context.Context) map[string]bool {
 	in := map[string]bool{}
 	add := func(n string) {
@@ -79,6 +79,11 @@ func (s *Server) iconsInUse(ctx context.Context) map[string]bool {
 	for _, wd := range ps.Widgets {
 		if m := s.manifestFor(ps, wd.Plugin); m != nil {
 			add(m.Icon)
+		}
+		if wd.Plugin == releasesID && wd.Enabled { // each project's icon
+			for _, p := range widgetProjects(wd) {
+				add(p.IconName())
+			}
 		}
 	}
 	return in

@@ -13,11 +13,12 @@
   // things back: its height, opening an http(s) link, and running one of
   // the plugin's declared actions (which the admin confirms first).
   import { onMount } from 'svelte'
-  import { api, type PluginAction, type WidgetResult, type WidgetSummary } from '../lib/api'
+  import { api, type PluginAction, type ReleasesData, type WidgetResult, type WidgetSummary } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import { every, friendlyError, level } from '../lib/util'
   import AppIcon from './AppIcon.svelte'
   import { markdown } from '../lib/markdown'
+  import ReleasesView from './ReleasesView.svelte'
 
   let { w }: { w: WidgetSummary } = $props()
   // keyed by who is signed in too, so nothing carries over to another login
@@ -225,7 +226,16 @@
         {/each}
       </div>
     {/if}
-    {#if res.type === 'notes'}
+    {#if res.type === 'releases' && res.data}
+      <ReleasesView
+        widget={w.id}
+        data={res.data as ReleasesData}
+        onresult={(r) => {
+          res = r
+          last.set(cacheKey(), r)
+        }}
+      />
+    {:else if res.type === 'notes'}
       {#if note.trim()}
         <div class="note">{@html markdown(note)}</div>
       {:else}

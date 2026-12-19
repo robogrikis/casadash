@@ -8,7 +8,10 @@ package api
 //   - new detected apps (Docker, the network scan, plugins when they run);
 //   - API tokens about to expire;
 //   - new CasaDash releases and plugin updates: off by default, because it
-//     makes CasaDash ask GitHub on its own every 12 hours.
+//     makes CasaDash ask GitHub on its own every 12 hours;
+//   - new releases of the projects in Releases widgets: off by default,
+//     because it makes CasaDash ask their services in the background
+//     (each at most every 6 hours).
 // Push destinations hold their URLs and tokens as secrets: masked for the
 // admin, stripped for visitors, backups and diagnostics.
 
@@ -67,6 +70,7 @@ type NotifySettings struct {
 	Tokens   NotifySource `json:"tokens"`   // API tokens about to expire
 	Releases NotifySource `json:"releases"` // off by default: asks GitHub
 	Reports  NotifySource `json:"reports"`  // problems users report from the dashboard
+	Projects NotifySource `json:"projects"` // new releases in Releases widgets; off by default: asks in the background
 	// HealthSkip: groups whose apps don't notify
 	HealthSkip []int64 `json:"healthSkip"`
 	// Quiet hours: nothing is pushed between From and To (the bell still
@@ -105,6 +109,8 @@ func (n NotifySettings) source(name string) NotifySource {
 		return n.Releases
 	case "reports":
 		return n.Reports
+	case "projects":
+		return n.Projects
 	}
 	return NotifySource{}
 }
@@ -214,6 +220,7 @@ type notifier struct {
 	notified  map[int64]bool // down notification sent
 	lastDet   time.Time
 	lastRel   time.Time
+	lastProj  time.Time
 	lastTok   time.Time
 	client    *http.Client
 	// sent counts pushes; results replaces the health checks (tests)
@@ -354,6 +361,10 @@ func (s *Server) notifyRound(ctx context.Context, now time.Time) {
 	tok := st.Notify.Tokens.On && now.Sub(nt.lastTok) >= time.Hour
 	det := st.Notify.Detected.On && now.Sub(nt.lastDet) >= detectedEvery
 	rel := st.Notify.Releases.On && now.Sub(nt.lastRel) >= releasesEvery
+	proj := st.Notify.Projects.On && now.Sub(nt.lastProj) >= projectsEvery
+	if proj {
+		nt.lastProj = now
+	}
 	if tok {
 		nt.lastTok = now
 	}
@@ -373,6 +384,9 @@ func (s *Server) notifyRound(ctx context.Context, now time.Time) {
 	}
 	if rel {
 		s.checkReleases(ctx)
+	}
+	if proj {
+		s.checkProjects(ctx)
 	}
 }
 
