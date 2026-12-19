@@ -1218,8 +1218,12 @@ func (s *Server) mcpPluginCatalog(ctx context.Context, _ map[string]any) (map[st
 		if s.native(e.ID) != nil || e.Kind == "native" {
 			continue
 		}
-		list = append(list, map[string]any{"id": e.ID, "name": e.Name, "version": e.Version, "description": e.Description,
-			"kind": e.Kind, "installed": have[e.ID]})
+		item := map[string]any{"id": e.ID, "name": e.Name, "version": e.Version, "description": e.Description,
+			"kind": e.Kind, "installed": have[e.ID]}
+		if e.Needs != "" {
+			item["needsCasaDash"] = e.Needs
+		}
+		list = append(list, item)
 	}
 	out["plugins"] = list
 	return out, nil
@@ -1291,11 +1295,14 @@ func (s *Server) planInstallPlugin(ctx context.Context, args map[string]any) (*a
 		return nil, fmt.Errorf("%q is not in the official casadash-plugins catalog (see plugin_catalog). Plugins from other "+
 			"repositories or links can only be installed in CasaDash itself (Settings → Plugins)", want)
 	}
+	if entry.Needs != "" {
+		return nil, fmt.Errorf("%s %s needs CasaDash %s or newer (this is %s): update CasaDash first", entry.Name, entry.Version, entry.Needs, s.version)
+	}
 	if !s.verified(entry.Manifest) {
 		return nil, errors.New("this catalog entry points outside the official repository; install it in CasaDash if you trust it")
 	}
 	// download now, so the approval card can show what the plugin may contact
-	m, readme, ui, code, err := fetchPluginPackage(ctx, entry.Manifest)
+	m, readme, ui, code, err := fetchPluginPackage(ctx, entry.Manifest, s.version)
 	if err != nil {
 		return nil, err
 	}

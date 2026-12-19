@@ -57,12 +57,24 @@
   const installedFrom = (id: string) => data?.installed.find((p) => p.manifest.id === id)
   const repoAvailable = (r: RepoCatalog) => r.plugins.filter((c) => !installedFrom(c.id))
   const repoOf = (src: string) => repos?.find((r) => src.startsWith(r.url.replace(/[^/]*$/, '')))
+  /** The catalog entry of the repository p came from, if it lists p. */
+  function entryFor(p: PluginView) {
+    if (p.native) return null
+    const r = repoOf(p.source)
+    return r?.plugins.find((c) => c.id === p.manifest.id) ?? null
+  }
+  /** An update only when the server says the entry is newer (semantic
+   * version compare) and runs on this CasaDash: never a downgrade. */
   function updateFor(p: PluginView) {
-    for (const r of repos ?? []) {
-      const c = r.plugins.find((c) => c.id === p.manifest.id && c.manifest === p.source)
-      if (c) return c.version !== p.manifest.version ? c : null
-    }
-    return null
+    const c = entryFor(p)
+    return c?.update && c.manifest ? c : null
+  }
+  /** A newer release this CasaDash is too old for. */
+  function laterFor(p: PluginView) {
+    const c = entryFor(p)
+    if (!c) return null
+    if (c.later) return c.later
+    return c.needs && c.version !== p.manifest.version ? { version: c.version, needs: c.needs } : null
   }
   function sourceText(p: PluginView) {
     if (p.native) return 'built in'
@@ -397,6 +409,10 @@
               {@const up = updateFor(p)!}
               <button class="btn small primary update" disabled={busy} onclick={() => installEntry(up, true)}>Update to {up.version}</button>
             {/if}
+            {#if laterFor(p)}
+              {@const l = laterFor(p)!}
+              <div class="muted small">Version {l.version} needs CasaDash {l.needs} or newer: update CasaDash to get it.</div>
+            {/if}
           </div>
         </div>
         {#if p.missing}<p class="err-text small">This plugin's files are missing. Remove it, then install it again.</p>{/if}
@@ -465,10 +481,11 @@
               {#if c.kind}<span class="badge {c.kind}" title={kinds[c.kind].hint}>{kinds[c.kind].name}</span>{/if}
               <span class="muted small">{c.version}</span>
               {#if c.description}<div class="muted small">{c.description}</div>{/if}
+              {#if c.needs}<div class="muted small">Needs CasaDash {c.needs} or newer: update CasaDash to install it.</div>{/if}
             </div>
           </div>
           <div class="row">
-            <button class="btn small primary" disabled={busy} onclick={() => installEntry(c)}><Icon name="download" /> Install</button>
+            <button class="btn small primary" disabled={busy || !c.manifest} title={c.needs ? `Needs CasaDash ${c.needs} or newer` : undefined} onclick={() => installEntry(c)}><Icon name="download" /> Install</button>
             {#if c.homepage}<a class="btn small" href={c.homepage} target="_blank" rel="noopener noreferrer">README</a>{/if}
           </div>
         </div>

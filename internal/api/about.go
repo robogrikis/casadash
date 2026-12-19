@@ -144,6 +144,23 @@ func newerVersion(a, b string) bool {
 	return false
 }
 
+// meetsVersion reports whether CasaDash version have (e.g. "v0.20.1") can
+// run something that needs at least min (e.g. "0.20.0"). No minimum always
+// fits; development builds ("dev") count as new enough for anything; a
+// minimum that isn't a version never fits.
+func meetsVersion(have, min string) bool {
+	if min == "" {
+		return true
+	}
+	if _, ok := parseVersion(min); !ok {
+		return false
+	}
+	if _, ok := parseVersion(have); !ok {
+		return true
+	}
+	return !newerVersion(min, have)
+}
+
 func parseVersion(v string) ([3]int, bool) {
 	var out [3]int
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")

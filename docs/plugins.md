@@ -74,6 +74,7 @@ Before you install a plugin from someone else, read [Checking a plugin before yo
 ### Fields
 
 - `id`: lowercase letters, digits and `-`, unique. `version`: semver. `api`: manifest format version (1).
+- `minCasaDash` (optional, CasaDash 0.20+): the oldest CasaDash release that can run this version of the plugin, e.g. `"0.20.0"`. Set it whenever the manifest uses something an older CasaDash doesn't know (a new field, setting type or template function): CasaDash refuses manifests with fields it doesn't know. See [Minimum CasaDash version](#minimum-casadash-version).
 - `settings[]`: generates the settings form. `type` is one of `text`, `url`, `number`, `bool`, `select` (with `options`) or `secret`. Optional: `required`, `default`, `help`, `placeholder`, `pattern` (regex the value must match), `min`/`max` (numbers).
 - `fetch`: `url` (template), optional `headers` (templates, e.g. `{"X-Api-Key": "{{apiKey}}"}`), `format` (`json` or `feed`), and `every` (cache time, at least `30s`; default `5m`).
 - `widget`: `type` is `list` or `stats`.
@@ -294,6 +295,38 @@ A repository's `catalog.json`:
 ```
 
 `manifest` is relative to the catalog. `kind` is `light` or `sandboxed`; entries that claim `native` are ignored for repositories other than casadash-plugins (native code can't be downloaded). To publish your own repository, put your plugins' folders and a `catalog.json` on any web server (a GitHub branch works, like casadash-plugins does); `go run ./tools/dist` in a copy of casadash-plugins builds both. Users add the catalog's link in **Settings → Plugins → Plugin repositories**; your plugins are then shown as *not verified*.
+
+Updates: CasaDash offers *Update to x* only when the repository the plugin was installed from lists a **newer** version (semantic version compare, the same as for CasaDash releases: `1.10.0` is newer than `1.9.0`), and only one that runs on this CasaDash. It never offers an older or merely different version. Release notifications follow the same rules.
+
+### Minimum CasaDash version
+
+A plugin version can need a newer CasaDash, for example RSS 1.1.0 uses manifest fields that CasaDash 0.20 added. CasaDash 0.19 and older don't know `minCasaDash` and refuse manifests with unknown fields, so a catalog has to keep such versions out of what they read. The catalog format stays `api: 1` and only gains fields that 0.19 ignores (it reads `id`, `name`, `version`, `description`, `icon`, `homepage`, `kind` and `manifest` of each entry in `plugins` and nothing else):
+
+```json
+{
+  "api": 1,
+  "name": "casadash-plugins",
+  "plugins": [
+    { "id": "rss", "name": "RSS feed", "version": "1.0.0", "kind": "light", "manifest": "rss/manifest.json",
+      "releases": [
+        { "version": "1.1.0", "manifest": "rss/1.1.0/manifest.json", "kind": "light", "minCasaDash": "0.20.0" },
+        { "version": "1.0.0", "manifest": "rss/1.0.0/manifest.json", "kind": "light" }
+      ] }
+  ],
+  "newerPlugins": [
+    { "id": "fresh", "name": "Fresh", "version": "1.0.0", "kind": "light", "manifest": "fresh/manifest.json", "minCasaDash": "0.20.0" }
+  ]
+}
+```
+
+- An entry's own `version`, `manifest` and `kind` are what CasaDash 0.19 and older see: the newest version **without** a `minCasaDash`.
+- `releases` (optional) lists every version a CasaDash may pick, with its own `manifest`, `kind` and `minCasaDash`. CasaDash 0.20 and newer install and offer the newest release whose `minCasaDash` is at most its own version. Without `releases`, the entry itself is the only release, with the entry's `minCasaDash` if it has one.
+- `newerPlugins` holds plugins that have no version for CasaDash before 0.20. 0.19 never reads it; 0.20+ reads it like `plugins` (an id already in `plugins` wins).
+- When no release of a plugin runs on this CasaDash, Settings → Plugins still lists it, as *Needs CasaDash x or newer*, without an Install button. When a newer release exists than the one this CasaDash can run, the installed plugin says which CasaDash it needs.
+- CasaDash also checks the manifest's own `minCasaDash` when installing from any link, and names the version it needs instead of the unknown field when an older-style parse fails, so a plugin for a newer CasaDash is never half-installed.
+- A development build (`dev`) counts as new enough for everything.
+
+Keep the version older CasaDash installs at the same `manifest` path it always had (`<id>/manifest.json` for casadash-plugins), since installed plugins and install links point there. casadash-plugins does this in `tools/dist`: a plugin's folder holds its newest version, earlier versions that older CasaDash still needs live in `plugins/<id>/older/<version>/` (Light plugins only), every version is published at `dist/<id>/<version>/`, and `dist/<id>/` holds the newest version without a `minCasaDash`.
 
 ## Phases
 
