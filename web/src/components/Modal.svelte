@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { tick } from 'svelte'
   import Icon from './Icon.svelte'
 
   let {
@@ -10,18 +11,51 @@
     width = 520,
     side = false,
     sheet = false,
-  }: { title: string; onclose: () => void; children: Snippet; footer?: Snippet; width?: number; side?: boolean; sheet?: boolean } = $props()
+    clear = false,
+    peek = $bindable(false),
+  }: {
+    title: string
+    onclose: () => void
+    children: Snippet
+    footer?: Snippet
+    width?: number
+    side?: boolean
+    sheet?: boolean
+    /** no tint or blur over the page, and a click beside the panel doesn't
+        close it: for settings whose effect on the page should be seen live */
+    clear?: boolean
+    /** the panel is put away so the whole page shows; a button brings it back */
+    peek?: boolean
+  } = $props()
+
+  let back = $state<HTMLButtonElement>()
+  let panel = $state<HTMLDivElement>()
+  // keyboard focus follows the panel: to the "back" button while peeking,
+  // and into the panel again afterwards
+  let was = false
+  $effect(() => {
+    const p = peek
+    if (p === was) return
+    was = p
+    tick().then(() => {
+      if (p) back?.focus()
+      else (panel?.querySelector<HTMLElement>('[data-peek]') ?? panel)?.focus()
+    })
+  })
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose()
+    if (e.key !== 'Escape') return
+    // Escape first brings a put-away panel back, so nothing is lost by accident
+    if (peek) peek = false
+    else onclose()
   }
 </script>
 
 <svelte:window {onkeydown} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" class:side class:sheet onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="panel" role="dialog" aria-modal="true" aria-label={title} style="--w:{width}px">
+<div class="backdrop" class:side class:sheet class:clear class:peek onclick={(e) => !clear && e.target === e.currentTarget && onclose()}>
+  <div class="panel" bind:this={panel} tabindex="-1" role="dialog" aria-modal="true" aria-label={title} style="--w:{width}px" inert={peek}>
     <header>
       <h2>{title}</h2>
       <button class="icon-btn" onclick={onclose} aria-label="Close"><Icon name="x" /></button>
@@ -29,6 +63,9 @@
     <div class="body">{@render children()}</div>
     {#if footer}<footer>{@render footer()}</footer>{/if}
   </div>
+  {#if peek}
+    <button class="btn primary back" bind:this={back} onclick={() => (peek = false)}><Icon name="gear" /> Back to {title.toLowerCase()}</button>
+  {/if}
 </div>
 
 <style>
@@ -46,7 +83,21 @@
       max(20px, env(safe-area-inset-left));
     animation: fade 0.15s ease;
   }
+  /* the page stays as it is: wallpaper, blur and dim are seen live.
+     The layer still catches clicks (nothing on the page opens by accident
+     while settings are unsaved), but the wheel and touch still scroll it. */
+  .clear {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .panel:focus {
+    outline: none;
+  }
   .panel {
+    transition:
+      transform 0.2s ease,
+      opacity 0.2s ease;
     width: min(var(--w), 100%);
     min-width: 0;
     max-height: calc(100vh - 40px);
@@ -95,6 +146,18 @@
       transform: translateY(40px);
       opacity: 0;
     }
+  }
+  .peek .panel {
+    transform: translateX(105%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .back {
+    position: fixed;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(16px, env(safe-area-inset-bottom));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    animation: fade 0.15s ease;
   }
   header {
     display: flex;
