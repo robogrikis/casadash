@@ -725,7 +725,16 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	// a test run isn't cached, so its pictures can't be served through
+	// CasaDash; leave them out rather than let the browser load them
+	out := *res
+	if len(out.Items) > 0 {
+		out.Items = append([]plugins.Item(nil), out.Items...)
+		for i := range out.Items {
+			out.Items[i].Image = ""
+		}
+	}
+	writeJSON(w, http.StatusOK, &out)
 }
 
 // ---------- public ----------
@@ -870,14 +879,15 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 	ps := s.loadPlugins(r.Context())
 	res := s.plugEng.Get(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
 	s.keepState(r.Context(), wd, res.State)
-	out := *res
+	out := withImageLinks(*res, wd.ID)
 	if id, ok := s.identify(r); ok && id.can(PermPlugins) {
 		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
 	} else {
-		// Suggestions are for the admin. Errors name the addresses behind
-		// the widget; visitors don't need them.
+		// Suggestions are for the admin. Errors and warnings name the
+		// addresses behind the widget; visitors don't need them.
 		out.Suggestions = nil
 		out.Found = nil
+		out.Warning = ""
 		if out.Error != "" {
 			out.Error = visitorWidgetError
 		}

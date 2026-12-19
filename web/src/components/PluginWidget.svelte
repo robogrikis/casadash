@@ -148,6 +148,14 @@
     if (!!store.suggesting[w.id] !== has) store.suggesting[w.id] = has
   })
 
+  // list widgets: pictures that failed to load are left out (no placeholder)
+  let broken = $state<Record<string, boolean>>({})
+  let layout = $derived(res?.layout ?? 'list')
+  let lines = $derived(Math.max(0, Math.min(3, res?.lines ?? 0)))
+  let target = $derived(res?.sameTab ? undefined : '_blank')
+  const metaOf = (it: { meta?: string; source?: string }) => [it.source, it.meta].filter(Boolean).join(' · ')
+  const pic = (it: { image?: string }) => (it.image && it.image.startsWith('/api/') && !broken[it.image] ? it.image : '')
+
   let title = $derived(w.title || res?.title || w.name || w.plugin)
   let problem = $derived(err || res?.error || '')
   // Notes and Embed (CasaDash's own widgets): what they show is in data
@@ -186,6 +194,9 @@
   </header>
   {#if problem}
     <p class="err-text small" title={store.state?.authed ? problem : undefined}>{friendlyError(problem)}</p>
+  {/if}
+  {#if res?.warning && !problem}
+    <p class="muted small warning" title={res.warning}>⚠ {res.warning}</p>
   {/if}
   {#if w.ui}
     <div class="frame">
@@ -274,16 +285,51 @@
       </ul>
     {:else if res.type === 'list' && !res.items?.length}
       <p class="muted small">Nothing yet.</p>
+    {:else if res.items?.length && layout === 'cards'}
+      <ul class="cards" style="--lines: {lines}">
+        {#each res.items as it, i (i)}
+          {@const img = pic(it)}
+          <li>
+            <svelte:element this={it.link ? 'a' : 'div'} class="card" href={it.link} {target} rel={it.link ? 'noopener noreferrer' : undefined}>
+              {#if img}
+                <img src={img} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => (broken[img] = true)} />
+              {/if}
+              <span class="t">{it.title}</span>
+              {#if metaOf(it)}<span class="muted small m">{metaOf(it)}</span>{/if}
+              {#if lines && it.text}<span class="muted small x">{it.text}</span>{/if}
+            </svelte:element>
+          </li>
+        {/each}
+      </ul>
+    {:else if res.items?.length && layout === 'compact'}
+      <ul class="compact" style="--lines: {lines}">
+        {#each res.items as it, i (i)}
+          {@const img = pic(it)}
+          <li>
+            <svelte:element this={it.link ? 'a' : 'div'} class="row" href={it.link} {target} rel={it.link ? 'noopener noreferrer' : undefined}>
+              {#if img}
+                <img src={img} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => (broken[img] = true)} />
+              {/if}
+              <span class="body">
+                <span class="t">{it.title}</span>
+                {#if metaOf(it)}<span class="muted small">{metaOf(it)}</span>{/if}
+                {#if lines && it.text}<span class="muted small x">{it.text}</span>{/if}
+              </span>
+            </svelte:element>
+          </li>
+        {/each}
+      </ul>
     {:else if res.items?.length}
-      <ul>
+      <ul style="--lines: {lines}">
         {#each res.items as it, i (i)}
           <li>
             {#if it.link}
-              <a href={it.link} target="_blank" rel="noopener noreferrer">{it.title}</a>
+              <a href={it.link} {target} rel="noopener noreferrer">{it.title}</a>
             {:else}
               <span>{it.title}</span>
             {/if}
-            {#if it.meta}<span class="muted small">{it.meta}</span>{/if}
+            {#if metaOf(it)}<span class="muted small">{metaOf(it)}</span>{/if}
+            {#if lines && it.text}<span class="muted small x">{it.text}</span>{/if}
           </li>
         {/each}
       </ul>
@@ -380,6 +426,104 @@
   }
   li a:hover {
     color: var(--accent);
+  }
+  .warning {
+    margin: 0 0 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* summary text: --lines lines (0 to 3), cut with … */
+  .x {
+    display: -webkit-box;
+    -webkit-line-clamp: var(--lines, 2);
+    line-clamp: var(--lines, 2);
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.4;
+  }
+  /* Cards: fill the widget's width, one column in the side column, two or
+     three in a wider group cell, never more than three */
+  ul.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(max(200px, calc((100% - 24px) / 3)), 1fr));
+    gap: 12px;
+  }
+  ul.cards li,
+  ul.compact li {
+    padding: 0;
+    border-top: none;
+  }
+  .card,
+  .row {
+    -webkit-line-clamp: none;
+    line-clamp: none;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    height: 100%;
+    text-decoration: none;
+    color: inherit;
+    border-radius: 10px;
+    padding: 0 0 4px;
+  }
+  .card img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 10px;
+    background: var(--input);
+    margin-bottom: 5px;
+  }
+  .card .t,
+  .row .t {
+    font-weight: 600;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  a.card:hover .t,
+  a.row:hover .t {
+    color: var(--accent);
+  }
+  a.card:hover img {
+    filter: brightness(1.08);
+  }
+  /* Compact: small thumbnail and title */
+  ul.compact li + li {
+    border-top: 1px solid var(--glass-border);
+  }
+  .row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 6px 0;
+    text-decoration: none;
+    color: inherit;
+    min-height: 24px;
+  }
+  ul.compact li:first-child .row {
+    padding-top: 0;
+  }
+  .row img {
+    flex: none;
+    width: 56px;
+    height: 42px;
+    object-fit: cover;
+    border-radius: 6px;
+    background: var(--input);
+  }
+  .row .body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
   }
   /* Notes: Markdown, escaped first (lib/markdown.ts) */
   .note {

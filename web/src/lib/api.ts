@@ -279,7 +279,7 @@ export const api = {
 export interface PluginField {
   key: string
   label: string
-  type: 'text' | 'url' | 'number' | 'bool' | 'select' | 'secret' | 'links' | 'note' | 'projects'
+  type: 'text' | 'url' | 'urls' | 'number' | 'bool' | 'select' | 'secret' | 'links' | 'note' | 'projects'
   required?: boolean
   default?: unknown
   help?: string
@@ -432,7 +432,14 @@ export interface WidgetResult {
   type: 'list' | 'stats' | 'auto' | 'links' | 'notes' | 'embed' | 'releases'
   title?: string
   link?: string
-  items?: { title: string; link?: string; meta?: string; icon?: string }[]
+  /** list widgets: image is a CasaDash address (/api/widgets/plugin/…/img/…) */
+  items?: { title: string; link?: string; meta?: string; icon?: string; image?: string; text?: string; source?: string }[]
+  /** list widgets: how items are drawn (default list), summary lines, links in this tab */
+  layout?: 'list' | 'cards' | 'compact'
+  lines?: number
+  sameTab?: boolean
+  /** admin only: a problem that didn't stop the widget, e.g. one feed of several failed */
+  warning?: string
   stats?: { label: string; value: string }[]
   /** code plugins only */
   meters?: { label: string; value?: string; percent: number }[]

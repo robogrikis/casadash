@@ -74,10 +74,11 @@ Before you install a plugin from someone else, read [Checking a plugin before yo
 ### Fields
 
 - `id`: lowercase letters, digits and `-`, unique. `version`: semver. `api`: manifest format version (1).
-- `settings[]`: generates the settings form. `type` is one of `text`, `url`, `number`, `bool`, `select` (with `options`) or `secret`. Optional: `required`, `default`, `help`, `placeholder`, `pattern` (regex the value must match), `min`/`max` (numbers).
-- `fetch`: `url` (template), optional `headers` (templates, e.g. `{"X-Api-Key": "{{apiKey}}"}`), `format` (`json` or `feed`), and `every` (cache time, at least `30s`; default `5m`).
+- `settings[]`: generates the settings form. `type` is one of `text`, `url`, `urls` (several http(s) addresses, one per line, at most 9; stored as text with one address per line), `number`, `bool`, `select` (with `options`) or `secret`. Optional: `required`, `default`, `help`, `placeholder`, `pattern` (regex the value must match), `min`/`max` (numbers).
+- `fetch`: `url` (template), optional `headers` (templates, e.g. `{"X-Api-Key": "{{apiKey}}"}`), `format` (`json` or `feed`), and `every` (cache time, at least `30s`; default `5m`). Feeds only: `more` (template, usually `{{more}}` from a `urls` setting) names further feeds; CasaDash fetches them at the same time, merges their items with the main feed's, newest first, and sets each item's `source` to its feed's title. Feeds that fail are named in the widget's warning (admin only); the widget fails only if every feed does.
 - `widget`: `type` is `list` or `stats`.
-  - `list`: `items` (path to an array in the response; `""` means the whole response is the array), `limit` (a number or a template over the settings, max 50), and `item.title` / `item.link` / `item.meta` templates, evaluated per item. Relative links are resolved against the fetched URL.
+  - `list`: `items` (path to an array in the response; `""` means the whole response is the array), `limit` (a number or a template over the settings, max 50), and `item.title` / `item.link` / `item.meta` templates, evaluated per item. Relative links are resolved against the fetched URL. Optional per item: `item.image` (a picture address; see [Pictures](#pictures-in-list-widgets)), `item.text` (a short summary, up to 300 characters) and `item.source` (a short label shown before `meta`, e.g. the feed an item came from).
+  - `list` drawing, each a value or a template over the settings: `layout` is `list` (default: title and meta), `cards` (picture on top, title, source and age; one column in the side column, two or three in a wider group, one on phones) or `compact` (small thumbnail beside the title); `lines` is how many lines of `item.text` to show (0 to 3, default 0); `newTab` is `false` to open links in the same tab (default: a new tab). Items without a picture show no placeholder, in any layout.
   - `stats`: `stats: [{ "label": "Blocked today", "value": "{{ads_blocked_today | number}}" }]`, evaluated against the whole response.
   - `title`: optional default title. The user can override it per widget.
 - `permissions.hosts`: extra hosts the plugin may contact (e.g. `["api.github.com"]`). See security.
@@ -239,7 +240,15 @@ If CasaDash runs in Docker on a bridge network, broadcasts don't reach the LAN; 
 ### `feed` format
 
 CasaDash parses RSS 2.0, RSS 1.0 (RDF) and Atom itself and gives the plugin:
-`{ "feed": { "title", "link" }, "items": [ { "title", "link", "published", "summary" } ] }`.
+`{ "feed": { "title", "link" }, "items": [ { "title", "link", "published", "summary", "image" } ] }`.
+
+`summary` is plain text from the description (or `content:encoded`), at most 280 characters. `image` is only there when the item has a picture, taken from the first of: an `<enclosure>` with an `image/*` type, `media:thumbnail`, `media:content` with `medium="image"` (or an image type), an Atom `<link rel="enclosure">` with an image type, then the first `<img src>` in the content or description (tracking pixels of 1×1 are skipped). Media RSS inside `media:group` counts too (YouTube feeds). Relative addresses are resolved against the item's link, then the feed's address; anything but http(s) (`javascript:`, `data:`) is dropped.
+
+### Pictures in list widgets
+
+Browsers never load a widget's pictures from the sites themselves. The widget data sends `/api/widgets/plugin/{id}/img/{hash}` instead; CasaDash downloads the picture the first time someone who may see the widget asks for it, keeps it in `data/images` (up to 200 MB, oldest dropped first, each kept 30 days), and serves it from there, so cards still show when the site is down. Only pictures the widget's latest result holds are served.
+
+The download is limited: http(s) only, no user name or password in the address, 10 seconds, 3 redirects, 3 MB; only JPEG, PNG, GIF, WebP and AVIF, checked from the file's bytes (never SVG). Hosts the plugin may contact (rule 3 below) may be on the LAN; any other host must resolve to public internet addresses only, checked on the address actually connected to, so a feed can't make CasaDash read a device on your network. Pictures from other hosts are only fetched for `feed` plugins (news sites often keep pictures on a separate server); a `json` plugin reads services that may hold private data, so its pictures must come from hosts it may contact. Code plugins can't return pictures yet.
 
 ## Security model
 
@@ -247,7 +256,7 @@ Plugins come from strangers. The rules (native plugins follow 1 to 5 and 7 as we
 
 1. **Plugins never run in the main page.** All fetching happens on the server; the browser only receives the rendered result (titles, links, numbers). A plugin's own UI runs in a sandboxed iframe with no network and an opaque origin, and only sees data its server side returned (with secrets scrubbed).
 2. **Secrets stay on the server.** `secret` settings are masked in the admin API (like the Pulse token), never sent to visitors, and left out of backups. A plugin can only place a secret into its fetch request.
-3. **Plugins only reach allowed hosts.** The rendered fetch URL must point to a host from the plugin's `permissions.hosts` or to the host the user typed into one of its `url` settings. Anything else is refused, so a plugin can't send your API key somewhere else.
+3. **Plugins only reach allowed hosts.** The rendered fetch URL must point to a host from the plugin's `permissions.hosts` or to a host the user typed into one of its `url` or `urls` settings. Pictures in list widgets are the one exception, with their own limits (see [Pictures](#pictures-in-list-widgets)). Anything else is refused, so a plugin can't send your API key somewhere else.
 4. **Output is data, not markup.** Text is shown as text. Links must be `http(s)`. Responses are limited in size (2 MB) and time (10 s).
 5. **Only the admin installs and configures plugins.** Visitors see a widget only if it isn't private and is shown on a page that is visible without login. Installing from a repository other than casadash-plugins, or from a link, asks first and warns that the plugin is not verified.
 6. **Sandboxed plugins** get no file system, no environment and no network of their own: only the host's `fetch`, under the same host rules (also after redirects), at most 16 requests per run, 16 MB per response. A run may use 256 MB of memory and 30 seconds; then it is stopped. Only one run per widget happens at a time (everyone viewing the dashboard shares it), at most half the CPU cores' worth of code plugins run at once, and their memory is handed back to the system after each run, so a small LXC stays usable. Every secret setting value is replaced by `••••` in what the plugin returns or logs, so a plugin can't show your password on the dashboard. The downloaded module must match the checksum in its manifest.

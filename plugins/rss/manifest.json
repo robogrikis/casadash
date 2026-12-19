@@ -2,22 +2,40 @@
   "api": 1,
   "id": "rss",
   "name": "RSS feed",
-  "version": "1.0.0",
-  "description": "The latest items from any RSS or Atom feed: news, blogs, release notes, subreddits.",
+  "version": "1.1.0",
+  "description": "The latest items from one or more RSS or Atom feeds: news, blogs, release notes, subreddits. As a list, cards with pictures, or compact rows.",
   "author": "CasaDash",
   "license": "AGPL-3.0-or-later",
   "homepage": "https://github.com/robogrikis/casadash-plugins/tree/main/plugins/rss",
   "icon": "mdi-rss",
   "settings": [
     { "key": "url", "label": "Feed URL", "type": "url", "required": true, "placeholder": "https://example.com/feed.xml" },
-    { "key": "count", "label": "Items to show", "type": "number", "default": 8, "min": 1, "max": 30 }
+    { "key": "more", "label": "More feeds", "type": "urls", "help": "Optional: more feed URLs, one per line (up to 9). Their items are mixed in, newest first.", "placeholder": "https://example.org/rss" },
+    { "key": "count", "label": "Items to show", "type": "number", "default": 8, "min": 1, "max": 30 },
+    { "key": "layout", "label": "Layout", "type": "select", "default": "list", "options": [
+      { "value": "list", "label": "List" },
+      { "value": "cards", "label": "Cards with pictures" },
+      { "value": "compact", "label": "Compact with thumbnails" }
+    ] },
+    { "key": "lines", "label": "Summary lines", "type": "number", "default": 0, "min": 0, "max": 3, "help": "Lines of each item's summary to show (0 hides it)." },
+    { "key": "newTab", "label": "Open links in a new tab", "type": "bool", "default": true }
   ],
-  "fetch": { "url": "{{url}}", "format": "feed", "every": "15m" },
+  "fetch": { "url": "{{url}}", "more": "{{more}}", "format": "feed", "every": "15m" },
   "widget": {
     "type": "list",
     "title": "{{feed.title}}",
     "items": "items",
     "limit": "{{count}}",
-    "item": { "title": "{{title}}", "link": "{{link}}", "meta": "{{published | ago}}" }
+    "layout": "{{layout}}",
+    "lines": "{{lines}}",
+    "newTab": "{{newTab}}",
+    "item": {
+      "title": "{{title}}",
+      "link": "{{link}}",
+      "meta": "{{published | ago}}",
+      "image": "{{image}}",
+      "text": "{{summary}}",
+      "source": "{{source}}"
+    }
   }
 }

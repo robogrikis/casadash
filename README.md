@@ -170,7 +170,7 @@ Layout: `cmd/casadash` (main), `internal/{api,store,health,docker,hoststats,impo
 - The network scan runs only when you click *Scan network* (or approve an AI request for one): it checks common web ports on private addresses of one network, at most once a minute, and keeps the results in memory only.
 - The update check on the About page asks GitHub for the latest release (number and notes) only when an admin opens that page, and sends nothing about your dashboard. Updating downloads that release from GitHub only when the admin clicks *Update*.
 - Weather is off until you pick a place. Then the CasaDash server asks Open-Meteo every 15 minutes, sending only that place's coordinates; visitors see the weather but not the place.
-- A fresh install shows one widget: CasaDash's release notes, an RSS feed read from GitHub every 15 minutes. Delete the widget (Settings → Plugins) if you don't want that request. The plugin list asks GitHub (or the repositories you added) for the catalog only when you open it.
+- A fresh install shows one widget: CasaDash's release notes, an RSS feed read from GitHub every 15 minutes. Delete the widget (Settings → Plugins) if you don't want that request. Pictures in RSS cards (and other list widgets) are downloaded by the CasaDash server, only when someone who may see the widget opens it, and kept in the data folder; browsers load them from CasaDash, never from the news sites. CasaDash only downloads them from public internet addresses, unless the address is one you typed into the widget. The plugin list asks GitHub (or the repositories you added) for the catalog only when you open it.
 
 ## Disclaimer
 

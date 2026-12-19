@@ -65,6 +65,7 @@ type Server struct {
 	icons      iconCache
 	iconFiles  iconFiles
 	iconClient *http.Client // fetches icon files (tests replace it)
+	feedImgs   feedImages   // pictures in list widgets (feedimages.go)
 
 	natives []plugins.Package // compiled into CasaDash
 	legacy  []plugins.Package // Light plugins that shipped inside CasaDash up to 0.7
@@ -174,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/widgets/plugin/{id}", s.handleWidgetData)
 	m.HandleFunc("GET /api/widgets/plugin/{id}/ui", s.handleWidgetUI)
 	m.HandleFunc("GET /api/widgets/plugin/{id}/notes", s.handleReleaseNotes)
+	m.HandleFunc("GET /api/widgets/plugin/{id}/img/{hash}", s.handleWidgetImage)
 	m.HandleFunc("GET /api/icons", s.handleIcons)
 	m.HandleFunc("GET /uploads/", s.handleUploads)
 
