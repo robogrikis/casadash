@@ -192,7 +192,7 @@ CasaDash is free software, and forks are welcome: make it yours, then share what
 
 ## Credits
 
-Inspired by the [CasaOS](https://github.com/IceWhaleTech/CasaOS) dashboard. CasaDash uses no CasaOS code. It also reads [homepage](https://github.com/gethomepage/homepage) config files and the [Pulse](https://github.com/rcourtman/Pulse) API, and uses icons from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons), [selfh.st](https://selfh.st/icons/) and [Iconify](https://iconify.design). [CREDITS.md](CREDITS.md) lists every project and license CasaDash builds on.
+Inspired by the [CasaOS](https://github.com/IceWhaleTech/CasaOS) dashboard and by other open-source dashboards such as [Homarr](https://github.com/homarr-labs/homarr). CasaDash uses no CasaOS or Homarr code. It also reads [homepage](https://github.com/gethomepage/homepage) config files and the [Pulse](https://github.com/rcourtman/Pulse) API, and uses icons from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons), [selfh.st](https://selfh.st/icons/) and [Iconify](https://iconify.design). [CREDITS.md](CREDITS.md) lists every project and license CasaDash builds on.
 
 ## License
 
