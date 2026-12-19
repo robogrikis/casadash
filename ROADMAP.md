@@ -23,7 +23,21 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 
 These are directions, not promises. The order is a rough priority.
 
-### 1. Plugins
+### 1. Next: widgets, connections and settings (after v0.19)
+
+Details and the reasons are in [docs/expansion-plan.md](docs/expansion-plan.md).
+
+- [ ] **Releases widget v2:** many projects in one widget, "N new of M tracked", release notes, *mark as viewed* per user, GitHub, Forgejo/Gitea and container tags, optionally compared with the version that runs here
+- [ ] **RSS cards with images:** a list, cards or compact layout; a picture only when the feed has one, loaded through CasaDash; several feeds in one widget
+- [ ] **Connections:** a service's address and secrets set up once and shared by its widgets, with a *Test* button and separate internal and external addresses
+- [ ] **Appearance without the dark tint:** while Appearance is open, the drawer doesn't darken or blur the dashboard, so wallpaper, blur and dim can be judged live
+- [ ] **Settings as a full page:** account, plugins and connections (status badges), all apps in one list, background tasks, logs; a widget picker with a live preview; Appearance stays in the side drawer
+- [ ] **Phone version of a page:** page *A* can get a linked *A – phone* with the same apps and widgets but its own arrangement; edited like any page, opened automatically on phones
+- [ ] **Karakeep plugin:** bookmark stats and recent bookmarks (or a list), later as cards with preview images and an *Add bookmark* action
+- [ ] **UI toolkit:** Tailwind CSS v4 and shadcn-svelte (the Svelte version of shadcn/ui) for Settings, editors and dialogs, added step by step while keeping CasaDash's look
+- [ ] **Smaller additions:** separate health-check URL, Wake-on-LAN, search engines with shortcuts, invite links, trusted certificates, page sharing by group, group tabs, more plugins (Beszel, Glances, Gluetun, Uptime Kuma)
+
+### 2. Plugins
 
 Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr/Radarr, Immich, Uptime Kuma, Syncthing and more. The full design is in [docs/plugins.md](docs/plugins.md).
 
@@ -37,7 +51,7 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] About page with versions, links and a gentle update check (v0.7).
 - [x] Diagnostics export (Settings → Import / Backup): run times, sizes and errors per plugin, system and memory info, health checks and recent log lines, with names, addresses and secrets left out, to attach to a bug report.
 
-### 2. AI and MCP
+### 3. AI and MCP
 
 - [x] **Read-only MCP server built into CasaDash (v0.10).** AI assistants (Claude Code, Claude Desktop and other MCP clients) can read the homelab at `/mcp` with tools such as `list_apps`, `app_status`, `docker_containers`, `widget_data` and `detected_apps`, using per-client API tokens made in **Settings → API tokens**. See [docs/mcp.md](docs/mcp.md). An assistant panel inside the dashboard is not planned: an MCP client does that job, with the model you choose (Claude, or a local model).
 - [x] **MCP actions with confirmation (v0.11).** A token can be allowed to ask for changes: add, edit or remove apps, add or dismiss detected apps, and start, stop or restart containers. Each request waits as a card on the dashboard until the admin approves or rejects it (it expires after 10 minutes); a token can instead be trusted to skip that, leaving the AI client's own prompt as the only check. Settings, plugins and tokens stay out of reach.
@@ -45,7 +59,7 @@ Let anyone add integrations without changing CasaDash: Pi-hole, Jellyfin, Sonarr
 - [x] API tokens can be edited (permission, expiry, name) without connecting the AI app again (v0.12).
 - [x] **More MCP tools (v0.13).** Pages (create, rename, public or private, side column, delete, order), groups (rename, move, delete, order), app order, appearance (theme, accent, wallpaper, blur, dim, tile size, clock, logo), image uploads, and plugins: install from the official catalog (always with approval), add, configure, show, hide, place and remove widgets. Secret plugin settings stay out of reach. Change requests answer at once instead of waiting for approval. Fixed: a widget placed in a group made `propose_setup` think every app was on the dashboard already.
 
-### 3. Everything else
+### 4. Everything else
 
 - [x] API tokens for automation, used by the MCP server: read-only (v0.10), or allowed to ask for changes (v0.11)
 - [x] **users, groups and sign-in (v0.19):** several users in groups made of permission switches (own pages, edit the dashboard, Docker containers, plugins, users, system, API tokens): the presets Owner, Admin, Manager and User, plus groups of your own. Exactly one owner (the admin after an upgrade), who alone hands on ownership; nobody gives out a switch they don't have; recovery only on the server (`casadash user reset-owner`). Pages are public, shared with users or groups, or a user's own (with their own look); admins see and remove them all. Plugins stay with Owner and Admin. API tokens belong to a user and never do more than that user may, checked again when a request is approved. Profiles (display name, picture), a *report a problem* button that reaches the admin's bell with redacted log lines, and the history names who changed what. Backups keep users, groups, sharing and profiles, never passwords, tokens, sessions or the client secret. Single sign-on through OpenID Connect (Authentik, Authelia, Keycloak, any standard provider; code flow with PKCE, signed ID tokens checked). All off until the owner turns it on; the password login is unchanged and always works as the way back in. Tested with a fake provider, not yet against a real Authentik or Authelia.
