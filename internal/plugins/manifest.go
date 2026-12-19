@@ -71,7 +71,7 @@ type ActionRequest struct {
 type Field struct {
 	Key         string   `json:"key"`
 	Label       string   `json:"label"`
-	Type        string   `json:"type"` // text url number bool select secret; links (built-in Links widget only)
+	Type        string   `json:"type"` // text url urls number bool select secret; links (built-in Links widget only)
 	Required    bool     `json:"required,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	Help        string   `json:"help,omitempty"`
@@ -88,25 +88,41 @@ type Option struct {
 }
 
 type Fetch struct {
-	URL     string            `json:"url"`
+	URL string `json:"url"`
+	// More (feeds only) renders to further feed addresses, one per line,
+	// usually from a urls setting. Their items are merged with the main
+	// feed's and sorted by date (see feeds.go).
+	More    string            `json:"more,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Format  string            `json:"format"` // json | feed
 	Every   string            `json:"every,omitempty"`
 }
 
 type Widget struct {
-	Type  string     `json:"type"` // list | stats
-	Title string     `json:"title,omitempty"`
-	Items string     `json:"items,omitempty"`
-	Limit string     `json:"limit,omitempty"`
-	Item  ItemTmpl   `json:"item,omitempty"`
-	Stats []StatTmpl `json:"stats,omitempty"`
+	Type  string `json:"type"` // list | stats
+	Title string `json:"title,omitempty"`
+	Items string `json:"items,omitempty"`
+	Limit string `json:"limit,omitempty"`
+	// List widgets: how items are drawn (list, cards or compact), how many
+	// lines of item.text to show (0 to 3) and whether links open in a new
+	// tab. Each is a template, usually filled from a setting.
+	Layout string     `json:"layout,omitempty"`
+	Lines  string     `json:"lines,omitempty"`
+	NewTab string     `json:"newTab,omitempty"`
+	Item   ItemTmpl   `json:"item,omitempty"`
+	Stats  []StatTmpl `json:"stats,omitempty"`
 }
 
 type ItemTmpl struct {
 	Title string `json:"title,omitempty"`
 	Link  string `json:"link,omitempty"`
 	Meta  string `json:"meta,omitempty"`
+	// Image is a picture address; CasaDash fetches and caches it, browsers
+	// load it from CasaDash. Text is a short summary, Source a short label
+	// such as the feed an item came from.
+	Image  string `json:"image,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Source string `json:"source,omitempty"`
 }
 
 type StatTmpl struct {
@@ -173,7 +189,7 @@ func (m *Manifest) Validate() error {
 		}
 		seen[f.Key] = true
 		switch f.Type {
-		case "text", "url", "number", "bool", "secret":
+		case "text", "url", "urls", "number", "bool", "secret":
 		case "select":
 			if len(f.Options) == 0 {
 				bad("settings[%d]: select needs options", i)
@@ -272,10 +288,16 @@ func (m *Manifest) Validate() error {
 				bad("fetch.headers: %q not allowed", k)
 			}
 		}
+		if m.Fetch.More != "" && m.Fetch.Format != "feed" {
+			bad("fetch.more is only for feeds")
+		}
 		switch m.Widget.Type {
 		case "list":
 			if m.Widget.Item.Title == "" {
 				bad("list widget needs item.title (items \"\" means the whole response)")
+			}
+			if l := m.Widget.Layout; l != "" && !strings.Contains(l, "{{") && !validLayout(l) {
+				bad("widget.layout must be list, cards or compact (or a template)")
 			}
 		case "stats":
 			if len(m.Widget.Stats) == 0 || len(m.Widget.Stats) > 12 {
@@ -377,6 +399,15 @@ func (m *Manifest) CleanSettings(in map[string]any) (map[string]any, error) {
 				continue
 			}
 			out[f.Key] = b
+		case "urls":
+			l, err := cleanURLs(v)
+			if err != nil {
+				errs = append(errs, f.Label+": "+err.Error())
+				continue
+			}
+			if l != "" {
+				out[f.Key] = l
+			}
 		case "links":
 			l, err := cleanLinks(v)
 			if err != nil {
@@ -421,6 +452,58 @@ func (m *Manifest) CleanSettings(in map[string]any) (map[string]any, error) {
 	}
 	return out, nil
 }
+
+// MaxURLs is how many addresses a urls setting holds.
+const MaxURLs = 9
+
+// cleanURLs checks a urls setting: http(s) addresses, one per line (commas
+// and spaces also separate them), no credentials, at most MaxURLs.
+func cleanURLs(v any) (string, error) {
+	var list []string
+	switch t := v.(type) {
+	case string:
+		list = strings.FieldsFunc(t, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' || r == ',' })
+	case []any:
+		for _, x := range t {
+			s, ok := x.(string)
+			if !ok {
+				return "", errors.New("must be text")
+			}
+			list = append(list, strings.TrimSpace(s))
+		}
+	default:
+		return "", errors.New("must be text")
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range list {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		u, err := url.Parse(s)
+		if err != nil || !isWebURL(s) || len(s) > 2000 {
+			return "", fmt.Errorf("%q is not an http(s) URL", clipStr(s, 60))
+		}
+		if u.User != nil {
+			return "", errors.New("addresses can't hold a user name or password")
+		}
+		out = append(out, s)
+	}
+	if len(out) > MaxURLs {
+		return "", fmt.Errorf("at most %d addresses", MaxURLs)
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+func clipStr(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+func validLayout(s string) bool { return s == "list" || s == "cards" || s == "compact" }
 
 func hasOption(opts []Option, v string) bool {
 	for _, o := range opts {

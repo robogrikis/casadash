@@ -31,6 +31,14 @@ type Result struct {
 	Items  []Item  `json:"items,omitempty"`
 	Stats  []Stat  `json:"stats,omitempty"`
 	Meters []Meter `json:"meters,omitempty"` // code plugins only
+	// List widgets: layout (list, cards or compact; empty means list), lines
+	// of item text to show, and whether links open in this tab.
+	Layout  string `json:"layout,omitempty"`
+	Lines   int    `json:"lines,omitempty"`
+	SameTab bool   `json:"sameTab,omitempty"`
+	// Warning is a problem that didn't stop the widget, e.g. one of several
+	// feeds failed (admin only).
+	Warning string `json:"warning,omitempty"`
 	// Data is free-form JSON for a plugin's own UI (code plugins only).
 	Data json.RawMessage `json:"data,omitempty"`
 	// Suggestions are links a code plugin proposes as app tiles (admin only).
@@ -61,6 +69,11 @@ type Item struct {
 	Link  string `json:"link,omitempty"`
 	Meta  string `json:"meta,omitempty"`
 	Icon  string `json:"icon,omitempty"` // built-in Links widget only
+	// Image is an http(s) picture address. The server swaps it for its own
+	// cached copy before sending the result to browsers (see the API).
+	Image  string `json:"image,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Source string `json:"source,omitempty"`
 }
 
 type Stat struct {
@@ -305,9 +318,40 @@ func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) 
 		return nil, err
 	}
 	allowed := allowedHosts(m, settings)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if m.Fetch.Format == "feed" && m.Fetch.More != "" {
+		if more := strings.Fields(render(m.Fetch.More, m.publicSettings(settings), now, nil)); len(more) > 0 {
+			return e.runFeeds(ctx, m, settings, target, more, allowed, now)
+		}
+	}
+	body, final, err := e.fetchOne(ctx, m, settings, target, allowed, now)
 	if err != nil {
 		return nil, err
+	}
+	var data any
+	if m.Fetch.Format == "feed" {
+		f, err := parseFeed(body)
+		if err != nil {
+			return nil, err
+		}
+		data = f
+	} else if err := json.Unmarshal(body, &data); err != nil {
+		return nil, errors.New("response is not JSON")
+	}
+	res := renderWidget(m, settings, data, final, now)
+	if m.UI != "" {
+		if res.Data, err = uiData(m, settings, data); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// fetchOne GETs one address the plugin may contact and returns the body
+// and the address it finally came from (after redirects).
+func (e *Engine) fetchOne(ctx context.Context, m *Manifest, settings map[string]any, target *url.URL, allowed map[string]bool, now time.Time) ([]byte, *url.URL, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, nil, err
 	}
 	for k, v := range m.Fetch.Headers {
 		if hv, ok := headerValue(v, settings, now); ok {
@@ -322,36 +366,20 @@ func (e *Engine) Run(ctx context.Context, m *Manifest, settings map[string]any) 
 	}
 	resp, err := e.restricted(allowed).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch failed: %w", unwrapURLErr(err))
+		return nil, nil, fmt.Errorf("fetch failed: %w", unwrapURLErr(err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading response: %w", err)
+		return nil, nil, fmt.Errorf("reading response: %w", err)
 	}
 	if len(body) > maxBody {
-		return nil, errors.New("response is larger than 2 MB")
+		return nil, nil, errors.New("response is larger than 2 MB")
 	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%s answered %s", target.Host, resp.Status)
+		return nil, nil, fmt.Errorf("%s answered %s", target.Host, resp.Status)
 	}
-	var data any
-	if m.Fetch.Format == "feed" {
-		f, err := parseFeed(body)
-		if err != nil {
-			return nil, err
-		}
-		data = f
-	} else if err := json.Unmarshal(body, &data); err != nil {
-		return nil, errors.New("response is not JSON")
-	}
-	res := renderWidget(m, settings, data, resp.Request.URL, now)
-	if m.UI != "" {
-		if res.Data, err = uiData(m, settings, data); err != nil {
-			return nil, err
-		}
-	}
-	return res, nil
+	return body, resp.Request.URL, nil
 }
 
 // restricted is the HTTP client for one plugin run: redirects may only go
@@ -410,18 +438,24 @@ func (e *Engine) target(m *Manifest, settings map[string]any, now time.Time) (*u
 	return checkTarget(render(m.Fetch.URL, settings, now, nil), allowedHosts(m, settings))
 }
 
-// allowedHosts: the manifest's permissions plus hosts the user typed into url settings.
+// AllowedHosts: the manifest's permissions plus hosts the user typed into
+// url and urls settings.
+func AllowedHosts(m *Manifest, settings map[string]any) map[string]bool {
+	return allowedHosts(m, settings)
+}
+
 func allowedHosts(m *Manifest, settings map[string]any) map[string]bool {
 	out := map[string]bool{}
 	for _, h := range m.Permissions.Hosts {
 		out[strings.ToLower(h)] = true
 	}
 	for _, f := range m.Settings {
-		if f.Type != "url" {
+		if f.Type != "url" && f.Type != "urls" {
 			continue
 		}
-		if s, ok := settings[f.Key].(string); ok {
-			if u, err := url.Parse(s); err == nil && u.Host != "" {
+		s, _ := settings[f.Key].(string)
+		for _, line := range strings.Fields(s) {
+			if u, err := url.Parse(line); err == nil && u.Host != "" {
 				out[strings.ToLower(u.Host)] = true
 			}
 		}
@@ -489,11 +523,31 @@ func renderWidget(m *Manifest, settings map[string]any, data any, base *url.URL,
 			if title == "" {
 				title = "(untitled)"
 			}
-			res.Items = append(res.Items, Item{
+			it := Item{
 				Title: title,
 				Link:  safeLink(sc.render(w.Item.Link, now), base),
 				Meta:  clip(sc.render(w.Item.Meta, now), 120),
-			})
+			}
+			if w.Item.Image != "" {
+				it.Image = safeImage(sc.render(w.Item.Image, now), base)
+			}
+			if w.Item.Text != "" {
+				it.Text = clip(sc.render(w.Item.Text, now), 300)
+			}
+			if w.Item.Source != "" {
+				it.Source = clip(sc.render(w.Item.Source, now), 60)
+			}
+			res.Items = append(res.Items, it)
+		}
+		set := scope{pub, pub} // like limit: {{layout}} or {{settings.layout}}
+		if l := strings.TrimSpace(set.render(w.Layout, now)); validLayout(l) && l != "list" {
+			res.Layout = l
+		}
+		if n, err := strconv.ParseFloat(strings.TrimSpace(set.render(w.Lines, now)), 64); err == nil {
+			res.Lines = max(0, min(int(n), 3))
+		}
+		if v := strings.TrimSpace(set.render(w.NewTab, now)); v == "false" || v == "0" || v == "no" {
+			res.SameTab = true
 		}
 	case "stats":
 		for _, st := range w.Stats {
@@ -523,6 +577,22 @@ func safeLink(s string, base *url.URL) string {
 		return ""
 	}
 	return u.String()
+}
+
+// MaxImageURL is the longest picture address kept.
+const MaxImageURL = 2000
+
+// safeImage keeps only http(s) picture addresses without credentials,
+// resolving relative ones against base.
+func safeImage(s string, base *url.URL) string {
+	l := safeLink(s, base)
+	if l == "" || len(l) > MaxImageURL {
+		return ""
+	}
+	if u, err := url.Parse(l); err != nil || u.User != nil || u.Host == "" {
+		return ""
+	}
+	return l
 }
 
 func clip(s string, n int) string {

@@ -141,7 +141,7 @@
 
   function hosts(m: PluginManifest): string {
     const h = [...(m.permissions?.hosts ?? [])]
-    if (m.settings?.some((f) => f.type === 'url')) h.push('the address you enter')
+    if (m.settings?.some((f) => f.type === 'url' || f.type === 'urls')) h.push('the address you enter')
     return h.length ? h.join(', ') : 'nothing'
   }
 
@@ -277,6 +277,8 @@
           </select>
         {:else if f.type === 'number'}
           <input type="number" min={f.min} max={f.max} bind:value={edit.values[f.key]} placeholder={f.placeholder} />
+        {:else if f.type === 'urls'}
+          <textarea rows="3" maxlength="9000" bind:value={edit.values[f.key]} placeholder={f.placeholder} spellcheck="false"></textarea>
         {:else if f.type === 'secret'}
           <input type="password" autocomplete="off" bind:value={edit.values[f.key]} placeholder={edit.values[f.key] === MASK ? 'Saved (leave as is to keep)' : f.placeholder} />
         {:else}
@@ -308,6 +310,7 @@
   {#if preview}
     <div class="preview">
       <p class="small">✓ Works{preview.title ? `: ${preview.title}` : ''}</p>
+      {#if preview.warning}<p class="small muted">⚠ {preview.warning}</p>{/if}
       {#each Object.entries(preview.found ?? {}) as [k, v] (k)}
         {@const f = edit.plugin.settings?.find((x) => x.key === k)}
         <p class="small found">
