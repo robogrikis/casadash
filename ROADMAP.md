@@ -1,10 +1,10 @@
 # Roadmap
 
-## Where things stand: v0.20, early testing
+## Where things stand: v0.21, early testing
 
 CasaDash works, but it has only been tested in one homelab. Expect rough edges and breaking changes before v1.0.
 
-**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1), detected apps and LAN access for plugins (v0.9), a read-only MCP server for AI assistants (v0.10), MCP actions you approve on the dashboard (v0.11), AI-assisted setup with a network scan (v0.12), MCP tools for pages, appearance, plugins and widgets (v0.13), change history with undo (v0.14), a notification center (v0.15), users with groups, shared and own pages and single sign-on (v0.19), and connections, a full-page Settings, a phone version of a page, Releases v2, RSS cards and a native Karakeep plugin (v0.20). Details per release are below and in the GitHub releases.
+**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1), detected apps and LAN access for plugins (v0.9), a read-only MCP server for AI assistants (v0.10), MCP actions you approve on the dashboard (v0.11), AI-assisted setup with a network scan (v0.12), MCP tools for pages, appearance, plugins and widgets (v0.13), change history with undo (v0.14), a notification center (v0.15), users with groups, shared and own pages and single sign-on (v0.19), and connections, a full-page Settings, a phone version of a page, Releases v2, RSS cards and a native Karakeep plugin (v0.20), and notifications you can act on (v0.21). Details per release are below and in the GitHub releases.
 
 **Needs testing on real hardware**, so please report what breaks:
 
@@ -23,11 +23,11 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 
 These are directions, not promises. The order is a rough priority.
 
-### 0. Next: notifications that are useful (v0.21)
+### 0. Notifications that are useful (v0.21)
 
-Plan in pieces A–H (event model, Notifications page, reports, more push services, routing, new sources, users' own bells, MCP).
+Plan in pieces A–H (event model, Notifications page, reports, more push services, routing, new sources, users' own bells, MCP). Piece A shipped in v0.21; the rest waits until real use shows it's needed.
 
-- [x] **Events with a state, and actions in the bell (piece A):** open / resolved / done; repeats count up on one entry; an app back up resolves its "down" entry (pushed as a short "resolved" about the same entry); an app dropping 3 times in an hour is one "keeps dropping" entry, quiet until stable for 30 minutes; severities Critical, Problem, Notice, OK; buttons for open app, check now, approve/reject, undo, extend token, add/dismiss found apps, release notes, mark seen, mark done, all through the existing endpoints and their checks; 1000 entries / 90 days, open entries never deleted, all of them in Settings → Notifications → Log; old notifications migrate (unread reports stay open)
+- [x] **Events with a state, and actions in the bell (piece A, v0.21):** open / resolved / done; repeats count up on one entry; an app back up resolves its "down" entry (pushed as a short "resolved" about the same entry); an app dropping 3 times in an hour is one "keeps dropping" entry, quiet until stable for 30 minutes; severities Critical, Problem, Notice, OK; buttons for open app, check now, approve/reject, undo, extend token, add/dismiss found apps, release notes, mark seen, mark done, all through the existing endpoints and their checks; 1000 entries / 90 days, open entries never deleted, all of them in Settings → Notifications → Log; old notifications migrate (unread reports stay open)
 - [ ] **Notifications page, filters, snooze and mute (piece B)**
 - [ ] **Reports with their own view and status (piece C)**
 - [ ] **ntfy, Gotify, Telegram, email, Apprise (piece D); routing, digests, reminders (piece E)**
