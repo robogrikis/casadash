@@ -141,6 +141,14 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 	if name := clip(b.Name, 40); name != "" {
 		p.Name = name
 	}
+	if p.PhoneOf != 0 {
+		// a phone version is seen by whoever sees its full page, with its look
+		if b.Public != nil && *b.Public != p.Public || b.Shared != nil {
+			httpErr(w, http.StatusBadRequest, "a phone version is visible to whoever sees its full page: change that page instead")
+			return
+		}
+		b.Look = nil
+	}
 	if b.Public != nil && *b.Public != p.Public {
 		if !mayPublish(r.Context()) {
 			httpErr(w, http.StatusForbidden, "only admins and managers make pages public; share it with people instead")
@@ -199,6 +207,10 @@ func (s *Server) handleDuplicatePage(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, "page not found")
 		return
 	}
+	if src.PhoneOf != 0 {
+		httpErr(w, http.StatusBadRequest, "duplicate the full page instead: a phone version has no apps of its own")
+		return
+	}
 	// the copy is the user's own unless they edit the shared dashboard
 	var owner int64
 	if signed && (b.Own || !me.can(PermEdit)) {
@@ -234,7 +246,8 @@ func (s *Server) handlePageOrder(w http.ResponseWriter, r *http.Request) {
 	me, signed := userFrom(r.Context())
 	have := map[int64]bool{}
 	for _, p := range pages {
-		if !signed || me.editsPage(p) {
+		// phone versions aren't in the page tabs: they keep their places
+		if p.PhoneOf == 0 && (!signed || me.editsPage(p)) {
 			have[p.ID] = true
 		}
 	}
@@ -263,14 +276,80 @@ func (s *Server) handlePageOrder(w http.ResponseWriter, r *http.Request) {
 	s.storeResult(w, s.store.SetPageOrder(r.Context(), full))
 }
 
-// pageOrHome returns id if that page exists, or the home page for 0.
+// pageOrHome returns id if that page exists, or the home page for 0. For
+// a phone version it is its full page, which holds the groups and apps.
 func (s *Server) pageOrHome(ctx context.Context, id int64) (int64, bool) {
 	if id == 0 {
 		h, err := s.store.HomePage(ctx)
 		return h.ID, err == nil
 	}
-	_, ok := s.page(ctx, id)
+	p, ok := s.page(ctx, id)
+	if ok && p.PhoneOf != 0 {
+		return p.PhoneOf, true
+	}
 	return id, ok
+}
+
+// ---------- phone versions ----------
+
+// handleCreatePhone makes the phone version of a page ("A – phone"): the
+// same groups and apps in an arrangement of its own, seen by whoever sees A.
+func (s *Server) handleCreatePhone(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r)
+	src, ok := s.page(r.Context(), id)
+	if !ok {
+		httpErr(w, http.StatusNotFound, errNoPage)
+		return
+	}
+	var b pageBody
+	_ = readJSON(r, &b)
+	name := clip(b.Name, 40)
+	if name == "" {
+		name = clip(src.Name, 32) + " – phone"
+	}
+	p, err := s.store.CreatePhonePage(r.Context(), id, name)
+	switch {
+	case errors.Is(err, store.ErrIsPhone):
+		httpErr(w, http.StatusBadRequest, "This is a phone version already.")
+	case errors.Is(err, store.ErrHasPhone):
+		httpErr(w, http.StatusConflict, "This page has a phone version already.")
+	case err != nil:
+		httpErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSON(w, http.StatusCreated, p)
+	}
+}
+
+// handleArrange saves how a phone version arranges its full page's items.
+func (s *Server) handleArrange(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r)
+	var a store.Arrangement
+	if err := readJSON(r, &a); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	p, ok := s.page(r.Context(), id)
+	if !ok || p.PhoneOf == 0 {
+		httpErr(w, http.StatusBadRequest, "only a phone version has an arrangement of its own")
+		return
+	}
+	for k, v := range a.Sizes {
+		size, err := validSize(v)
+		if err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if size == "" {
+			size = "1x1" // the phone's own "small", over a bigger full-page size
+		}
+		a.Sizes[k] = size
+	}
+	groups, err := s.store.Layout(r.Context())
+	if err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.storeResult(w, s.store.SetArrangement(r.Context(), id, store.CleanArrangement(groups, p.PhoneOf, a)))
 }
 
 func (s *Server) page(ctx context.Context, id int64) (store.Page, bool) {
@@ -338,7 +417,16 @@ func (s *Server) viewFor(ctx context.Context, who *identity, st Settings, ps plu
 	}
 	sidebar := false
 	mine := map[int64]bool{} // the caller's own pages
+	full := map[int64]bool{} // full pages the caller sees, for their phone versions
 	for _, p := range pages {
+		if p.PhoneOf == 0 && (who == nil && p.Public || who != nil && who.seesPage(p)) {
+			full[p.ID] = true
+		}
+	}
+	for _, p := range pages {
+		if p.PhoneOf != 0 && !full[p.PhoneOf] {
+			continue
+		}
 		if who == nil && p.Public || who != nil && who.seesPage(p) {
 			v.pages[p.ID] = true
 			sidebar = sidebar || p.Sidebar

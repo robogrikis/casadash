@@ -296,6 +296,10 @@ func (n nameIdx) phrases(ch []change) []phrase {
 			_ = json.Unmarshal(c.Before, &b)
 			_ = json.Unmarshal(c.After, &a)
 			switch {
+			case c.Before == nil && a.PhoneOf != 0:
+				add(fmt.Sprintf("added a phone version of page %q", n.pages[a.PhoneOf]), "added", "page")
+			case c.After == nil && b.PhoneOf != 0:
+				add(fmt.Sprintf("removed the phone version %q", b.Name), "deleted", "page")
 			case c.Before == nil:
 				add(fmt.Sprintf("added page %q", a.Name), "added", "page")
 			case c.After == nil:
@@ -311,6 +315,9 @@ func (n nameIdx) phrases(ch []change) []phrase {
 				}
 				if a.Sidebar != b.Sidebar {
 					add(fmt.Sprintf("%s the side column on page %q", map[bool]string{true: "showed", false: "hid"}[a.Sidebar], a.Name), "changed", "page")
+				}
+				if !sameBut(mustRaw(a.Arrange), mustRaw(b.Arrange)) {
+					add(fmt.Sprintf("rearranged the phone version %q", a.Name), "order", "page")
 				}
 				if string(a.Look) != string(b.Look) {
 					f := changedFields(b.Look, a.Look, lookNames)

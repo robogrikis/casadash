@@ -262,7 +262,7 @@ func strProp(desc string) map[string]any {
 var mcpTools = []mcpTool{
 	{
 		Name: "list_apps", Title: "List apps",
-		Description: "Lists the dashboard's pages with their groups and apps (name, link, description, whether it is private (hidden from visitors and users who can't edit the dashboard) and whether it has a health check), and each page's owner (for users' own pages) and who it is shared with.",
+		Description: "Lists the dashboard's pages with their groups and apps (name, link, description, whether it is private (hidden from visitors and users who can't edit the dashboard) and whether it has a health check), and each page's owner (for users' own pages) and who it is shared with. A page can have a phone version (phoneVersion), which phones open instead: it shows the same apps in its own order (phoneOf names its page).",
 		Props:       map[string]any{"page": strProp("Only this page (name or id). Leave out for all pages.")},
 		run:         (*Server).mcpListApps,
 	},
@@ -362,6 +362,8 @@ type mcpApp struct {
 	HealthCheck bool   `json:"healthCheck"`
 	// HideWhenDown: hidden from the dashboard while down
 	HideWhenDown bool `json:"hideWhenDown,omitempty"`
+	// HiddenOnPhone: left out on the phone version (listed there only)
+	HiddenOnPhone bool `json:"hiddenOnPhone,omitempty"`
 }
 
 // layout loads pages and groups.
@@ -388,6 +390,8 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 		Name   string   `json:"name"`
 		Layout string   `json:"layout"` // tiles, list or compact
 		Apps   []mcpApp `json:"apps"`
+		// on a phone version: the group isn't shown on phones
+		HiddenOnPhone bool `json:"hiddenOnPhone,omitempty"`
 	}
 	type mcpPage struct {
 		ID     int64      `json:"id"`
@@ -396,13 +400,42 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 		Owner  string     `json:"owner,omitempty"`  // a user's own page: whose
 		Shared []string   `json:"shared,omitempty"` // who else sees it
 		Groups []mcpGroup `json:"groups"`
+		// PhoneVersion: the page's phone version (same apps, own arrangement)
+		PhoneVersion string `json:"phoneVersion,omitempty"`
+		// PhoneOf: this page is the phone version of that page; its groups
+		// and apps are that page's, listed in the phone's order
+		PhoneOf string `json:"phoneOf,omitempty"`
+		Note    string `json:"note,omitempty"`
+	}
+	names := map[int64]string{}
+	phones := map[int64]string{}
+	for _, p := range pages {
+		names[p.ID] = p.Name
+		if p.PhoneOf != 0 {
+			phones[p.PhoneOf] = p.Name
+		}
 	}
 	out := []mcpPage{}
 	for _, p := range pages {
 		if want != "" && !strings.EqualFold(p.Name, want) && strconv.FormatInt(p.ID, 10) != want {
 			continue
 		}
-		mp := mcpPage{ID: p.ID, Name: p.Name, Public: p.Public, Owner: s.userLabel(ctx, p.Owner), Shared: s.shareLabels(ctx, p.Shared), Groups: []mcpGroup{}}
+		mp := mcpPage{ID: p.ID, Name: p.Name, Public: p.Public, Owner: s.userLabel(ctx, p.Owner), Shared: s.shareLabels(ctx, p.Shared), Groups: []mcpGroup{}, PhoneVersion: phones[p.ID]}
+		if p.PhoneOf != 0 {
+			mp.PhoneOf = names[p.PhoneOf]
+			mp.Note = "Phones open this page instead of " + strconv.Quote(mp.PhoneOf) + ". It shows that page's groups and apps (the same ones: change them there), in its own order; apps marked hiddenOnPhone are left out on phones. The arrangement is changed in the dashboard's edit mode."
+			for _, g := range store.Arrange(groups, p.PhoneOf, p.Arrange) {
+				mg := mcpGroup{ID: g.ID, Name: g.Name, Layout: layoutWord(g.Layout), Apps: []mcpApp{}, HiddenOnPhone: g.Hidden}
+				for _, t := range g.Tiles {
+					if t.Widget == "" {
+						mg.Apps = append(mg.Apps, mcpApp{ID: t.ID, Name: t.Name, URL: t.URL, Description: t.Description, Private: t.Private, HealthCheck: t.Ping, HideWhenDown: t.HideDown && t.Ping, HiddenOnPhone: slices.Contains(g.HiddenTiles, t.ID)})
+					}
+				}
+				mp.Groups = append(mp.Groups, mg)
+			}
+			out = append(out, mp)
+			continue
+		}
 		for _, g := range groups {
 			if g.PageID != p.ID {
 				continue

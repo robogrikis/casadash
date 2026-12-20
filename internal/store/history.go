@@ -227,10 +227,10 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 	// upserts, never INSERT OR REPLACE: replacing a group would delete its
 	// tiles (ON DELETE CASCADE)
 	for _, p := range c.Pages {
-		if err := exec(`INSERT INTO pages(id, name, position, public, sidebar, look, owner, shared) VALUES(?,?,?,?,?,?,?,?)
+		if err := exec(`INSERT INTO pages(id, name, position, public, sidebar, look, owner, shared, phone_of, arrange) VALUES(?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET name=excluded.name, position=excluded.position, public=excluded.public, sidebar=excluded.sidebar, look=excluded.look,
-			owner=excluded.owner, shared=excluded.shared`,
-			p.ID, p.Name, p.Position, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared)); err != nil {
+			owner=excluded.owner, shared=excluded.shared, phone_of=excluded.phone_of, arrange=excluded.arrange`,
+			p.ID, p.Name, p.Position, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared), p.PhoneOf, arrangeText(p.Arrange)); err != nil {
 			return err
 		}
 	}
@@ -268,6 +268,10 @@ func (s *Store) ApplyLayout(ctx context.Context, c LayoutChange) error {
 		if err := exec(`DELETE FROM pages WHERE id=?`, id); err != nil {
 			return err
 		}
+	}
+	// a phone version whose full page is gone goes too
+	if err := exec(`DELETE FROM pages WHERE phone_of!=0 AND phone_of NOT IN (SELECT id FROM pages)`); err != nil {
+		return err
 	}
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&n); err != nil {

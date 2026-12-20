@@ -36,6 +36,20 @@ export interface Page {
   owner: number
   /** who else sees it: "u:<id>", "g:<group>" or "all" (every signed-in user) */
   shared: string[]
+  /** this page is the phone version of that page: it shows that page's
+   * groups and apps (the same ones) in its own arrangement */
+  phoneOf?: number
+  arrange?: Arrangement
+}
+
+/** how a phone version lays out its full page's items (see lib/phone.ts) */
+export interface Arrangement {
+  groups: { groupId: number; tileIds: number[] }[]
+  hidden?: number[]
+  hiddenGroups?: number[]
+  folded?: number[]
+  /** tile id → the phone's own size ("2x1": an app two columns wide) */
+  sizes?: Record<string, string>
 }
 
 /** what a page can set for itself (left out = same as the default) */

@@ -27,7 +27,7 @@
   // style only their own pages
   const canDefault = store.can('edit') || store.isAdmin
   // pages whose look this user may change
-  const lookPages = $derived((store.state?.pages ?? []).filter((p) => store.editsPage(p)))
+  const lookPages = $derived((store.state?.pages ?? []).filter((p) => !p.phoneOf && store.editsPage(p)))
   const tabOpen: Record<Tab, () => boolean> = {
     look: () => canDefault || store.can('own_pages'),
     media: () => store.can('edit') || store.isAdmin,
