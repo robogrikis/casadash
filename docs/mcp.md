@@ -65,7 +65,7 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 
 | Tool | What it returns |
 |---|---|
-| `list_apps` | Your pages, their groups and apps: name, link, description, whether the app is private and has a health check; for users' own pages, whose they are, and who each page is shared with. Optional: one `page`. |
+| `list_apps` | Your pages, their groups and apps: name, link, description, whether the app is private and has a health check, and the address that check uses when it isn't the link; for users' own pages, whose they are, and who each page is shared with. Optional: one `page`. |
 | `app_status` | Health-check results: up or down, HTTP status, response time, the error, when it was checked. Optional: `app` (part of a name, or an id). |
 | `docker_containers` | Containers on your Docker hosts: name, image, state, status, compose stack, ports. Optional: one `host`. |
 | `list_widgets` | Your plugin widgets: id, plugin, title, whether shown or private, whose they are (users' own widgets), how untitled notes start, and where they are placed. |
@@ -88,7 +88,7 @@ Every token lists these tools, so your AI app doesn't need to be connected again
 
 | Tool | What it asks for |
 |---|---|
-| `add_app` | Add an app (name, link, icon, description, health check, private, hide while down) to one of your groups. |
+| `add_app` | Add an app (name, link, icon, description, health check and its own address, private, hide while down) to one of your groups. |
 | `update_app` | Change an app, or move it to another group. Only the fields it names change; `css` is the tile's custom CSS (checked like in the app editor: only that tile, no `url()`, `@` rules or `position`). |
 | `remove_app` | Remove an app. |
 | `add_detected_app` | Add one of the detected apps to a group, with the name, link and icon CasaDash found. |
