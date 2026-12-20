@@ -203,6 +203,7 @@ var natives = []native{
 	{pulse.Files, sdk.Native(pulse.Run)},
 	{pihole.Files, sdk.Native(pihole.Run)},
 	{ps5.Files, sdk.Native(ps5.Run)},
+	{karakeep.Files, sdk.Native(karakeep.Run)},
 }
 ```
 
@@ -268,6 +269,8 @@ casadash-plugins/            separate repository: every plugin lives here
     pihole/    manifest.json  README.md  pihole.go                     (Native: package pihole)
       wasm/    main.go
     ps5/       manifest.json  README.md  ps5.go                        (Native only: uses LAN access, no WebAssembly build)
+    karakeep/  manifest.json  README.md  karakeep.go                   (Native: package karakeep)
+      wasm/    main.go
   templates/
     go-wasm/                 starting point for a Sandboxed plugin
   tools/dist/                builds dist/<id>/{manifest.json, README.md, <id>.wasm, ui.html} and dist/catalog.json

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/robogrikis/casadash-plugins/plugins/karakeep"
 	"github.com/robogrikis/casadash-plugins/plugins/pihole"
 	"github.com/robogrikis/casadash-plugins/plugins/ps5"
 	"github.com/robogrikis/casadash-plugins/plugins/pulse"
@@ -28,6 +29,7 @@ var natives = []native{
 	{pulse.Files, sdk.Native(pulse.Run)},
 	{pihole.Files, sdk.Native(pihole.Run)},
 	{ps5.Files, sdk.Native(ps5.Run)},
+	{karakeep.Files, sdk.Native(karakeep.Run)},
 }
 
 // Load returns the native plugins' packages and run functions by id.

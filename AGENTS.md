@@ -15,7 +15,7 @@ A homelab dashboard configured entirely from the browser. One Go binary with an 
 | `internal/store` | SQLite (modernc, no CGO) |
 | `internal/agent` | Docker agent: strict allow-list reverse proxy |
 | `internal/docker` | Docker Engine API client and tile suggestions |
-| `internal/builtin` | native plugins: casadash-plugins packages compiled into CasaDash (Pulse, Pi-hole, PS5) |
+| `internal/builtin` | native plugins: casadash-plugins packages compiled into CasaDash (Pulse, Pi-hole, PS5, Karakeep) |
 | `internal/plugins` | plugin manifests, settings validation, the no-code engine (fetch, feeds, templates), the WebAssembly sandbox for code plugins (`wasm.go`) |
 | `plugins/` | copies of the Light plugins that shipped inside CasaDash up to 0.7, embedded only to upgrade old installs and for the fresh-install RSS widget. The plugins themselves live in casadash-plugins |
 | `docs/plugins.md` | plugin design and manifest spec; `docs/plugin-review.md`: how users check a plugin; `docs/mcp.md`: connecting AI assistants |
