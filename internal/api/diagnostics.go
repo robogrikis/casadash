@@ -405,6 +405,9 @@ func (s *Server) redactor(r *http.Request) *diag.Redactor {
 		red.Secret(st.Weather.Place) // where you live
 	}
 	red.Address(st.Search.Provider)
+	for _, e := range st.Search.Engines {
+		red.Address(strings.ReplaceAll(e.URL, "%s", "x")) // a search engine on the LAN, such as SearXNG
+	}
 	for _, p := range ps.Installed {
 		red.Address(p.Source)
 	}

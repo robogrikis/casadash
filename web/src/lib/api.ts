@@ -95,11 +95,20 @@ export interface Appearance {
   showGreeting: boolean
 }
 
+/** a web search engine of the header search: the browser opens url with the query in place of %s */
+export interface SearchEngine {
+  id: string
+  name: string
+  url: string
+  /** typed before the query, such as "!yt" or "yt:" ("" for none) */
+  shortcut: string
+}
+
 export interface Settings {
   title: string
   appearance: Appearance
   widgets: { host: boolean; docker: boolean; public: boolean }
-  search: { enabled: boolean; provider: string }
+  search: { enabled: boolean; provider: string; engines: SearchEngine[]; default: string }
   weather: WeatherSettings
   docker: DockerEndpoint[]
   /** how long the change history is kept */

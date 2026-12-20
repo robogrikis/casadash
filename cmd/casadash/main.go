@@ -104,20 +104,7 @@ func main() {
 		if err != nil {
 			return nil, err
 		}
-		var out []health.Target
-		for _, t := range tiles {
-			if !t.Ping {
-				continue
-			}
-			u := t.StatusURL
-			if u == "" {
-				u = t.URL
-			}
-			if u != "" {
-				out = append(out, health.Target{ID: t.ID, URL: u})
-			}
-		}
-		return out, nil
+		return api.HealthTargets(tiles), nil
 	}, *pingEvery)
 	go pinger.Run(ctx)
 

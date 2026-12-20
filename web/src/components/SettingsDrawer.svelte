@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SearchEngines from './SearchEngines.svelte'
+  import { engineProblem } from '../lib/search'
   import { onMount } from 'svelte'
   import { api, type Appearance, type PageLook, type Place, type Settings } from '../lib/api'
   import { diff, effective } from '../lib/look'
@@ -164,6 +166,13 @@
 
   async function save() {
     if (!s) return
+    if (store.isAdmin && s.search.engines) s.search.engines = s.search.engines.filter((e) => e.name.trim() || e.url.trim()) // rows added but left empty
+    const engines = store.isAdmin ? (s.search.engines ?? []) : []
+    const bad = engines.find((e) => engineProblem(e, engines))
+    if (bad) {
+      tab = 'look'
+      return store.toast(`Search engine ${bad.name || 'without a name'}: ${engineProblem(bad, engines)}`, 'err')
+    }
     saving = true
     // pages first: the settings reply reloads nothing
     const before = await api.get<{ pages: { id: number; look?: PageLook }[] }>('/api/state').catch(() => null)
@@ -671,19 +680,12 @@
       {/if}
       <p class="muted small">From <a href="https://open-meteo.com" target="_blank" rel="noreferrer">Open-Meteo</a>. Only the place's coordinates are sent.</p>
 
-      <h4>Search</h4>
-      <label class="check"><input type="checkbox" bind:checked={s.search.enabled} /> Show search bar</label>
-      {#if s.search.enabled}
-        <label class="field">
-          <span>Search engine</span>
-          <select bind:value={s.search.provider}>
-            <option value="https://duckduckgo.com/?q={'{q}'}">DuckDuckGo</option>
-            <option value="https://www.google.com/search?q={'{q}'}">Google</option>
-            <option value="https://search.brave.com/search?q={'{q}'}">Brave</option>
-            <option value="https://www.startpage.com/do/search?q={'{q}'}">Startpage</option>
-          </select>
-          <small>Typing filters your apps; Enter searches the web.</small>
-        </label>
+      {#if store.isAdmin}
+        <h4>Search</h4>
+        <label class="check"><input type="checkbox" bind:checked={s.search.enabled} /> Show search bar</label>
+        {#if s.search.enabled}
+          <SearchEngines bind:search={s.search} />
+        {/if}
       {/if}
       {/if}
     {:else if tab === 'media'}

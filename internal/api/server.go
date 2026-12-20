@@ -377,9 +377,15 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		if !v.page(g.PageID) {
 			continue
 		}
+		// the health check address often names a LAN host: only for those
+		// who may change the app
+		hideCheck := !s.editsPageOf(pages, who, g.PageID)
 		tiles := []store.Tile{}
 		for _, t := range g.Tiles {
 			if v.tile(t.ID) {
+				if hideCheck {
+					t.StatusURL = ""
+				}
 				tiles = append(tiles, t)
 			}
 		}
@@ -433,13 +439,68 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	res := s.pinger.Results()
 	vis := s.visitorView(r)
+	// An error names the address that was checked ("dial tcp 192.168.1.x:
+	// 8080: ..."). For apps with their own health check address, only those
+	// who may change the app see it; the others get up/down without it.
+	hidden := s.hiddenCheckAddrs(r)
 	out := make(map[string]health.Result, len(res))
 	for id, v := range res {
 		if vis.tile(id) {
+			if hidden[id] && v.Error != "" {
+				v.Error = "no answer"
+			}
 			out[strconv.FormatInt(id, 10)] = v
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// editsPageOf: who (nil: a visitor) may change the apps on the page.
+func (s *Server) editsPageOf(pages []store.Page, who *identity, pageID int64) bool {
+	if who == nil {
+		return false
+	}
+	if who.seesAll() {
+		return true
+	}
+	for _, p := range pages {
+		if p.ID == pageID {
+			return who.editsPage(p)
+		}
+	}
+	return false
+}
+
+// hiddenCheckAddrs: apps whose health check address the caller may not see.
+func (s *Server) hiddenCheckAddrs(r *http.Request) map[int64]bool {
+	ctx := r.Context()
+	var who *identity
+	if id, ok := s.identify(r); ok {
+		if id.seesAll() {
+			return nil
+		}
+		who = &id
+	}
+	pages, err := s.store.Pages(ctx)
+	if err != nil {
+		return nil
+	}
+	groups, err := s.store.Layout(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[int64]bool{}
+	for _, g := range groups {
+		if s.editsPageOf(pages, who, g.PageID) {
+			continue
+		}
+		for _, t := range g.Tiles {
+			if t.StatusURL != "" {
+				out[t.ID] = true
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
