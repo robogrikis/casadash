@@ -13,6 +13,7 @@
   import HistoryTab from './HistoryTab.svelte'
   import Icon from './Icon.svelte'
   import MediaTab from './MediaTab.svelte'
+  import NotifyLog from './NotifyLog.svelte'
   import NotifyTab from './NotifyTab.svelte'
   import PluginsTab from './PluginsTab.svelte'
   import TokensTab from './TokensTab.svelte'
@@ -298,15 +299,15 @@
     if (id === 'logs') loadLogs()
   })
 
-  // arrow keys, Home and End in a tab list (the plugin tabs)
-  function tabKeys(e: KeyboardEvent, keys: string[], cur: string) {
+  // arrow keys, Home and End in a tab list (the plugin and notification tabs)
+  function tabKeys(e: KeyboardEvent, keys: string[], cur: string, section = 'plugins') {
     const i = keys.indexOf(cur)
     const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: keys.length - 1 }[e.key]
     if (n === undefined) return
     e.preventDefault()
     const k = keys[(n + keys.length) % keys.length]
-    location.hash = `settings/plugins/${k}`
-    document.getElementById(`ptab-${k}`)?.focus()
+    location.hash = `settings/${section}/${k}`
+    document.getElementById(`${section === 'plugins' ? 'ptab' : 'ntab'}-${k}`)?.focus()
   }
 
   function onKey(e: KeyboardEvent) {
@@ -502,7 +503,24 @@
         <p class="muted small">At most the last 500 changes. Restore points are kept 30 days. Click <strong>Save</strong> after changing this.</p>
       {/if}
     {:else if shown?.id === 'notify'}
-      <NotifyTab bind:n={s.notify} timeFormat={s.appearance.timeFormat} />
+      {@const tabs = [['settings', 'Settings'], ['log', 'Log']]}
+      {@const t = tab === 'log' ? 'log' : 'settings'}
+      <div class="tabs" role="tablist" aria-label="Notifications" tabindex="-1" onkeydown={(e) => tabKeys(e, tabs.map(([k]) => k), t, 'notify')}>
+        {#each tabs as [k, l] (k)}
+          <button
+            role="tab"
+            id="ntab-{k}"
+            aria-selected={t === k}
+            aria-controls="ntab-panel"
+            tabindex={t === k ? 0 : -1}
+            class:active={t === k}
+            onclick={() => (location.hash = `settings/notify/${k}`)}>{l}</button
+          >
+        {/each}
+      </div>
+      <div id="ntab-panel" role="tabpanel" aria-labelledby="ntab-{t}">
+        {#if t === 'log'}<NotifyLog />{:else}<NotifyTab bind:n={s.notify} timeFormat={s.appearance.timeFormat} />{/if}
+      </div>
     {:else if shown?.id === 'backup'}
       <h4>Import from homepage (gethomepage.dev)</h4>
       <p class="muted small">Added to the page you had open{store.state?.pages && store.state.pages.length > 1 ? ` (${pageName(store.pageId) || 'Home'})` : ''}. Groups with the same name merge.</p>

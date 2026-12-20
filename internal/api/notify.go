@@ -579,9 +579,9 @@ func (s *Server) checkHealth(ctx context.Context, st Settings, now time.Time) {
 		case "up":
 			s.closeNote(ctx, subj, "down", store.StateResolved, e.t.Name+" is back up",
 				fmt.Sprintf("Down for about %s (group %s).", roughly(e.took), e.g), true)
-		case "quiet":
-			s.closeNote(ctx, subj, "down", store.StateResolved, e.t.Name+" is back up", "", false)
-			s.closeNote(ctx, subj, "flapping", store.StateResolved, e.t.Name+" is stable again", "", false)
+		case "quiet": // open from before CasaDash restarted, and up now
+			s.closeNote(ctx, subj, "down", store.StateResolved, e.t.Name+" is back up", "It was up again when CasaDash restarted.", false)
+			s.closeNote(ctx, subj, "flapping", store.StateResolved, e.t.Name+" is up again", "It was up when CasaDash restarted.", false)
 		case "gone":
 			s.closeNote(ctx, subj, "down", store.StateDone, "", "No longer checked.", false)
 			s.closeNote(ctx, subj, "flapping", store.StateDone, "", "No longer checked.", false)
@@ -832,6 +832,23 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"list": list, "unread": c.Unread, "open": c.Open, "problems": c.Problems})
+}
+
+// handleNotificationLog: every entry, newest first, 50 at a time
+// (?offset=, ?filter=all|open|problems), for Settings → Notifications → Log.
+func (s *Server) handleNotificationLog(w http.ResponseWriter, r *http.Request) {
+	s.settleRequests(r.Context())
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 || offset > 100000 {
+		offset = 0
+	}
+	list, more, err := s.store.NotificationLog(r.Context(), q.Get("filter"), offset, 50)
+	if err != nil {
+		httpErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"list": list, "more": more})
 }
 
 // handleNotificationDone marks one entry done (a report dealt with, a

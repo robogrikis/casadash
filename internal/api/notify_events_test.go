@@ -333,6 +333,7 @@ func TestNotifyBellActions(t *testing.T) {
 		body         any
 	}{
 		{"GET", "/api/notifications", nil},
+		{"GET", "/api/notifications/log", nil},
 		{"POST", "/api/notifications/" + nid + "/done", nil},
 		{"POST", "/api/notifications/read", map[string]any{}},
 		{"DELETE", "/api/notifications", nil},
@@ -457,6 +458,33 @@ func TestNotifyBellActions(t *testing.T) {
 	}
 	if code, _ := call("POST", "/api/notifications/999999/done", nil); code != 404 {
 		t.Fatalf("unknown done: %d", code)
+	}
+
+	// the log in Settings: everything, newest first, filtered and paged
+	for i := 0; i < 55; i++ {
+		s.notify(ctx, store.Notification{Source: "detected", Title: "news " + itoa(int64(i))})
+	}
+	s.notify(ctx, store.Notification{Source: "reports", Severity: store.SevProblem, State: store.StateOpen, Kind: "report", Title: "Still open"})
+	_, lg := call("GET", "/api/notifications/log", nil)
+	page := lg["list"].([]any)
+	if len(page) != 50 || lg["more"] != true || page[0].(map[string]any)["title"] != "Still open" {
+		t.Fatalf("log page: %d %v", len(page), lg["more"])
+	}
+	_, lg2 := call("GET", "/api/notifications/log?offset=50", nil)
+	if p2 := lg2["list"].([]any); len(p2) == 0 || p2[0].(map[string]any)["id"] == page[49].(map[string]any)["id"] {
+		t.Fatalf("log page 2: %v", lg2)
+	}
+	_, open := call("GET", "/api/notifications/log?filter=open", nil)
+	for _, x := range open["list"].([]any) {
+		if x.(map[string]any)["state"] != "open" {
+			t.Fatalf("open filter: %v", x)
+		}
+	}
+	_, probs := call("GET", "/api/notifications/log?filter=problems", nil)
+	for _, x := range probs["list"].([]any) {
+		if sev := x.(map[string]any)["severity"]; sev != "problem" && sev != "critical" && x.(map[string]any)["kind"] != "down" {
+			t.Fatalf("problems filter: %v", x)
+		}
 	}
 
 	// nothing of the bell outside it

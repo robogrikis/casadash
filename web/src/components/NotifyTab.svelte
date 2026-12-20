@@ -59,7 +59,7 @@
 <p class="muted small">
   <strong>Open</strong> entries (an app that is down, a request waiting, a report) stay at the top until they are resolved or you mark them done; the number on the bell
   counts them, red when one is a problem. The same thing happening again counts up on its entry (×3) instead of adding lines. Each entry has buttons for what
-  fits: open the app, check now, approve, undo, extend, add a found app, release notes. The bell keeps 1000 entries for 90 days; open ones are never deleted.
+  fits: open the app, check now, approve, undo, extend, add a found app, release notes. The bell keeps 1000 entries for 90 days; open ones are never deleted. All of them are in the <strong>Log</strong> tab above.
 </p>
 
 <table class="sources">

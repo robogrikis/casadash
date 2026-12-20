@@ -370,6 +370,40 @@ func (s *Store) Notifications(ctx context.Context, limit int) ([]Notification, N
 	return out, c, rows.Err()
 }
 
+// NotificationLog lists entries newest first (by their last time), for
+// the log in Settings → Notifications: all, only open ones, or only
+// problems (critical or problem, any state). more says whether there are
+// older ones.
+func (s *Store) NotificationLog(ctx context.Context, filter string, offset, limit int) ([]Notification, bool, error) {
+	where := "1"
+	switch filter {
+	case "open":
+		where = "state='open'"
+	case "problems":
+		// app outages stay problems after they resolved
+		where = "(severity IN ('critical','problem') OR kind IN ('down','flapping'))"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+notifyCols+` FROM notifications WHERE `+where+`
+		ORDER BY last_at DESC, id DESC LIMIT ? OFFSET ?`, limit+1, offset)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := []Notification{}
+	for rows.Next() {
+		n, err := scanNotification(rows)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, n)
+	}
+	more := len(out) > limit
+	if more {
+		out = out[:limit]
+	}
+	return out, more, rows.Err()
+}
+
 // UnreadNotifications counts unread notifications.
 func (s *Store) UnreadNotifications(ctx context.Context) int {
 	c, _ := s.notificationCounts(ctx)

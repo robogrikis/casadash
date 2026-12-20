@@ -381,6 +381,9 @@
           {/if}
         {/if}
       </div>
+      <div class="foot">
+        <button class="link" onclick={() => ((open = false), settings('notify/log'))}>See all in the log</button>
+      </div>
     </div>
   {/if}
 </div>
@@ -499,6 +502,12 @@
     width: 16px;
     height: 16px;
     color: var(--text-dim);
+  }
+  .foot {
+    display: flex;
+    justify-content: center;
+    padding: 8px 12px;
+    border-top: 1px solid var(--glass-border);
   }
   .scroll {
     overflow-y: auto;
