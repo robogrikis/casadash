@@ -949,7 +949,7 @@
           </button>
         {/if}
 
-        {#if appQuery && filtered.length === 0}
+        {#if appQuery && filtered.length === 0 && !hints.length}
           <p class="muted noresult">No apps match “{appQuery}”.{engines.def ? ` Press Enter to search ${engines.def.name}.` : ''}</p>
         {/if}
       </div>

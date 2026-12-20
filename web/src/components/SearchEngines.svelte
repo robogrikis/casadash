@@ -41,7 +41,7 @@
       <legend class="sr-only">Search engine {e.name || i + 1}</legend>
       <div class="top">
         <label class="def" title="Enter searches this one when no shortcut is typed">
-          <input type="radio" name="search-default" value={e.id} bind:group={search.default} /> Default
+          <input type="radio" name="search-default" value={e.id} bind:group={search.default} aria-label="Default: {e.name || 'this engine'}" /> Default
         </label>
         <input class="name" type="text" maxlength="40" bind:value={e.name} placeholder="Name" aria-label="Name" />
         <input class="cut" type="text" maxlength="12" bind:value={e.shortcut} placeholder="!x" aria-label="Shortcut" spellcheck="false" autocapitalize="off" />
