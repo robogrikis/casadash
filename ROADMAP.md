@@ -1,10 +1,10 @@
 # Roadmap
 
-## Where things stand: v0.19, early testing
+## Where things stand: v0.20, early testing
 
 CasaDash works, but it has only been tested in one homelab. Expect rough edges and breaking changes before v1.0.
 
-**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1), detected apps and LAN access for plugins (v0.9), a read-only MCP server for AI assistants (v0.10), MCP actions you approve on the dashboard (v0.11), AI-assisted setup with a network scan (v0.12), MCP tools for pages, appearance, plugins and widgets (v0.13), change history with undo (v0.14), a notification center (v0.15), and users with groups, shared and own pages and single sign-on (v0.19). Details per release are below and in the GitHub releases.
+**Done so far:** apps and groups edited in the GUI with drag & drop, icon picker, wallpaper and theme, health checks, host stats, a Pulse widget (resources and alerts), Docker control through the token-protected CasaDash agent (several hosts), time zone and date/time formats, video wallpapers, homepage YAML import, JSON backup, admin login, Docker image, LXC install script and Proxmox one-command LXC creation; then plugins (v0.4 to v0.8), pages with visitor visibility (v0.7), a media library and weather (v0.8.1), detected apps and LAN access for plugins (v0.9), a read-only MCP server for AI assistants (v0.10), MCP actions you approve on the dashboard (v0.11), AI-assisted setup with a network scan (v0.12), MCP tools for pages, appearance, plugins and widgets (v0.13), change history with undo (v0.14), a notification center (v0.15), users with groups, shared and own pages and single sign-on (v0.19), and connections, a full-page Settings, a phone version of a page, Releases v2, RSS cards and a native Karakeep plugin (v0.20). Details per release are below and in the GitHub releases.
 
 **Needs testing on real hardware**, so please report what breaks:
 
@@ -23,20 +23,20 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 
 These are directions, not promises. The order is a rough priority.
 
-### 1. Next: widgets, connections and settings (after v0.19)
+### 1. Widgets, connections and settings (v0.20)
 
 Details and the reasons are in [docs/expansion-plan.md](docs/expansion-plan.md).
 
-- [x] **Releases widget v2:** many projects in one widget, "N new of M tracked", release notes, *mark as viewed* per user, GitHub, Forgejo/Gitea and container tags, optionally compared with the version that runs here
-- [ ] **RSS cards with images:** a list, cards or compact layout; a picture only when the feed has one, loaded through CasaDash; several feeds in one widget
-- [ ] **Connections:** a service's address and secrets set up once and shared by its widgets, with a *Test* button and separate internal and external addresses
-- [ ] **Appearance without the dark tint:** while Appearance is open, the drawer doesn't darken or blur the dashboard, so wallpaper, blur and dim can be judged live
-- [x] **Settings as a full page:** account, plugins and connections (status badges), all apps in one list, background tasks, logs; a widget picker with a live preview; Appearance stays in the side drawer. Still open from the plan: a small layout preview and page sharing in the per-page settings
-- [ ] **Phone version of a page:** page *A* can get a linked *A – phone* with the same apps and widgets but its own arrangement; edited like any page, opened automatically on phones
-- [x] **Karakeep plugin:** bookmark stats and recent bookmarks (all, favourites, archive or one list), as a Native plugin
+- [x] **Releases widget v2 (v0.20):** many projects in one widget, "N new of M tracked", release notes, *mark as viewed* per user, GitHub, Forgejo/Gitea and container tags, optionally compared with the version that runs here
+- [x] **RSS cards with images (v0.20):** a list, cards or compact layout; a picture only when the feed has one, loaded through CasaDash; several feeds in one widget
+- [x] **Connections (v0.20):** a service's address and secrets set up once and shared by its widgets, with a *Test* button and separate internal and external addresses
+- [x] **Appearance without the dark tint (v0.20):** while Appearance is open, the drawer doesn't darken or blur the dashboard, so wallpaper, blur and dim can be judged live
+- [x] **Settings as a full page (v0.20):** account, plugins and connections (status badges), all apps in one list, background tasks, logs; a widget picker with a live preview; Appearance stays in the side drawer. Still open from the plan: a small layout preview and page sharing in the per-page settings
+- [x] **Phone version of a page (v0.20):** page *A* can get a linked *A – phone* with the same apps and widgets but its own arrangement; edited like any page, opened automatically on phones
+- [x] **Karakeep plugin (v0.20):** bookmark stats and recent bookmarks (all, favourites, archive or one list), as a Native plugin
 - [ ] **Karakeep, next:** cards with preview images (with list cards) and an *Add bookmark* action
-- [ ] **UI toolkit:** Tailwind CSS v4 and shadcn-svelte (the Svelte version of shadcn/ui) for Settings, editors and dialogs, added step by step while keeping CasaDash's look
-- [ ] **Smaller additions:** separate health-check URL, Wake-on-LAN, search engines with shortcuts, invite links, trusted certificates, page sharing by group, group tabs, more plugins (Beszel, Glances, Gluetun, Uptime Kuma)
+- [x] **UI toolkit (v0.20):** Tailwind CSS v4 and shadcn-svelte were tried on a branch and dropped (28 % more JavaScript for nearly the same look); kept instead without any new library: dialogs built on the browser's own `<dialog>` (focus stays inside, Escape closes the top one), styled confirmations instead of browser pop-ups, switches for on/off settings, accessible tabs
+- [ ] **Smaller additions:** separate health-check URL and search engines with shortcuts (done in v0.20); still open: Wake-on-LAN, invite links, trusted certificates, page sharing by group, group tabs, more plugins (Beszel, Glances, Gluetun, Uptime Kuma)
 
 ### 2. Plugins
 
