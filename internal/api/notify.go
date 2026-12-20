@@ -592,7 +592,7 @@ func (s *Server) checkReleases(ctx context.Context) {
 			continue
 		}
 		s.notify(ctx, store.Notification{Source: "releases", Title: fmt.Sprintf("Plugin %s %s is out", e.Name, e.Version),
-			Body: "You have " + ip.Manifest.Version + ". Update it in Settings → Plugins.", Link: "settings:plugins", Key: "plugin:" + e.ID + ":" + e.Version})
+			Body: "You have " + ip.Manifest.Version + ". Update it in Settings → Plugins and connections.", Link: "settings:plugins", Key: "plugin:" + e.ID + ":" + e.Version})
 	}
 }
 
