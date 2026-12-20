@@ -23,7 +23,7 @@ The ids `links`, `notes` and `embed`, and the setting types `links` and `note`, 
 
 ## Kinds of plugins
 
-Every plugin is one of three kinds. Settings → Plugins shows the kind on each plugin with a one-line explanation.
+Every plugin is one of three kinds. Settings → Plugins and connections shows the kind on each plugin with a one-line explanation.
 
 1. **Light:** no code. The manifest says what to fetch, how often, and how to show it, optionally with its own layout (`ui.html`) and buttons that send one declared request. Covers most integrations: feeds, status APIs, counters. The safest and lightest kind.
 2. **Sandboxed:** a WebAssembly module for plugins that need logic (a login first, several requests), run in a sandbox by [wazero](https://wazero.io) (pure Go, so CasaDash stays one binary). Any language that compiles to WASM. Safe even from strangers, but each one uses some memory (the sandbox runtime, and up to 256 MB while it runs), which adds up with many plugins on a small LXC.
@@ -301,7 +301,7 @@ Its CI publishes `dist/` to the `dist` branch, so a plugin's install link is `ht
 
 CasaDash itself ships with no plugin installed. On a fresh install it adds one RSS widget with CasaDash's own release notes (from GitHub, every 15 minutes; delete the widget to stop it). `plugins/` in this repository keeps copies of the Light plugins that shipped inside CasaDash up to 0.7, only so that existing installs keep working without a download, and for that first RSS widget.
 
-Settings → Plugins lists, per repository, the plugins in its `catalog.json` (fetched when you open the tab, cached for 10 minutes) with an *Install* or *Update to x* button. Native plugins are listed under casadash-plugins without a download.
+Settings → Plugins and connections lists, per repository, the plugins in its `catalog.json` (fetched when you open the tab, cached for 10 minutes) with an *Install* or *Update to x* button. Native plugins are listed under casadash-plugins without a download.
 
 A repository's `catalog.json`:
 
@@ -317,7 +317,7 @@ A repository's `catalog.json`:
 }
 ```
 
-`manifest` is relative to the catalog. `kind` is `light` or `sandboxed`; entries that claim `native` are ignored for repositories other than casadash-plugins (native code can't be downloaded). To publish your own repository, put your plugins' folders and a `catalog.json` on any web server (a GitHub branch works, like casadash-plugins does); `go run ./tools/dist` in a copy of casadash-plugins builds both. Users add the catalog's link in **Settings → Plugins → Plugin repositories**; your plugins are then shown as *not verified*.
+`manifest` is relative to the catalog. `kind` is `light` or `sandboxed`; entries that claim `native` are ignored for repositories other than casadash-plugins (native code can't be downloaded). To publish your own repository, put your plugins' folders and a `catalog.json` on any web server (a GitHub branch works, like casadash-plugins does); `go run ./tools/dist` in a copy of casadash-plugins builds both. Users add the catalog's link in **Settings → Plugins and connections → Plugin repositories**; your plugins are then shown as *not verified*.
 
 Updates: CasaDash offers *Update to x* only when the repository the plugin was installed from lists a **newer** version (semantic version compare, the same as for CasaDash releases: `1.10.0` is newer than `1.9.0`), and only one that runs on this CasaDash. It never offers an older or merely different version. Release notifications follow the same rules.
 
@@ -345,7 +345,7 @@ A plugin version can need a newer CasaDash, for example RSS 1.1.0 uses manifest 
 - An entry's own `version`, `manifest` and `kind` are what CasaDash 0.19 and older see: the newest version **without** a `minCasaDash`.
 - `releases` (optional) lists every version a CasaDash may pick, with its own `manifest`, `kind` and `minCasaDash`. CasaDash 0.20 and newer install and offer the newest release whose `minCasaDash` is at most its own version. Without `releases`, the entry itself is the only release, with the entry's `minCasaDash` if it has one.
 - `newerPlugins` holds plugins that have no version for CasaDash before 0.20. 0.19 never reads it; 0.20+ reads it like `plugins` (an id already in `plugins` wins).
-- When no release of a plugin runs on this CasaDash, Settings → Plugins still lists it, as *Needs CasaDash x or newer*, without an Install button. When a newer release exists than the one this CasaDash can run, the installed plugin says which CasaDash it needs.
+- When no release of a plugin runs on this CasaDash, Settings → Plugins and connections still lists it, as *Needs CasaDash x or newer*, without an Install button. When a newer release exists than the one this CasaDash can run, the installed plugin says which CasaDash it needs.
 - CasaDash also checks the manifest's own `minCasaDash` when installing from any link, and names the version it needs instead of the unknown field when an older-style parse fails, so a plugin for a newer CasaDash is never half-installed.
 - A development build (`dev`) counts as new enough for everything.
 
@@ -356,7 +356,7 @@ Keep the version older CasaDash installs at the same `manifest` path it always h
 1. **Foundation** (done): plugin manager in Settings, no-code plugins (`json` and `feed`), `list` and `stats` widgets in the sidebar, install from the bundled catalog or a URL, built-ins with on/off switches. Bundled examples: **RSS** (simplest) and **GitHub releases** (JSON, optional token).
 2. **Layout** (done): app tiles and widgets are resized on the grid in whole cells, up to 4×4 (drag the corner in edit mode, or focus the corner and use the arrow keys). A widget lives in the sidebar until you add it to a group; removing it from the group puts it back. New tiles are 1×1 and widgets start in the sidebar, so the simple homepage stays the default. Bundled plugins for common homelab apps: Jellyfin, Radarr, Sonarr, Overseerr/Jellyseerr, Immich, SABnzbd.
 3. **Code plugins** (done): wazero runtime with the sandbox above, install from a URL with checksum, stats + meters + list output, Go SDK and template in `casadash-plugins`. **Pulse** is available there as a code plugin with its own README, plus **Pi-hole v6** (login, read, logout).
-4. **Custom UI and actions** (done): `ui.html` in a sandboxed iframe, declared actions that the admin confirms, and the casadash-plugins catalog inside Settings → Plugins. Pulse 1.1 has its own UI with tabs (VMs & LXC, Docker, Storage) like the built-in widget; Pi-hole 1.1 can pause and resume blocking.
+4. **Custom UI and actions** (done): `ui.html` in a sandboxed iframe, declared actions that the admin confirms, and the casadash-plugins catalog inside Settings → Plugins and connections. Pulse 1.1 has its own UI with tabs (VMs & LXC, Docker, Storage) like the built-in widget; Pi-hole 1.1 can pause and resume blocking.
 5. **Native plugins** (done): trusted plugins compiled into CasaDash from the same source as their WebAssembly build. Pulse is the first; it replaces the old built-in Pulse widget, whose settings move over automatically. A guide for checking a plugin before you trust it: [plugin-review.md](plugin-review.md).
 6. **Diagnostics** (done): *Settings → Import and backup → Download diagnostics* shows each widget's runs, average and longest run time, output size, errors and next retry, with addresses and secrets replaced by placeholders. **Later:** hooks for the AI/MCP ideas in the roadmap.
 7. **Repositories and three kinds** (done, 0.8): every plugin lives in casadash-plugins and CasaDash ships with none installed; Light, Sandboxed and Native kinds shown in the plugin list; Pi-hole becomes Native; your own plugin repositories, marked *not verified*; Light plugins get their own layout and action buttons; actions are limited to 10 a minute per widget; a fresh install starts with CasaDash's release notes.

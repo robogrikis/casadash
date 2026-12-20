@@ -208,7 +208,7 @@ func init() {
 			Name: "add_widget", Title: "Add widget", Scope: store.ScopeActions,
 			Description: "Adds a widget of an installed plugin, in the side column or placed in a group. Settings are the plugin's " +
 				"(see list_plugins). Secret settings (API keys, passwords) can't be set here: a plugin that needs one is set up in " +
-				"CasaDash (Settings → Plugins), or uses a connection the user made there (see list_connections)." + approval,
+				"CasaDash (Settings → Plugins and connections), or uses a connection the user made there (see list_connections)." + approval,
 			Props: map[string]any{
 				"plugin":     strProp("The plugin's id or name."),
 				"connection": strProp("A connection (name or id, see list_connections) of the plugin's kind: the widget takes its address and secrets from it. Leave out to give the settings here."),
@@ -1192,7 +1192,7 @@ func settingFields(m *plugins.Manifest) []map[string]any {
 			e["options"] = opts
 		}
 		if f.Type == "secret" {
-			e["note"] = "secret: only the user can set it, in CasaDash (Settings → Widgets)"
+			e["note"] = "secret: only the user can set it, in CasaDash (in a connection under Settings → Plugins and connections, or in the widget's own settings)"
 		}
 		out = append(out, e)
 	}
@@ -1333,7 +1333,7 @@ func (s *Server) planInstallPlugin(ctx context.Context, args map[string]any) (*a
 	}
 	if entry == nil || entry.Kind == "native" {
 		return nil, fmt.Errorf("%q is not in the official casadash-plugins catalog (see plugin_catalog). Plugins from other "+
-			"repositories or links can only be installed in CasaDash itself (Settings → Plugins)", want)
+			"repositories or links can only be installed in CasaDash itself (Settings → Plugins and connections)", want)
 	}
 	if entry.Needs != "" {
 		return nil, fmt.Errorf("%s %s needs CasaDash %s or newer (this is %s): update CasaDash first", entry.Name, entry.Version, entry.Needs, s.version)
@@ -1448,7 +1448,7 @@ func (s *Server) findWidget(ps pluginState, want string) (pluginWidget, *plugins
 	return pluginWidget{}, nil, fmt.Errorf("several widgets match %q: give the id, one of %s", want, strings.Join(ids, ", "))
 }
 
-var errSecretSetting = errors.New("secret settings (API keys, passwords) can only be set by the user in CasaDash (Settings → Widgets)")
+var errSecretSetting = errors.New("secret settings (API keys, passwords) can only be set by the user in CasaDash (in a connection under Settings → Plugins and connections, or in the widget's own settings)")
 
 // holdsSecret: a widget with a stored secret is edited only in CasaDash, so
 // a changed address can't send the secret elsewhere.

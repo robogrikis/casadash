@@ -146,7 +146,7 @@ func (c *lanCall) do(ctx context.Context, raw []byte) lanResp {
 		return lanResp{Error: "this plugin may not use the local network (its manifest does not ask for it)"}
 	}
 	if !runOpts(ctx).LAN {
-		return lanResp{Error: "LAN access is not granted: allow it in Settings → Plugins"}
+		return lanResp{Error: "LAN access is not granted: allow it in Settings → Plugins and connections"}
 	}
 	var r lanReq
 	if err := json.Unmarshal(raw, &r); err != nil {

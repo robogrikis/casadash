@@ -117,7 +117,7 @@ The assistant gets an answer straight away: the request is waiting, with an id. 
 
 The assistant can't touch your password, Docker hosts, tokens, backups or other settings than the appearance, and it can't do anything to a container except start, stop and restart it.
 
-**Plugins and secrets.** The assistant can only install plugins that are built into CasaDash or come from the official casadash-plugins repository; plugins from anywhere else are installed by you in **Settings → Plugins**. The approval card says what the plugin may contact. Secret settings (API keys, passwords) are never shown to the assistant and it can't set them: a plugin that needs one is set up by you. Once a widget holds a secret, its settings can only be changed by you, so an assistant can't point it, and the key, at another address.
+**Plugins and secrets.** The assistant can only install plugins that are built into CasaDash or come from the official casadash-plugins repository; plugins from anywhere else are installed by you in **Settings → Plugins and connections**. The approval card says what the plugin may contact. Secret settings (API keys, passwords) are never shown to the assistant and it can't set them: a plugin that needs one is set up by you. Once a widget holds a secret, its settings can only be changed by you, so an assistant can't point it, and the key, at another address.
 
 ## Let the assistant set up your dashboard
 
