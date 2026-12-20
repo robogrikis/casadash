@@ -38,7 +38,10 @@ func (s *Server) migrate(ctx context.Context) error {
 	if err := s.migrateBuiltinPulse(ctx); err != nil {
 		return err
 	}
-	return s.migrateWidgetPrivacy(ctx)
+	if err := s.migrateWidgetPrivacy(ctx); err != nil {
+		return err
+	}
+	return s.migrateConnections(ctx)
 }
 
 // migrateWidgetPrivacy gives widgets their own "private" flag (CasaDash 0.7).

@@ -49,6 +49,10 @@ type Manifest struct {
 	// action's request.
 	Actions     []Action    `json:"actions,omitempty"`
 	Permissions Permissions `json:"permissions,omitempty"`
+	// Connection says which settings describe the service the plugin talks
+	// to, so widgets can share them as a connection (see connection.go).
+	// Optional: without it, a plugin with a secret setting gets one anyway.
+	Connection *ConnectionSpec `json:"connection,omitempty"`
 }
 
 // Code makes a code plugin: a WebAssembly module run in a sandbox (see wasm.go).
@@ -237,6 +241,14 @@ func (m *Manifest) Validate() error {
 	}
 	if m.Permissions.LAN && !m.Native {
 		bad("permissions.lan is only for native plugins (compiled into CasaDash)")
+	}
+	if c := m.Connection; c != nil {
+		errs = append(errs, c.validate(m)...)
+		// CasaDash 0.19 refuses the unknown field; saying so lets catalogs
+		// keep offering older CasaDash the previous version
+		if m.MinCasaDash == "" && !m.Native {
+			bad("connection needs CasaDash 0.20: set minCasaDash to \"0.20.0\" or later")
+		}
 	}
 	if m.UI != "" && !uiRe.MatchString(m.UI) {
 		bad("ui must be an .html file name next to manifest.json")

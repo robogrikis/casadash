@@ -387,6 +387,43 @@ export interface PluginWidget {
   dismissed?: string[]
   /** a user's own widget (0 or missing: the dashboard's) */
   owner?: number
+  /** the connection it takes its address and secrets from */
+  connection?: string
+}
+
+/** A service several widgets share: its address and secrets, kept once. */
+export interface Connection {
+  id: string
+  name: string
+  kind: string
+  /** the address CasaDash calls */
+  url?: string
+  /** the address browsers open (links to the service) */
+  externalUrl?: string
+  values?: Record<string, unknown>
+  /** write-only: set ones come back masked */
+  secrets?: Record<string, string>
+  /** linked app tile id */
+  tile?: number
+  /** ids of the widgets using it */
+  widgets: string[]
+}
+
+export interface ConnKind {
+  kind: string
+  name: string
+  icon?: string
+  /** plugin ids whose widgets can use it */
+  plugins: string[]
+  /** the plugin settings a connection of this kind holds */
+  fields: PluginField[]
+  /** which of them is the address CasaDash calls */
+  urlKey?: string
+}
+
+export interface ConnList {
+  connections: Connection[]
+  kinds: ConnKind[]
 }
 
 export interface PluginList {

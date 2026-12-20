@@ -262,6 +262,13 @@ func (s *Server) Handler() http.Handler {
 	need(PermPlugins, "POST /api/plugins/widgets/{id}/dismiss", s.handleSuggestionDismiss)
 	need(PermPlugins, "DELETE /api/plugins/widgets/{id}/dismissed", s.handleSuggestionRestore)
 
+	// connections: services widgets share (connections.go)
+	need(PermPlugins, "GET /api/connections", s.handleConnections)
+	rec(PermPlugins, "POST /api/connections", s.handleConnectionCreate)
+	rec(PermPlugins, "PUT /api/connections/{id}", s.handleConnectionUpdate)
+	rec(PermPlugins, "DELETE /api/connections/{id}", s.handleConnectionDelete)
+	need(PermPlugins, "POST /api/connections/test", s.handleConnectionTest)
+
 	// containers
 	need(anyOf(PermContainers, PermSystem), "GET /api/docker", s.handleDockerList)
 	need(PermContainers, "POST /api/docker/{ep}/{id}/{action}", s.handleDockerAction)
@@ -1077,9 +1084,13 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		cur := s.loadPlugins(r.Context())
 		prev := map[string]map[string]any{}
 		for _, wd := range cur.Widgets {
-			prev[wd.ID] = wd.Settings
+			prev[wd.ID] = s.effective(cur, wd) // with its connection's secrets
 		}
+		s.restoreConnections(b.Plugins, cur)
 		for i, wd := range b.Plugins.Widgets {
+			if wd.Connection != "" {
+				continue // its secrets are in the connection
+			}
 			if m := s.manifestFor(*b.Plugins, wd.Plugin); m != nil {
 				for _, f := range m.Settings {
 					if f.Type == "secret" && prev[wd.ID][f.Key] != nil {

@@ -168,7 +168,8 @@ func TestUpgradeFromBundled(t *testing.T) {
 	if src["rss"] != s.officialManifest("rss") || src["pulse"] != sourceNative || src["pihole"] != sourceNative || len(saved.Installed) != 3 {
 		t.Errorf("sources: %v", src)
 	}
-	if len(saved.Widgets) != 3 || saved.Widgets[1].Settings["url"] != "http://192.168.1.10:7655" {
+	// the Pulse address moved into a connection (0.20) and still reaches the widget
+	if len(saved.Widgets) != 3 || s.effective(saved, saved.Widgets[1])["url"] != "http://192.168.1.10:7655" {
 		t.Errorf("widgets changed: %+v", saved.Widgets)
 	}
 }

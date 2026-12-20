@@ -113,7 +113,7 @@ func (s *Server) releasesResult(ctx context.Context, wd pluginWidget, who *ident
 	ps := widgetProjects(wd)
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	sts := s.fetchProjects(ctx, ps, widgetToken(wd), force)
+	sts := s.fetchProjects(ctx, ps, widgetToken(s.effectiveWidget(s.loadPlugins(ctx), wd)), force)
 	var views map[string]string
 	var tags map[string]string
 	if who != nil {
@@ -308,7 +308,7 @@ func (s *Server) handleReleasesMerge(w http.ResponseWriter, r *http.Request) {
 	ps := s.loadPlugins(ctx)
 	first := -1
 	var projects []any
-	var token string
+	var token, conn string
 	enabled, private := false, true
 	drop := map[string]bool{}
 	for i, wd := range ps.Widgets {
@@ -333,7 +333,13 @@ func (s *Server) handleReleasesMerge(w http.ResponseWriter, r *http.Request) {
 			p["name"] = clip(t, 60)
 		}
 		projects = append(projects, p)
-		if t, _ := wd.Settings["token"].(string); token == "" && t != "" {
+		// the token carries over: the first widget's connection, or its own token
+		if conn == "" && token == "" && wd.Connection != "" {
+			if _, ok := ps.conn(wd.Connection); ok {
+				conn = wd.Connection
+			}
+		}
+		if t, _ := wd.Settings["token"].(string); conn == "" && token == "" && t != "" {
 			token = t
 		}
 		enabled = enabled || wd.Enabled
@@ -353,7 +359,7 @@ func (s *Server) handleReleasesMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	old := ps.Widgets[first]
-	nw := pluginWidget{ID: newWidgetID(), Plugin: releasesID, Title: "Releases", Enabled: enabled, Private: private, Settings: clean}
+	nw := pluginWidget{ID: newWidgetID(), Plugin: releasesID, Title: "Releases", Enabled: enabled, Private: private, Settings: clean, Connection: conn}
 	out := make([]pluginWidget, 0, len(ps.Widgets))
 	for i, wd := range ps.Widgets {
 		switch {
@@ -416,7 +422,7 @@ func (s *Server) checkProjects(ctx context.Context) {
 			continue
 		}
 		projects := widgetProjects(wd)
-		sts := s.fetchProjects(ctx, projects, widgetToken(wd), false)
+		sts := s.fetchProjects(ctx, projects, widgetToken(s.effectiveWidget(ps, wd)), false)
 		for i, p := range projects {
 			keep[p.Key()] = true
 			r := sts[i].Latest

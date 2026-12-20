@@ -83,7 +83,18 @@ Before you install a plugin from someone else, read [Checking a plugin before yo
   - `stats`: `stats: [{ "label": "Blocked today", "value": "{{ads_blocked_today | number}}" }]`, evaluated against the whole response.
   - `title`: optional default title. The user can override it per widget.
 - `permissions.hosts`: extra hosts the plugin may contact (e.g. `["api.github.com"]`). See security.
+- `connection` (optional, CasaDash 0.20+; requires `minCasaDash` 0.20.0 or later): which settings describe the service the plugin talks to, so widgets can share them as a **connection** (see [Connections](#connections)). `kind` names the service (`"pihole"`; plugins with the same kind share connections); `keys` lists the settings that belong to it: at most one `url` setting (the address CasaDash calls), `secret`, `text`, `bool`, `select` and `number` settings. Without `keys`: the first `url` setting, every `secret` setting and a `bool` setting called `insecure`.
 - `permissions.lan`: `true` lets a **native** plugin ask CasaDash to search the local network (see [LAN access](#lan-access-native-only)). A manifest from anywhere else that asks for it is refused, and the admin confirms it when installing.
+
+### Connections
+
+A connection keeps a service's address and secrets once (Settings → Plugins → Connections): two Pi-hole widgets, one password. It has a name, a kind, an internal address (what CasaDash calls), an external address (what browsers open), write-only secrets, other options of the service, a *Test* button and optionally a linked app tile.
+
+- Every plugin with a `secret` setting uses connections, with no manifest change: kind = the plugin's id (the *GitHub releases* plugin and CasaDash's own *Releases* widget share kind `github`), settings as for `connection` without `keys`. Plugins without a secret (a news feed) keep their address in each widget, unless they declare `connection`.
+- A widget either uses a connection or keeps its own settings. With a connection it stores only the other settings; when it runs, CasaDash puts the connection's settings back under the plugin's own keys, so templates, code and native plugins see exactly the same settings as before. A connection's address counts as typed by the user (the plugin may contact it).
+- Links the plugin renders that start with the internal address are rewritten to the external address (or the linked app's), so they open in the browser.
+- *Test* runs the first plugin of the kind with its defaults and the connection's settings (for `github`: GitHub's rate-limit endpoint with the token).
+- Upgrading to 0.20 turns existing widget settings into connections once; widgets with the same kind, address (ignoring a trailing `/`), secrets and options share one.
 
 ### Templates
 
