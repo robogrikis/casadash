@@ -78,8 +78,13 @@ type Widgets struct {
 }
 
 type Search struct {
-	Enabled  bool   `json:"enabled"`
-	Provider string `json:"provider"` // URL with {q}
+	Enabled bool `json:"enabled"`
+	// Provider is the default engine's address with {q} (search.go keeps it
+	// in step); before 0.20 it was the only engine.
+	Provider string `json:"provider"`
+	// Engines: the web search engines, each with a shortcut (search.go).
+	Engines []SearchEngine `json:"engines"`
+	Default string         `json:"default"` // the id of the engine Enter uses
 }
 
 type PulseConfig struct {
@@ -124,7 +129,7 @@ func defaultSettings() Settings {
 		},
 		Weather: Weather{Units: "celsius"},
 		Widgets: Widgets{Host: true, Docker: false, Public: true},
-		Search:  Search{Enabled: true, Provider: "https://duckduckgo.com/?q={q}"},
+		Search:  Search{Enabled: true, Provider: "https://duckduckgo.com/?q={q}"}, // engines: search.go
 		Docker:  []DockerEndpoint{},
 	}
 }
@@ -155,6 +160,7 @@ func (st *Settings) migrate() {
 		}
 		d.LegacyDockgeURL = ""
 	}
+	st.Search.migrate()
 }
 
 // webURL keeps only http(s) links (no javascript: or data: in hrefs).
@@ -262,6 +268,7 @@ func (st *Settings) normalize(prev Settings) {
 		st.Docker = []DockerEndpoint{}
 	}
 	st.Notify.normalize(prev.Notify)
+	st.Search.normalize()
 	switch st.History.Days {
 	case 7, 30, 90, 365:
 	default:

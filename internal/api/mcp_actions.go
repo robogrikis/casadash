@@ -26,8 +26,10 @@ func appProps(extra map[string]any) map[string]any {
 		"description": strProp("A short line under the name."),
 		"icon":        strProp("An icon name from dashboard-icons (e.g. \"jellyfin\"), or \"mdi-<name>\", \"si-<name>\" or \"sh-<name>\" for Material Design, Simple Icons or selfh.st icons."),
 		"healthCheck": boolProp("Check every so often whether the link answers (up/down dot)."),
-		"private":     boolProp("Show it only to the logged-in admin, never to visitors."),
-		"newTab":      boolProp("Open the link in a new tab."),
+		"healthCheckUrl": strProp("Another address to check instead of the link, starting with http:// or https://, e.g. the app's LAN address " +
+			"or a /health page when the link is a public URL behind a login. Empty: check the link itself. Visitors never see it."),
+		"private": boolProp("Show it only to the logged-in admin, never to visitors."),
+		"newTab":  boolProp("Open the link in a new tab."),
 		"css": strProp("Custom CSS for this tile only, e.g. \"background: #1d2b3a; border-radius: 4px\" or \"&:hover { transform: scale(1.05) }\". " +
 			"Selectors: " + TileSelectors + ". No url(), @-rules or position. Empty removes it."),
 		"hideWhenDown": boolProp("Hide the app from the dashboard while its health check says it's down (after 2 failed checks), and show it " +
@@ -210,7 +212,7 @@ func applyApp(t *store.Tile, args map[string]any) []string {
 	for _, f := range []struct {
 		key   string
 		field *string
-	}{{"name", &t.Name}, {"url", &t.URL}, {"description", &t.Description}, {"icon", &t.Icon}, {"css", &t.CSS}} {
+	}{{"name", &t.Name}, {"url", &t.URL}, {"healthCheckUrl", &t.StatusURL}, {"description", &t.Description}, {"icon", &t.Icon}, {"css", &t.CSS}} {
 		if _, ok := args[f.key]; !ok {
 			continue
 		}
@@ -237,7 +239,7 @@ func applyApp(t *store.Tile, args map[string]any) []string {
 
 func tileInfo(t store.Tile) map[string]any {
 	return map[string]any{"id": t.ID, "name": t.Name, "url": t.URL, "icon": t.Icon, "description": t.Description,
-		"healthCheck": t.Ping, "private": t.Private, "newTab": t.NewTab, "hideWhenDown": t.HideDown, "css": t.CSS}
+		"healthCheck": t.Ping, "healthCheckUrl": t.StatusURL, "private": t.Private, "newTab": t.NewTab, "hideWhenDown": t.HideDown, "css": t.CSS}
 }
 
 // createApp adds a checked tile and starts its health check.

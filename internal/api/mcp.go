@@ -262,7 +262,7 @@ func strProp(desc string) map[string]any {
 var mcpTools = []mcpTool{
 	{
 		Name: "list_apps", Title: "List apps",
-		Description: "Lists the dashboard's pages with their groups and apps (name, link, description, whether it is private (hidden from visitors and users who can't edit the dashboard) and whether it has a health check), and each page's owner (for users' own pages) and who it is shared with.",
+		Description: "Lists the dashboard's pages with their groups and apps (name, link, description, whether it is private (hidden from visitors and users who can't edit the dashboard) whether it has a health check and the address that check uses when it isn't the link), and each page's owner (for users' own pages) and who it is shared with.",
 		Props:       map[string]any{"page": strProp("Only this page (name or id). Leave out for all pages.")},
 		run:         (*Server).mcpListApps,
 	},
@@ -360,6 +360,8 @@ type mcpApp struct {
 	Description string `json:"description,omitempty"`
 	Private     bool   `json:"private,omitempty"`
 	HealthCheck bool   `json:"healthCheck"`
+	// HealthCheckURL: checked instead of the link ("" checks the link)
+	HealthCheckURL string `json:"healthCheckUrl,omitempty"`
 	// HideWhenDown: hidden from the dashboard while down
 	HideWhenDown bool `json:"hideWhenDown,omitempty"`
 }
@@ -410,7 +412,7 @@ func (s *Server) mcpListApps(ctx context.Context, args map[string]any) (map[stri
 			mg := mcpGroup{ID: g.ID, Name: g.Name, Layout: layoutWord(g.Layout), Apps: []mcpApp{}}
 			for _, t := range g.Tiles {
 				if t.Widget == "" {
-					mg.Apps = append(mg.Apps, mcpApp{ID: t.ID, Name: t.Name, URL: t.URL, Description: t.Description, Private: t.Private, HealthCheck: t.Ping, HideWhenDown: t.HideDown && t.Ping})
+					mg.Apps = append(mg.Apps, mcpApp{ID: t.ID, Name: t.Name, URL: t.URL, Description: t.Description, Private: t.Private, HealthCheck: t.Ping, HealthCheckURL: t.StatusURL, HideWhenDown: t.HideDown && t.Ping})
 				}
 			}
 			mp.Groups = append(mp.Groups, mg)

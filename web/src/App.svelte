@@ -27,6 +27,7 @@
   import { device, weatherLook } from './lib/device.svelte'
   import AppIcon from './components/AppIcon.svelte'
   import type { WeatherNow } from './lib/api'
+  import { enginesOf, parseSearch, searchUrl, shortcutHints } from './lib/search'
 
   const FLIP = 180
 
@@ -73,6 +74,13 @@
     }
     el.textContent = tileCss // text, never HTML
   })
+  // web search engines: a shortcut ("!yt cats") picks one, and then the apps
+  // aren't filtered
+  let engines = $derived(enginesOf(st?.settings.search))
+  let hit = $derived(parseSearch(query, engines.engines, engines.def))
+  let appQuery = $derived(hit.explicit ? '' : query)
+  let searchFocus = $state(false)
+  let hints = $derived(searchFocus && !hit.explicit && (query === '' || query.trimStart().startsWith('!')) ? shortcutHints(query, engines.engines) : [])
   let searchOn = $derived(!!st?.settings.search.enabled && page?.look?.search !== false)
   // the next and previous pages' image wallpapers load early, for the fade
   $effect(() => {
@@ -165,7 +173,7 @@
 
   let filtered = $derived.by(() => {
     if (store.editHere) return layout // indexes must match layout for drag & drop
-    const q = query.trim().toLowerCase()
+    const q = appQuery.trim().toLowerCase()
     if (!q)
       return layout
         .map((g) => {
@@ -339,12 +347,13 @@
     e.preventDefault()
     const q = query.trim()
     if (!q) return
-    const matches = filtered.flatMap((g) => g.tiles)
+    const matches = hit.explicit ? [] : filtered.flatMap((g) => g.tiles)
     if (matches.length === 1 && matches[0].url) {
       window.open(matches[0].url, matches[0].newTab ? '_blank' : '_self', 'noopener')
+    } else if (hit.engine && (hit.q || !hit.explicit)) {
+      window.open(searchUrl(hit.engine, hit.q), '_blank', 'noopener')
     } else {
-      const p = st?.settings.search.provider || 'https://duckduckgo.com/?q={q}'
-      window.open(p.replace('{q}', encodeURIComponent(q)), '_blank', 'noopener')
+      return // a shortcut without a query, or no web search set up
     }
     query = ''
   }
@@ -544,7 +553,32 @@
         {#if searchOn}
           <form class="search glass" onsubmit={submitSearch}>
             <Icon name="search" />
-            <input bind:this={searchEl} type="search" placeholder="Search apps or the web…   ( / )" bind:value={query} aria-label="Search" />
+            <input
+              bind:this={searchEl}
+              type="search"
+              placeholder={engines.def ? 'Search apps or the web…   ( / )' : 'Search apps…   ( / )'}
+              bind:value={query}
+              aria-label="Search"
+              onfocus={() => (searchFocus = true)}
+              onblur={() => (searchFocus = false)}
+            />
+            {#if hit.explicit && hit.engine}
+              <span class="engine-tag" title="Enter searches {hit.engine.name}">{hit.engine.name}</span>
+            {/if}
+            {#if hints.length}
+              <div class="engine-hints glass" role="group" aria-label="Search shortcuts">
+                {#each hints as e (e.id)}
+                  <button
+                    type="button"
+                    onmousedown={(ev) => ev.preventDefault()}
+                    onclick={() => {
+                      query = e.shortcut + ' '
+                      searchEl?.focus()
+                    }}><code>{e.shortcut}</code> {e.name}</button
+                  >
+                {/each}
+              </div>
+            {/if}
           </form>
         {/if}
       </section>
@@ -682,7 +716,7 @@
                 <button class="mini danger" title="Delete group" onclick={() => deleteGroup(g)}><Icon name="trash" /></button>
               {:else}
                 {@const apps = g.tiles.filter((t) => !t.widget).length}
-                {@const shut = device.folded.includes(g.id) && !query.trim()}
+                {@const shut = device.folded.includes(g.id) && !appQuery.trim()}
                 <h2>
                   <button class="fold" class:shut aria-expanded={!shut} title={shut ? 'Show' : 'Fold (on this device)'} onclick={() => device.toggleFold(g.id)}>
                     {g.name}<Icon name="chevron" />
@@ -756,7 +790,7 @@
                   </select>
                 {/if}
               </div>
-            {:else if !device.folded.includes(g.id) || query.trim()}
+            {:else if !device.folded.includes(g.id) || appQuery.trim()}
               <div class="grid" class:list={g.layout === 'list'} class:compact={g.layout === 'compact'}>
                 {#each g.tiles as t (t.id)}
                   {@const [w, h] = cellsOf(t)}
@@ -773,14 +807,14 @@
           </section>
         {/each}
 
-        {#if offlineCount && !query.trim()}
+        {#if offlineCount && !appQuery.trim()}
           <button class="offline-note" onclick={() => (showOffline = !showOffline)} aria-pressed={showOffline}>
             {showOffline ? 'Hide offline apps' : `${offlineCount} offline ${offlineCount === 1 ? 'app' : 'apps'} hidden · show`}
           </button>
         {/if}
 
-        {#if query && filtered.length === 0}
-          <p class="muted noresult">No apps match “{query}”. Press Enter to search the web.</p>
+        {#if appQuery && filtered.length === 0}
+          <p class="muted noresult">No apps match “{appQuery}”.{engines.def ? ` Press Enter to search ${engines.def.name}.` : ''}</p>
         {/if}
       </div>
     </main>
@@ -909,6 +943,46 @@
     width: 18px;
     height: 18px;
     opacity: 0.7;
+  }
+  .search {
+    position: relative;
+  }
+  .engine-tag {
+    flex: none;
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .engine-hints {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 16px;
+    background: var(--glass-strong);
+  }
+  .engine-hints button {
+    border: none;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    color: inherit;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .engine-hints button:hover,
+  .engine-hints button:focus-visible {
+    background: color-mix(in srgb, currentColor 20%, transparent);
+  }
+  .engine-hints code {
+    opacity: 0.75;
+    margin-right: 2px;
   }
   .search input {
     flex: 1;
