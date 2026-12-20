@@ -8,7 +8,7 @@ Plugins for CasaDash can come from anyone. This page explains what CasaDash alre
 |---|---|---|
 | **Light** (RSS, Jellyfin, Radarr, ...) | a `manifest.json` from a repository or a link | it has no code: it can only fetch from allowed addresses, show the result, and send the requests it declares when you press a button |
 | **Sandboxed** (your own, or other people's) | a `manifest.json` + `.wasm` from a repository or a link | the WebAssembly sandbox |
-| **Native** (Pulse, Pi-hole, PS5) | built into CasaDash from casadash-plugins | it was reviewed before it was added; you trust it as much as CasaDash itself |
+| **Native** (Pulse, Pi-hole, PS5, Karakeep) | built into CasaDash from casadash-plugins | it was reviewed before it was added; you trust it as much as CasaDash itself |
 
 Nothing you download ever runs outside the sandbox. Native plugins only arrive with a CasaDash update.
 

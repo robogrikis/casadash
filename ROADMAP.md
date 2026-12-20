@@ -33,7 +33,8 @@ Details and the reasons are in [docs/expansion-plan.md](docs/expansion-plan.md).
 - [ ] **Appearance without the dark tint:** while Appearance is open, the drawer doesn't darken or blur the dashboard, so wallpaper, blur and dim can be judged live
 - [x] **Settings as a full page:** account, plugins and connections (status badges), all apps in one list, background tasks, logs; a widget picker with a live preview; Appearance stays in the side drawer. Still open from the plan: a small layout preview and page sharing in the per-page settings
 - [ ] **Phone version of a page:** page *A* can get a linked *A – phone* with the same apps and widgets but its own arrangement; edited like any page, opened automatically on phones
-- [ ] **Karakeep plugin:** bookmark stats and recent bookmarks (or a list), later as cards with preview images and an *Add bookmark* action
+- [x] **Karakeep plugin:** bookmark stats and recent bookmarks (all, favourites, archive or one list), as a Native plugin
+- [ ] **Karakeep, next:** cards with preview images (with list cards) and an *Add bookmark* action
 - [ ] **UI toolkit:** Tailwind CSS v4 and shadcn-svelte (the Svelte version of shadcn/ui) for Settings, editors and dialogs, added step by step while keeping CasaDash's look
 - [ ] **Smaller additions:** separate health-check URL, Wake-on-LAN, search engines with shortcuts, invite links, trusted certificates, page sharing by group, group tabs, more plugins (Beszel, Glances, Gluetun, Uptime Kuma)
 
