@@ -171,21 +171,28 @@ func TestNotify(t *testing.T) {
 	if len(l) != 1 || unread != 1 || l[0]["title"] != "Jellyfin is down" || !strings.HasSuffix(l[0]["body"].(string), "(group Media): connection refused") {
 		t.Fatalf("down: %v", l)
 	}
-	if p := pushed(2); p[1]["title"] != "Jellyfin is down" || p[1]["kind"] != "health" {
+	if l[0]["state"] != "open" || l[0]["severity"] != "problem" || l[0]["subject"] != "app:"+itoa(tid) {
+		t.Fatalf("down entry: %v", l[0])
+	}
+	if p := pushed(2); p[1]["title"] != "Jellyfin is down" || p[1]["kind"] != "health" || p[1]["state"] != "open" || p[1]["data"] != nil {
 		t.Fatalf("down push: %v", p[1])
 	}
+	// back up resolves the same entry, and pushes that, short, about it
 	up = true
 	s.notifyRound(ctx, t0.Add(9*time.Minute))
-	if l, _ = list(); len(l) != 2 || l[0]["title"] != "Jellyfin is back up" || !strings.Contains(l[0]["body"].(string), "9 minutes") {
+	if l, _ = list(); len(l) != 1 || l[0]["title"] != "Jellyfin is back up" || !strings.Contains(l[0]["body"].(string), "9 minutes") ||
+		l[0]["state"] != "resolved" || l[0]["severity"] != "ok" || l[0]["resolvedAt"] == nil {
 		t.Fatalf("up: %v", l)
 	}
-	pushed(3)
+	if p := pushed(3); p[2]["state"] != "resolved" || p[2]["id"] != p[1]["id"] || p[2]["level"] != "ok" || p[2]["title"] != "Jellyfin is back up" {
+		t.Fatalf("resolved push: %v", p[2])
+	}
 	// a short blip says nothing
 	up = false
 	s.notifyRound(ctx, t0.Add(10*time.Minute))
 	up = true
 	s.notifyRound(ctx, t0.Add(11*time.Minute))
-	if l, _ = list(); len(l) != 2 {
+	if l, _ = list(); len(l) != 1 {
 		t.Fatalf("blip notified: %v", l)
 	}
 	// a skipped group says nothing
@@ -195,7 +202,7 @@ func TestNotify(t *testing.T) {
 	up = false
 	s.notifyRound(ctx, t0.Add(20*time.Minute))
 	s.notifyRound(ctx, t0.Add(30*time.Minute))
-	if l, _ = list(); len(l) != 2 {
+	if l, _ = list(); len(l) != 1 {
 		t.Fatalf("skipped group notified: %v", l)
 	}
 
@@ -210,7 +217,8 @@ func TestNotify(t *testing.T) {
 	if res, isErr := c.tool("create_group", map[string]any{"name": "Games"}); isErr {
 		t.Fatalf("ask: %v", res)
 	}
-	if l, _ = list(); l[0]["title"] != "Claude Code asks for your approval" || l[0]["link"] != "actions" {
+	if l, _ = list(); l[0]["title"] != "Claude Code asks for your approval" || l[0]["link"] != "actions" || l[0]["state"] != "open" ||
+		l[0]["data"].(map[string]any)["action"] == "" {
 		t.Fatalf("action: %v", l[0])
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -244,7 +252,13 @@ func TestNotify(t *testing.T) {
 	for i := 0; i < 50 && !found; i++ {
 		time.Sleep(20 * time.Millisecond)
 		l, _ = list()
-		found = l[0]["title"] == "New app found: Radarr" && l[1]["title"] == "New app found: Sonarr"
+		var news []map[string]any // open entries come first
+		for _, x := range l {
+			if x["state"] == "info" {
+				news = append(news, x)
+			}
+		}
+		found = len(news) >= 2 && news[0]["title"] == "New app found: Radarr" && news[1]["title"] == "New app found: Sonarr"
 	}
 	if !found {
 		t.Fatalf("detected: %v", l)
@@ -259,9 +273,15 @@ func TestNotify(t *testing.T) {
 	if _, u := list(); u != 0 || before != len(l)-1 {
 		t.Fatalf("unread %d (before %d of %d)", u, before, len(l))
 	}
+	// clearing keeps what is still open (the AI request, the token)
 	call("DELETE", "/api/notifications", nil)
-	if l, _ = list(); len(l) != 0 {
+	if l, _ = list(); len(l) != 2 {
 		t.Fatalf("not cleared: %v", l)
+	}
+	for _, x := range l {
+		if x["state"] != "open" {
+			t.Fatalf("cleared but not open: %v", x)
+		}
 	}
 
 	// a source switched off records nothing
@@ -269,7 +289,7 @@ func TestNotify(t *testing.T) {
 	st2.Notify.Actions.On = false
 	_ = s.store.SetJSON(ctx, "settings", st2)
 	s.notify(ctx, store.Notification{Source: "actions", Title: "x"})
-	if l, _ = list(); len(l) != 0 {
+	if l, _ = list(); len(l) != 2 {
 		t.Fatalf("off source notified: %v", l)
 	}
 }

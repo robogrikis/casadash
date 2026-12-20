@@ -445,7 +445,10 @@ func (s *Server) checkProjects(ctx context.Context) {
 			if prev != "" {
 				body += " Before: " + prev + "."
 			}
-			s.notify(ctx, store.Notification{Source: "projects", Title: p.Title() + " " + r.Version + " is out", Body: body,
+			// the widget and project index let the bell show the notes and mark it seen
+			data, _ := json.Marshal(map[string]any{"widget": wd.ID, "i": i, "key": p.Key(), "notes": r.Notes != ""})
+			s.notify(ctx, store.Notification{Source: "projects", Severity: store.SevNotice, Subject: "project:" + p.Key(), Kind: "release",
+				Title: p.Title() + " " + r.Version + " is out", Body: body, Data: data,
 				Link: r.URL, Key: "rel:" + p.Key() + ":" + r.Version})
 		}
 	}

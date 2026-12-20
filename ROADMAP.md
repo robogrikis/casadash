@@ -23,6 +23,16 @@ CasaDash works, but it has only been tested in one homelab. Expect rough edges a
 
 These are directions, not promises. The order is a rough priority.
 
+### 0. Next: notifications that are useful (v0.21)
+
+Plan in pieces A–H (event model, Notifications page, reports, more push services, routing, new sources, users' own bells, MCP).
+
+- [x] **Events with a state, and actions in the bell (piece A):** open / resolved / done; repeats count up on one entry; an app back up resolves its "down" entry (pushed as a short "resolved" about the same entry); an app dropping 3 times in an hour is one "keeps dropping" entry, quiet until stable for 30 minutes; severities Critical, Problem, Notice, OK; buttons for open app, check now, approve/reject, undo, extend token, add/dismiss found apps, release notes, mark seen, mark done, all through the existing endpoints and their checks; 1000 entries / 90 days, open entries never deleted; old notifications migrate (unread reports stay open)
+- [ ] **Notifications page, filters, snooze and mute (piece B)**
+- [ ] **Reports with their own view and status (piece C)**
+- [ ] **ntfy, Gotify, Telegram, email, Apprise (piece D); routing, digests, reminders (piece E)**
+- [ ] **New sources: widgets failing, containers stopped, disk full (piece F); users' own bells (piece G); MCP tools (piece H)**
+
 ### 1. Next: widgets, connections and settings (after v0.19)
 
 Details and the reasons are in [docs/expansion-plan.md](docs/expansion-plan.md).

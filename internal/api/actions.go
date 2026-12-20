@@ -18,7 +18,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -258,6 +260,7 @@ func (s *Server) handleActionDecide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("mcp: request %s (%s) from token #%d: %s", a.ID, a.Tool, a.TokenID, a.Status)
+	s.settleRequests(r.Context()) // the bell's entry for it
 	writeJSON(w, http.StatusOK, a)
 }
 
@@ -290,6 +293,10 @@ func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APITok
 	if tok.Has(store.ScopeDirect) && !t.Approve {
 		now := time.Now()
 		a.ID, a.Status, a.Created, a.Decided, a.done = newActionID(), "running", now, &now, make(chan struct{})
+		var lastID int64 // the history entry it makes, for the bell's Undo
+		if h, err := s.store.History(ctx, 0, 1); err == nil && len(h) > 0 {
+			lastID = h[0].ID
+		}
 		log.Printf("mcp: token #%d ran %s without approval (direct token)", tok.ID, t.Name)
 		var q actionQueue
 		q.execute(a, nil)
@@ -298,8 +305,13 @@ func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APITok
 		if isErr {
 			delete(out, "note")
 		} else if t.Name != "scan_network" {
-			s.notify(ctx, store.Notification{Source: "ai", Title: tok.Name + " changed the dashboard without asking",
-				Body: a.Summary + ". Undo it in Settings → History if you didn't want it.", Link: "history"})
+			var data json.RawMessage
+			if h, err := s.store.History(ctx, 0, 1); err == nil && len(h) > 0 && h[0].ID > lastID && h[0].Source == "mcp" && h[0].Actor == tok.Name && h[0].Undoable {
+				data, _ = json.Marshal(map[string]any{"history": h[0].ID})
+			}
+			s.notify(ctx, store.Notification{Source: "ai", Severity: store.SevNotice, Subject: fmt.Sprintf("token:%d", tok.ID), Kind: "ai-change",
+				Title: tok.Name + " changed the dashboard without asking", Data: data,
+				Body: a.Summary + ". Undo it here or in Settings → History if you didn't want it.", Link: "history"})
 		}
 		return out, isErr
 	}
@@ -307,8 +319,9 @@ func (s *Server) requestAction(ctx context.Context, t *mcpTool, tok store.APITok
 		return map[string]any{"error": err.Error()}, true
 	}
 	log.Printf("mcp: token #%d asks for %s (request %s), waiting for approval", tok.ID, t.Name, a.ID)
-	s.notify(ctx, store.Notification{Source: "actions", Title: tok.Name + " asks for your approval",
-		Body: a.Summary, Link: "actions", Key: "action:" + a.ID})
+	data, _ := json.Marshal(map[string]any{"action": a.ID, "selectable": a.Selectable, "destructive": a.Destructive})
+	s.notify(ctx, store.Notification{Source: "actions", Severity: store.SevNotice, State: store.StateOpen, Subject: "action:" + a.ID, Kind: "request",
+		Title: tok.Name + " asks for your approval", Data: data, Body: a.Summary, Link: "actions", Key: "action:" + a.ID})
 	return actionAnswer(s.actions.snapshot(a))
 }
 

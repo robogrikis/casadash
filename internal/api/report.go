@@ -90,7 +90,8 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	if who == "" {
 		who = me.Name
 	}
-	n := store.Notification{Source: "reports", Level: "warn", Title: "Problem reported by " + who, Body: body}
+	// open until an admin marks it done; never deleted while open
+	n := store.Notification{Source: "reports", Severity: store.SevProblem, State: store.StateOpen, Kind: "report", Title: "Problem reported by " + who, Body: body}
 	// notify() clips the body; the message comes first so it survives
 	s.notify(r.Context(), n)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

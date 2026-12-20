@@ -688,14 +688,30 @@ export interface NotifySettings {
   dests: NotifyDest[]
 }
 
+/** A bell entry: an event with a state (notify.go, store/notifications.go). */
 export interface Notification {
   id: number
+  /** first time */
   at: string
+  /** last time (repeats count up on the same entry) */
+  lastAt: string
+  resolvedAt?: string
   source: string
+  /** the old three-step scale, kept for webhooks */
   level: 'info' | 'warn' | 'ok'
+  severity: 'critical' | 'problem' | 'notice' | 'ok'
+  /** open: still there; resolved: went away by itself; done: decided or marked done; info: news */
+  state: 'open' | 'resolved' | 'done' | 'info'
+  /** what it is about: app:12, action:ab12, token:3, ... */
+  subject?: string
+  /** the event: down, flapping, request, ai-change, detected, expiry, release, plugin-release, report, update */
+  kind?: string
+  count: number
   title: string
   body?: string
   link?: string
+  /** what the bell's buttons need (a request id, detected apps, a token id) */
+  data?: Record<string, any>
   read: boolean
 }
 

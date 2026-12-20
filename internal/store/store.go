@@ -218,9 +218,11 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err := db.Exec(`UPDATE groups SET page_id=(SELECT id FROM pages ORDER BY position, id LIMIT 1)
-		WHERE page_id NOT IN (SELECT id FROM pages)`)
-	return err
+	if _, err := db.Exec(`UPDATE groups SET page_id=(SELECT id FROM pages ORDER BY position, id LIMIT 1)
+		WHERE page_id NOT IN (SELECT id FROM pages)`); err != nil {
+		return err
+	}
+	return migrateNotifications(db)
 }
 
 // ---- pages ----

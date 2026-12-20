@@ -13,14 +13,14 @@
 
   type Src = 'health' | 'actions' | 'ai' | 'detected' | 'tokens' | 'releases' | 'projects' | 'reports'
   const sources: [Src, string, string][] = [
-    ['health', 'An app is down', 'After 5 minutes without an answer to its health check, and again when it is back.'],
-    ['actions', 'An AI assistant asks for approval', 'A change request through MCP is waiting for you.'],
+    ['health', 'An app is down', 'After 5 minutes without an answer to its health check; the same entry turns "resolved" when it is back (pushed as a short message). Down 3 times within an hour: one "keeps dropping" message, then quiet until it has been up for 30 minutes.'],
+    ['actions', 'An AI assistant asks for approval', 'A change request through MCP is waiting for you. Approve or reject it right in the bell.'],
     ['ai', 'An AI assistant changed something without asking', 'Only tokens allowed to skip approval do that. Undo it in History.'],
     ['detected', 'New apps found', 'Docker containers, network scan results and plugin suggestions not seen before. Checked every 10 minutes.'],
-    ['tokens', 'An API token expires soon', 'A week before.'],
+    ['tokens', 'An API token expires soon', 'A week before. Extend it by 30 days right in the bell.'],
     ['releases', 'New CasaDash and plugin versions', 'CasaDash then asks GitHub every 12 hours on its own. Off unless you turn it on.'],
     ['projects', 'New releases in Releases widgets', 'CasaDash then checks the projects of your Releases widgets in the background (each at most every 6 hours). Off unless you turn it on.'],
-    ['reports', 'Problem reports', 'A logged-in user sent a problem with the flag button, with recent log lines (addresses and passwords hidden).'],
+    ['reports', 'Problem reports', 'A logged-in user sent a problem with the flag button, with recent log lines (addresses and passwords hidden). Stays open until you mark it done.'],
   ]
 
   // groups by page, in the dashboard's order
@@ -55,6 +55,11 @@
 <p class="muted small">
   The <Icon name="bell" /> bell in the header collects what needs your attention. Only you see it, never visitors. Tick <strong>Push</strong> to also send it
   to Discord or a webhook below.
+</p>
+<p class="muted small">
+  <strong>Open</strong> entries (an app that is down, a request waiting, a report) stay at the top until they are resolved or you mark them done; the number on the bell
+  counts them, red when one is a problem. The same thing happening again counts up on its entry (×3) instead of adding lines. Each entry has buttons for what
+  fits: open the app, check now, approve, undo, extend, add a found app, release notes. The bell keeps 1000 entries for 90 days; open ones are never deleted.
 </p>
 
 <table class="sources">

@@ -73,6 +73,7 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 
 **Notifications** (`internal/api/notify.go`, `internal/store/notifications.go`)
 - The bell and its API are admin-only. Push destinations hold their address and token as secrets: masked in `admin()` (a mask sent back keeps the stored value), emptied in `public()`, in backups (`stripped()`) and registered with the diagnostics redactor. Error messages from pushes must not include the address. Keep `TestNotify` passing.
+- A notification is an event with a state (`open`, `resolved`, `done`, `info`), a severity (`critical`, `problem`, `notice`, `ok`) and, for things that last, a subject and kind (`app:12`/`down`): one open entry per pair, repeats count up, one resolved within a day opens again. Open problems resolve themselves where CasaDash can tell (`closeNote`), and open entries are never pruned, so make sure each open kind is closed somewhere (resolved, decided, gone after a restart). `data` carries what the bell's buttons need; it is admin-only and never pushed. The bell's buttons call the existing endpoints (approve, undo, tokens, suggestions, tasks), never new ways to change things; a new button gets a refusal test. Keep `TestNotifyFlapping`, `TestNotifyBellActions`, `TestNotificationsMigration` and `TestNotificationsGroupingAndRetention` passing.
 - A new source gets its own Bell/Push switch in `NotifySettings` and the Notifications tab, and stays off by default if it makes CasaDash contact anything new.
 
 **Security model**

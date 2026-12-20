@@ -14,6 +14,13 @@ package api
 //     (each at most every 6 hours).
 // Push destinations hold their URLs and tokens as secrets: masked for the
 // admin, stripped for visitors, backups and diagnostics.
+//
+// Each notification is an event with a state (store/notifications.go): an
+// app down is one open entry that resolves itself when the app is back (and
+// that resolution is pushed, short, about the same entry); repeats count up
+// on the same entry; an app that keeps dropping becomes one "flapping"
+// entry. The bell's buttons use the existing endpoints (approve, undo,
+// extend a token, ...), so it adds no new way to change anything.
 
 import (
 	"bytes"
@@ -42,6 +49,11 @@ const (
 	notifyEvery     = time.Minute
 	detectedEvery   = 10 * time.Minute
 	releasesEvery   = 12 * time.Hour
+	// an app that goes down flapDrops times within flapWindow is flapping:
+	// one entry, pushed once, then quiet until it is up for flapStable
+	flapDrops  = 3
+	flapWindow = time.Hour
+	flapStable = 30 * time.Minute
 )
 
 // NotifySource is one source's switches: shown in the bell, and pushed.
@@ -217,7 +229,11 @@ func (n NotifySettings) stripped() NotifySettings {
 type notifier struct {
 	mu        sync.Mutex
 	downSince map[int64]time.Time
-	notified  map[int64]bool // down notification sent
+	notified  map[int64]bool        // down notification sent
+	upSince   map[int64]time.Time   // back up since (flapping ends after flapStable)
+	drops     map[int64][]time.Time // times it went down, within flapWindow
+	flapSince map[int64]time.Time   // flapping since
+	known     map[int64]bool        // seen once since CasaDash started
 	lastDet   time.Time
 	lastRel   time.Time
 	lastProj  time.Time
@@ -230,34 +246,62 @@ type notifier struct {
 }
 
 func newNotifier() *notifier {
-	return &notifier{downSince: map[int64]time.Time{}, notified: map[int64]bool{}, client: &http.Client{Timeout: 10 * time.Second}}
+	return &notifier{downSince: map[int64]time.Time{}, notified: map[int64]bool{}, upSince: map[int64]time.Time{},
+		drops: map[int64][]time.Time{}, flapSince: map[int64]time.Time{}, known: map[int64]bool{},
+		client: &http.Client{Timeout: 10 * time.Second}}
+}
+
+// sourceFor: a source's switches (an update the admin started is always in
+// the bell, and pushed like releases).
+func (st Settings) sourceFor(name string) NotifySource {
+	if name == "update" {
+		return NotifySource{On: true, Push: st.Notify.Releases.Push}
+	}
+	return st.Notify.source(name)
 }
 
 // notify stores a notification if its source is on, and pushes it if the
-// source should and it isn't quiet time.
-func (s *Server) notify(ctx context.Context, n store.Notification) {
+// source should and it isn't quiet time. A repeat of an open event only
+// counts up (no push); one that opens again is pushed like a new one.
+func (s *Server) notify(ctx context.Context, n store.Notification) (store.Notification, store.Outcome) {
 	ns := s.loadSettings(ctx)
-	src := ns.Notify.source(n.Source)
-	if n.Source == "update" { // an update the admin started: always in the bell
-		src = NotifySource{On: true, Push: ns.Notify.Releases.Push}
-	}
-	if !src.On {
-		return
+	if !ns.sourceFor(n.Source).On {
+		return n, store.Skipped
 	}
 	limit := 1000
 	if n.Source == "reports" { // the message, then the log lines
 		limit = 4000
 	}
 	n.Title, n.Body = clip(n.Title, 200), clip(n.Body, limit)
-	if n.Level == "" {
-		n.Level = "info"
+	saved, out, err := s.store.AddNotification(ctx, n)
+	if err != nil {
+		log.Printf("notify: %v", err)
+		return n, store.Skipped
 	}
-	saved, ok, err := s.store.AddNotification(ctx, n)
+	if out == store.Added || out == store.Reopened {
+		s.pushAll(ns, saved)
+	}
+	return saved, out
+}
+
+// closeNote ends the open entry about subject and kind (resolved: it went
+// away; done: decided or no longer there). push sends the short
+// "resolved" message about it, when its source is pushed.
+func (s *Server) closeNote(ctx context.Context, subject, kind, state, title, body string, push bool) {
+	n, ok, err := s.store.CloseNotification(ctx, subject, kind, state, clip(title, 200), clip(body, 1000), time.Now().UTC())
 	if err != nil {
 		log.Printf("notify: %v", err)
 		return
 	}
-	if !ok || !src.Push || quietNow(ns, time.Now()) {
+	if ok && push {
+		s.pushAll(s.loadSettings(ctx), n)
+	}
+}
+
+// pushAll sends n to every enabled destination, unless its source isn't
+// pushed or it is quiet time.
+func (s *Server) pushAll(ns Settings, saved store.Notification) {
+	if !ns.sourceFor(saved.Source).Push || quietNow(ns, time.Now()) {
 		return
 	}
 	for _, d := range ns.Notify.Dests {
@@ -301,14 +345,26 @@ func (s *Server) push(ctx context.Context, d NotifyDest, n store.Notification) e
 	switch d.Kind {
 	case "discord":
 		text := "**" + n.Title + "**"
+		if n.State == store.StateResolved {
+			text = "✅ " + text
+		} else if n.Severity == store.SevCritical {
+			text = "‼️ " + text
+		}
 		if n.Body != "" {
 			text += "\n" + n.Body
 		}
 		body, _ = json.Marshal(map[string]any{"content": clip(text, 1900), "username": "CasaDash",
 			"allowed_mentions": map[string]any{"parse": []string{}}})
 	default:
+		// kind and level as before 0.21; id, state, severity and subject
+		// tie a "resolved" message to the problem it ends
+		at := n.At
+		if !n.LastAt.IsZero() {
+			at = n.LastAt
+		}
 		body, _ = json.Marshal(map[string]any{"source": "casadash", "kind": n.Source, "level": n.Level, "title": n.Title,
-			"body": n.Body, "at": n.At, "link": n.Link})
+			"body": n.Body, "at": at, "link": n.Link, "id": n.ID, "state": n.State, "severity": n.Severity,
+			"subject": n.Subject, "event": n.Kind, "count": n.Count})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL, bytes.NewReader(body))
 	if err != nil {
@@ -357,6 +413,7 @@ func (s *Server) notifyRound(ctx context.Context, now time.Time) {
 	if st.Notify.Health.On {
 		s.checkHealth(ctx, st, now)
 	}
+	s.settleRequests(ctx)
 	nt := s.notifier
 	nt.mu.Lock()
 	nt.lastRound = now
@@ -392,23 +449,38 @@ func (s *Server) notifyRound(ctx context.Context, now time.Time) {
 	}
 }
 
-// checkHealth: an app down for downAfter is notified once; when it comes
-// back, that is notified too.
+// checkHealth: an app down for downAfter opens one entry (pushed); back
+// up resolves it (a short push about the same entry). An app that went
+// down flapDrops times within flapWindow is flapping instead: one entry,
+// pushed once, counting the drops quietly until it has been up for
+// flapStable (resolved, pushed) or stays down that long (then it is an
+// ordinary "down"). Open entries left from before a restart are picked up.
 func (s *Server) checkHealth(ctx context.Context, st Settings, now time.Time) {
 	groups, err := s.store.Layout(ctx)
 	if err != nil {
 		return
 	}
 	nt := s.notifier
-	results := s.pinger.Results()
+	var results map[int64]health.Result
 	if nt.results != nil {
 		results = nt.results()
+	} else if s.pinger != nil {
+		results = s.pinger.Results()
 	}
 	type event struct {
-		t    store.Tile
-		g    string
-		up   bool
-		took time.Duration
+		t     store.Tile
+		g     string
+		kind  string // down, up, flap, flapMore, stable, stillDown, quiet (resolve without a push), gone
+		took  time.Duration
+		drops int
+	}
+	open := map[int64]bool{} // apps with an open health entry
+	if list, err := s.store.OpenNotifications(ctx, "health"); err == nil {
+		for _, n := range list {
+			if id, err := strconv.ParseInt(strings.TrimPrefix(n.Subject, "app:"), 10, 64); err == nil {
+				open[id] = true
+			}
+		}
 	}
 	var events []event
 	seen := map[int64]bool{}
@@ -423,48 +495,121 @@ func (s *Server) checkHealth(ctx context.Context, st Settings, now time.Time) {
 				continue
 			}
 			seen[t.ID] = true
+			first := !nt.known[t.ID]
+			nt.known[t.ID] = true
+			ev := func(kind string, took time.Duration) {
+				events = append(events, event{t: t, g: g.Name, kind: kind, took: took, drops: len(nt.drops[t.ID])})
+			}
+			nt.drops[t.ID] = slices.DeleteFunc(nt.drops[t.ID], func(d time.Time) bool { return now.Sub(d) > flapWindow })
+			_, flapping := nt.flapSince[t.ID]
 			if !r.Up {
 				since, was := nt.downSince[t.ID]
 				if !was {
+					delete(nt.upSince, t.ID)
+					if first && open[t.ID] { // down before CasaDash restarted, and notified
+						nt.downSince[t.ID], nt.notified[t.ID] = now.Add(-downAfter), true
+						continue
+					}
 					nt.downSince[t.ID] = now
+					nt.drops[t.ID] = append(nt.drops[t.ID], now)
+					if flapping {
+						ev("flapMore", 0)
+					} else if len(nt.drops[t.ID]) >= flapDrops {
+						nt.flapSince[t.ID] = now
+						ev("flap", 0)
+					}
 					continue
+				}
+				if flapping {
+					if now.Sub(since) < flapStable {
+						continue
+					}
+					// it stopped dropping and stays down: an ordinary "down"
+					delete(nt.flapSince, t.ID)
+					nt.drops[t.ID] = nil
+					ev("stillDown", now.Sub(since))
 				}
 				if !nt.notified[t.ID] && now.Sub(since) >= downAfter {
 					nt.notified[t.ID] = true
-					events = append(events, event{t: t, g: g.Name, took: now.Sub(since)})
+					ev("down", now.Sub(since))
 				}
 				continue
 			}
+			resolved := false
 			if since, was := nt.downSince[t.ID]; was {
 				if nt.notified[t.ID] {
-					events = append(events, event{t: t, g: g.Name, up: true, took: now.Sub(since)})
+					ev("up", now.Sub(since))
+					resolved = true
 				}
 				delete(nt.downSince, t.ID)
 				delete(nt.notified, t.ID)
+				nt.upSince[t.ID] = now
+			} else if _, ok := nt.upSince[t.ID]; !ok {
+				nt.upSince[t.ID] = now
+			}
+			switch {
+			case flapping && now.Sub(nt.upSince[t.ID]) >= flapStable:
+				ev("stable", now.Sub(nt.flapSince[t.ID]))
+				delete(nt.flapSince, t.ID)
+				nt.drops[t.ID] = nil
+			case !flapping && !resolved && open[t.ID]:
+				ev("quiet", 0) // open from before a restart, and up now
 			}
 		}
 	}
-	for id := range nt.downSince { // removed apps
+	for id := range nt.known { // removed apps, or no longer checked
 		if !seen[id] {
+			delete(nt.known, id)
 			delete(nt.downSince, id)
 			delete(nt.notified, id)
+			delete(nt.upSince, id)
+			delete(nt.drops, id)
+			delete(nt.flapSince, id)
 		}
 	}
 	nt.mu.Unlock()
+	for id := range open {
+		if !seen[id] {
+			events = append(events, event{t: store.Tile{ID: id}, kind: "gone"})
+		}
+	}
 	for _, e := range events {
-		id := strconv.FormatInt(e.t.ID, 10)
-		if e.up {
-			s.notify(ctx, store.Notification{Source: "health", Level: "ok", Title: e.t.Name + " is back up",
-				Body: fmt.Sprintf("Down for about %s (group %s).", roughly(e.took), e.g), Link: "app:" + id})
-			continue
+		subj := "app:" + strconv.FormatInt(e.t.ID, 10)
+		switch e.kind {
+		case "up":
+			s.closeNote(ctx, subj, "down", store.StateResolved, e.t.Name+" is back up",
+				fmt.Sprintf("Down for about %s (group %s).", roughly(e.took), e.g), true)
+		case "quiet":
+			s.closeNote(ctx, subj, "down", store.StateResolved, e.t.Name+" is back up", "", false)
+			s.closeNote(ctx, subj, "flapping", store.StateResolved, e.t.Name+" is stable again", "", false)
+		case "gone":
+			s.closeNote(ctx, subj, "down", store.StateDone, "", "No longer checked.", false)
+			s.closeNote(ctx, subj, "flapping", store.StateDone, "", "No longer checked.", false)
+		case "flap", "flapMore":
+			n := store.Notification{Source: "health", Severity: store.SevProblem, State: store.StateOpen, Subject: subj, Kind: "flapping",
+				Title: e.t.Name + " keeps dropping",
+				Body: fmt.Sprintf("Down %d times in the last hour (group %s). No more messages about it until it has been up for %d minutes.",
+					e.drops, e.g, int(flapStable.Minutes())),
+				Link: "app:" + strconv.FormatInt(e.t.ID, 10)}
+			if e.kind == "flap" {
+				n.Count = e.drops
+			}
+			s.notify(ctx, n)
+		case "stable":
+			s.closeNote(ctx, subj, "flapping", store.StateResolved, e.t.Name+" is stable again",
+				fmt.Sprintf("Up for %d minutes now (group %s).", int(flapStable.Minutes()), e.g), true)
+		case "stillDown":
+			s.closeNote(ctx, subj, "flapping", store.StateDone, "", "It stopped dropping and stays down.", false)
+		case "down":
+			body := fmt.Sprintf("No answer for %s (group %s).", roughly(e.took), e.g)
+			if r := results[e.t.ID]; r.Error != "" {
+				body = fmt.Sprintf("No answer for %s (group %s): %s", roughly(e.took), e.g, reason(r.Error))
+			} else if r.Code != 0 {
+				body = fmt.Sprintf("Answering %d for %s (group %s).", r.Code, roughly(e.took), e.g)
+			}
+			s.notify(ctx, store.Notification{Source: "health", Severity: store.SevProblem, State: store.StateOpen, Subject: subj, Kind: "down",
+				Title: e.t.Name + " is down", Body: body, Link: "app:" + strconv.FormatInt(e.t.ID, 10)})
 		}
-		body := fmt.Sprintf("No answer for %s (group %s).", roughly(e.took), e.g)
-		if r := results[e.t.ID]; r.Error != "" {
-			body = fmt.Sprintf("No answer for %s (group %s): %s", roughly(e.took), e.g, reason(r.Error))
-		} else if r.Code != 0 {
-			body = fmt.Sprintf("Answering %d for %s (group %s).", r.Code, roughly(e.took), e.g)
-		}
-		s.notify(ctx, store.Notification{Source: "health", Level: "warn", Title: e.t.Name + " is down", Body: body, Link: "app:" + id})
 	}
 }
 
@@ -495,19 +640,49 @@ func roughly(d time.Duration) string {
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
 
+// checkTokens: a token expiring within tokenWarnBefore is one open entry
+// (a problem from the day before), its text kept up to date; extended or
+// deleted, it is resolved; expired, done.
 func (s *Server) checkTokens(ctx context.Context, now time.Time) {
 	toks, err := s.store.Tokens(ctx)
 	if err != nil {
 		return
 	}
+	have := map[string]bool{}
 	for _, t := range toks {
+		subj := fmt.Sprintf("token:%d", t.ID)
+		have[subj] = true
 		if t.Expires == nil || t.Expired(now) || t.Expires.Sub(now) > tokenWarnBefore {
+			if t.Expires != nil && t.Expired(now) {
+				s.closeNote(ctx, subj, "expiry", store.StateDone, fmt.Sprintf("API token %q expired", t.Name), "Make a new one in Settings → API tokens.", false)
+			} else {
+				s.closeNote(ctx, subj, "expiry", store.StateResolved, fmt.Sprintf("API token %q was extended", t.Name), "Nothing to do.", false)
+			}
 			continue
 		}
-		s.notify(ctx, store.Notification{Source: "tokens", Level: "warn",
-			Title: fmt.Sprintf("API token %q expires %s", t.Name, dayWord(*t.Expires, now)),
-			Body:  "Extend it in Settings → API tokens → Edit; the AI app keeps working without reconnecting.",
-			Link:  "settings:tokens", Key: fmt.Sprintf("token-expiry:%d:%s", t.ID, t.Expires.Format("2006-01-02"))})
+		sev := store.SevNotice
+		if t.Expires.Sub(now) < 48*time.Hour {
+			sev = store.SevProblem
+		}
+		title := fmt.Sprintf("API token %q expires %s", t.Name, dayWord(*t.Expires, now))
+		body := "Extend it here or in Settings → API tokens; the AI app keeps working without reconnecting."
+		if cur, ok, _ := s.store.OpenNotification(ctx, subj, "expiry"); ok {
+			if cur.Title != title || cur.Severity != sev {
+				_ = s.store.UpdateOpenNotification(ctx, cur.ID, sev, title, body)
+			}
+			continue
+		}
+		data, _ := json.Marshal(map[string]any{"token": t.ID})
+		s.notify(ctx, store.Notification{Source: "tokens", Severity: sev, State: store.StateOpen, Subject: subj, Kind: "expiry",
+			Title: title, Body: body, Data: data,
+			Link: "settings:tokens", Key: fmt.Sprintf("token-expiry:%d:%s", t.ID, t.Expires.Format("2006-01-02"))})
+	}
+	if list, err := s.store.OpenNotifications(ctx, "tokens"); err == nil {
+		for _, n := range list {
+			if !have[n.Subject] {
+				s.closeNote(ctx, n.Subject, n.Kind, store.StateDone, "", "The token was deleted.", false)
+			}
+		}
 	}
 }
 
@@ -565,20 +740,38 @@ func (s *Server) freshDetected(ctx context.Context, items []suggestion) (store.N
 		return store.Notification{}, false
 	}
 	var names []string
+	type app struct {
+		Name        string `json:"name"`
+		URL         string `json:"url"`
+		Icon        string `json:"icon,omitempty"`
+		Description string `json:"description,omitempty"`
+		Group       string `json:"group,omitempty"`
+		Source      string `json:"source"`
+		Widget      string `json:"widget,omitempty"`
+		Key         string `json:"key"`
+	}
+	var apps []app
 	for _, f := range fresh {
 		names = append(names, f.Name)
+		if len(apps) < 10 { // for the bell's Add and Dismiss buttons
+			apps = append(apps, app{Name: f.Name, URL: f.URL, Icon: f.Icon, Description: f.Description, Group: f.Group,
+				Source: f.Source, Widget: f.Widget, Key: f.Key})
+		}
 	}
+	data, _ := json.Marshal(map[string]any{"apps": apps})
 	title := fmt.Sprintf("New app found: %s", names[0])
 	if len(names) > 1 {
 		title = fmt.Sprintf("%d new apps found", len(names))
 	}
-	return store.Notification{Source: "detected", Title: title,
+	return store.Notification{Source: "detected", Severity: store.SevNotice, Kind: "detected", Title: title, Data: data,
 		Body: clip(strings.Join(names, ", "), 300) + ". Add them from Detected apps.", Link: "detected"}, true
 }
 
 func (s *Server) checkReleases(ctx context.Context) {
 	if rel, _, _ := s.latestRelease(ctx, false); rel != nil && newerVersion(rel.Version, s.version) {
-		s.notify(ctx, store.Notification{Source: "releases", Title: "CasaDash " + rel.Version + " is out",
+		data, _ := json.Marshal(map[string]any{"version": rel.Version})
+		s.notify(ctx, store.Notification{Source: "releases", Severity: store.SevNotice, Subject: "release:casadash", Kind: "release",
+			Title: "CasaDash " + rel.Version + " is out", Data: data,
 			Body: "You have " + s.version + ". See what's new and how to update on the About page.", Link: "settings:about", Key: "release:" + rel.Version})
 	}
 	doc, err := s.catalogFor(ctx, s.catalogURL)
@@ -591,20 +784,70 @@ func (s *Server) checkReleases(ctx context.Context) {
 		if !ok || ip.Manifest == nil || !s.verified(ip.Source) || e.Needs != "" || e.Version == "" || !newerVersion("v"+e.Version, "v"+ip.Manifest.Version) {
 			continue
 		}
-		s.notify(ctx, store.Notification{Source: "releases", Title: fmt.Sprintf("Plugin %s %s is out", e.Name, e.Version),
-			Body: "You have " + ip.Manifest.Version + ". Update it in Settings → Plugins.", Link: "settings:plugins", Key: "plugin:" + e.ID + ":" + e.Version})
+		s.notify(ctx, store.Notification{Source: "releases", Severity: store.SevNotice, Subject: "plugin:" + e.ID, Kind: "plugin-release",
+			Title: fmt.Sprintf("Plugin %s %s is out", e.Name, e.Version),
+			Body:  "You have " + ip.Manifest.Version + ". Update it in Settings → Plugins.", Link: "settings:plugins", Key: "plugin:" + e.ID + ":" + e.Version})
 	}
 }
 
 // ---------- admin API ----------
 
+// settleRequests closes the entries of AI requests that were decided,
+// expired, or are gone (CasaDash restarted).
+func (s *Server) settleRequests(ctx context.Context) {
+	list, err := s.store.OpenNotifications(ctx, "actions")
+	if err != nil {
+		return
+	}
+	for _, n := range list {
+		status, msg := "gone", ""
+		if a := s.actions.find(strings.TrimPrefix(n.Subject, "action:")); a != nil {
+			snap := s.actions.snapshot(a)
+			status, msg = snap.Status, snap.Error
+		}
+		var body string
+		switch status {
+		case "pending":
+			continue
+		case "running", "done":
+			body = "Approved."
+		case "rejected":
+			body = "Rejected."
+		case "failed":
+			body = "Approved, but it didn't work: " + clip(msg, 200)
+		case "expired":
+			body = "Nobody approved it in time, so nothing changed."
+		default:
+			body = "This request is gone (CasaDash restarted), so nothing changed."
+		}
+		s.closeNote(ctx, n.Subject, n.Kind, store.StateDone, "", body, false)
+	}
+}
+
 func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
-	list, unread, err := s.store.Notifications(r.Context(), 100)
+	s.settleRequests(r.Context())
+	list, c, err := s.store.Notifications(r.Context(), 100)
 	if err != nil {
 		httpErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"list": list, "unread": unread})
+	writeJSON(w, http.StatusOK, map[string]any{"list": list, "unread": c.Unread, "open": c.Open, "problems": c.Problems})
+}
+
+// handleNotificationDone marks one entry done (a report dealt with, a
+// problem the admin knows about).
+func (s *Server) handleNotificationDone(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	ok, err := s.store.MarkNotificationDone(r.Context(), id)
+	if err == nil && !ok {
+		httpErr(w, http.StatusNotFound, "no such notification")
+		return
+	}
+	s.storeResult(w, err)
 }
 
 func (s *Server) handleNotificationsRead(w http.ResponseWriter, r *http.Request) {

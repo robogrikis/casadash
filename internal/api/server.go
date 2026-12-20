@@ -313,6 +313,7 @@ func (s *Server) Handler() http.Handler {
 	need(PermSystem, "POST /api/update", s.handleUpdate)
 	need(PermSystem, "GET /api/notifications", s.handleNotifications)
 	need(PermSystem, "POST /api/notifications/read", s.handleNotificationsRead)
+	need(PermSystem, "POST /api/notifications/{id}/done", s.handleNotificationDone)
 	need(PermSystem, "DELETE /api/notifications", s.handleNotificationsClear)
 	need(PermSystem, "POST /api/notifications/test", s.handleNotifyTest)
 

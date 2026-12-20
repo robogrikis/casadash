@@ -109,14 +109,15 @@ func (s *Server) noticeUpdate(ctx context.Context) {
 		return
 	}
 	key := "update:" + st.Finished.UTC().Format(time.RFC3339Nano)
-	n := store.Notification{Source: "update", Link: "settings:about", Key: key}
+	n := store.Notification{Source: "update", Kind: "update", Link: "settings:about", Key: key}
+	// a failed update is critical and stays open until the admin marks it done
 	switch st.State {
 	case "done":
-		n.Level, n.Title, n.Body = "ok", "Updated to CasaDash "+st.To, "From "+st.From+". The database from before is kept in "+st.Backup+"."
+		n.Severity, n.Title, n.Body = store.SevOK, "Updated to CasaDash "+st.To, "From "+st.From+". The database from before is kept in "+st.Backup+"."
 	case "rolledback":
-		n.Level, n.Title, n.Body = "warn", "The update to "+st.To+" didn't work", st.Message
+		n.Severity, n.State, n.Title, n.Body = store.SevCritical, store.StateOpen, "The update to "+st.To+" didn't work", st.Message
 	default:
-		n.Level, n.Title, n.Body = "warn", "The update to "+st.To+" failed", st.Message
+		n.Severity, n.State, n.Title, n.Body = store.SevCritical, store.StateOpen, "The update to "+st.To+" failed", st.Message
 	}
 	s.notify(ctx, n)
 }
