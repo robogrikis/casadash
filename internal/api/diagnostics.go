@@ -33,8 +33,10 @@ type diagReport struct {
 	Docker    []diagDocker  `json:"docker"`
 	Plugins   []diagPlugin  `json:"plugins"`
 	Widgets   []diagWidget  `json:"widgets"`
-	Health    []diagHealth  `json:"health"`
-	Log       []string      `json:"log"`
+	// Connections: kinds and what is set, never names, addresses or secrets
+	Connections []diagConn   `json:"connections"`
+	Health      []diagHealth `json:"health"`
+	Log         []string     `json:"log"`
 }
 
 type diagApp struct {
@@ -107,7 +109,19 @@ type diagWidget struct {
 	Private  bool              `json:"private,omitempty"`
 	Every    string            `json:"every,omitempty"`
 	Settings map[string]string `json:"settings"`
-	Runs     *plugins.RunStats `json:"runs,omitempty"`
+	// Connection: the id of the connection it uses (settings include it)
+	Connection string            `json:"connection,omitempty"`
+	Runs       *plugins.RunStats `json:"runs,omitempty"`
+}
+
+type diagConn struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	URL      string `json:"url"`
+	External string `json:"externalUrl"`
+	Secrets  int    `json:"secrets"`
+	App      bool   `json:"app,omitempty"`
+	Widgets  int    `json:"widgets"`
 }
 
 type diagHealth struct {
@@ -216,14 +230,14 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 	}
 	stats := s.plugEng.Stats()
 	for _, wd := range ps.Widgets {
-		dw := diagWidget{ID: wd.ID, Plugin: wd.Plugin, Enabled: wd.Enabled, Private: wd.Private, Settings: map[string]string{}}
+		dw := diagWidget{ID: wd.ID, Plugin: wd.Plugin, Enabled: wd.Enabled, Private: wd.Private, Settings: map[string]string{}, Connection: wd.Connection}
 		m := s.manifestFor(ps, wd.Plugin)
 		if m != nil {
 			if d, err := m.Every(); err == nil {
 				dw.Every = d.String()
 			}
 			for _, f := range m.Settings {
-				dw.Settings[f.Key] = diagSetting(f, wd.Settings[f.Key])
+				dw.Settings[f.Key] = diagSetting(f, s.effective(ps, wd)[f.Key])
 			}
 		}
 		if rs, ok := stats[wd.ID]; ok {
@@ -232,6 +246,22 @@ func (s *Server) diagnostics(r *http.Request) diagReport {
 			dw.Runs = &rs
 		}
 		rep.Widgets = append(rep.Widgets, dw)
+	}
+	rep.Connections = []diagConn{}
+	for _, c := range ps.Connections {
+		dc := diagConn{ID: c.ID, Kind: c.Kind, URL: diagSetting(plugins.Field{Type: "url"}, c.URL),
+			External: diagSetting(plugins.Field{Type: "url"}, c.ExternalURL), App: c.Tile != 0}
+		for _, v := range c.Secrets {
+			if v != "" {
+				dc.Secrets++
+			}
+		}
+		for _, wd := range ps.Widgets {
+			if wd.Connection == c.ID {
+				dc.Widgets++
+			}
+		}
+		rep.Connections = append(rep.Connections, dc)
 	}
 
 	// health checks
@@ -423,8 +453,9 @@ func (s *Server) redactor(r *http.Request) *diag.Redactor {
 		for _, h := range m.Permissions.Hosts {
 			red.Keep(h)
 		}
+		eff := s.effective(ps, wd)
 		for _, f := range m.Settings {
-			v, _ := wd.Settings[f.Key].(string)
+			v, _ := eff[f.Key].(string)
 			switch f.Type {
 			case "secret":
 				red.Secret(v)
@@ -434,5 +465,17 @@ func (s *Server) redactor(r *http.Request) *diag.Redactor {
 		}
 	}
 
+	for _, c := range ps.Connections {
+		red.Address(c.URL)
+		red.Address(c.ExternalURL)
+		for _, v := range c.Secrets {
+			red.Secret(v)
+		}
+		for _, v := range c.Values {
+			if t, ok := v.(string); ok {
+				red.Address(t)
+			}
+		}
+	}
 	return red
 }

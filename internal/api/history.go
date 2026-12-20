@@ -52,6 +52,8 @@ type snapshot struct {
 	Tiles      []store.Tile    `json:"tiles"`
 	Appearance appearanceState `json:"appearance"`
 	Widgets    []pluginWidget  `json:"widgets"` // no secrets, state or dismissals
+	// Connections without their secrets
+	Connections []connection `json:"connections,omitempty"`
 }
 
 func (s *Server) snapshot(ctx context.Context) (snapshot, error) {
@@ -70,7 +72,12 @@ func (s *Server) snapshot(ctx context.Context) (snapshot, error) {
 	sn.Appearance = appearanceState{Title: st.Title, Appearance: st.Appearance}
 	ps := s.loadPlugins(ctx)
 	for _, wd := range ps.Widgets {
-		sn.Widgets = append(sn.Widgets, historyWidget(s.manifestFor(ps, wd.Plugin), wd))
+		// with its connection's address and options (not its secrets), so
+		// history from before the widget used a connection still matches
+		sn.Widgets = append(sn.Widgets, historyWidget(s.manifestFor(ps, wd.Plugin), s.effectiveWidget(ps, wd)))
+	}
+	for _, c := range ps.Connections {
+		sn.Connections = append(sn.Connections, publicConn(c))
 	}
 	return sn, nil
 }
@@ -87,7 +94,7 @@ func historyWidget(m *plugins.Manifest, wd pluginWidget) pluginWidget {
 			}
 		}
 	}
-	return pluginWidget{ID: wd.ID, Plugin: wd.Plugin, Title: wd.Title, Enabled: wd.Enabled, Private: wd.Private, Settings: clean}
+	return pluginWidget{ID: wd.ID, Plugin: wd.Plugin, Title: wd.Title, Enabled: wd.Enabled, Private: wd.Private, Settings: clean, Connection: wd.Connection}
 }
 
 func mustRaw(v any) json.RawMessage {
@@ -117,6 +124,9 @@ func (sn snapshot) entities() map[string]json.RawMessage {
 	if len(order) > 1 {
 		out["widgets:order"] = mustRaw(order)
 	}
+	for _, c := range sn.Connections {
+		out["connection:"+c.ID] = mustRaw(c)
+	}
 	out["appearance"] = mustRaw(sn.Appearance)
 	return out
 }
@@ -133,7 +143,7 @@ func kindOf(key string) string {
 	return k
 }
 
-var kindRank = map[string]int{"page": 0, "group": 1, "tile": 2, "widget": 3, "widgets": 4, "appearance": 5}
+var kindRank = map[string]int{"page": 0, "group": 1, "tile": 2, "connection": 3, "widget": 4, "widgets": 5, "appearance": 6}
 
 func sortChanges(ch []change) {
 	sort.SliceStable(ch, func(i, j int) bool {
@@ -395,6 +405,18 @@ func (n nameIdx) phrases(ch []change) []phrase {
 			default:
 				add(fmt.Sprintf("changed widget %q", name(a)), "changed", "widget")
 			}
+		case "connection":
+			var b, a connection
+			_ = json.Unmarshal(c.Before, &b)
+			_ = json.Unmarshal(c.After, &a)
+			switch {
+			case c.Before == nil:
+				add(fmt.Sprintf("added connection %q", a.Name), "added", "connection")
+			case c.After == nil:
+				add(fmt.Sprintf("removed connection %q", b.Name), "removed", "connection")
+			default:
+				add(fmt.Sprintf("changed connection %q", a.Name), "changed", "connection")
+			}
 		case "widgets":
 			add("reordered the side column", "order", "")
 		case "appearance":
@@ -647,6 +669,22 @@ func sameNow(cur, after json.RawMessage) bool {
 	return sameBut(cur, after, "position")
 }
 
+// connectionSplit: a widget that only moved its settings into a connection
+// since (the 0.20 migration, or picking a connection with the same
+// address): no conflict.
+func connectionSplit(cur, after json.RawMessage) bool {
+	if cur == nil || after == nil {
+		return false
+	}
+	var a, b struct {
+		Connection string `json:"connection"`
+	}
+	if json.Unmarshal(cur, &a) != nil || json.Unmarshal(after, &b) != nil || (a.Connection == "") == (b.Connection == "") {
+		return false
+	}
+	return sameBut(cur, after, "position", "connection")
+}
+
 // conflicts lists the keys that changed since the set (or that undoing it
 // would break: apps added later to a group it would delete, a group it
 // would bring back onto a page deleted since).
@@ -657,7 +695,7 @@ func conflicts(ch []change, cur map[string]json.RawMessage) []string {
 	}
 	var out []string
 	for _, c := range ch {
-		if !sameNow(cur[c.Key], c.After) {
+		if !sameNow(cur[c.Key], c.After) && !connectionSplit(cur[c.Key], c.After) {
 			out = append(out, c.Key)
 		}
 	}
@@ -932,6 +970,8 @@ func mayUndoParts(me identity, ch []change, now snapshot) []change {
 				ok = json.Unmarshal(raw, &wd) == nil && mayChangeWidget(ctx, wd)
 			case "appearance":
 				ok = me.can(PermEdit)
+			case "connection":
+				ok = me.can(PermPlugins)
 			default:
 				ok = false
 			}
@@ -991,6 +1031,8 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 	var warnings []string
 	var wPut []pluginWidget
 	var wDel []string
+	var cPut []connection
+	var cDel []string
 	var order []string
 	var look *appearanceState
 	keys := slices.Sorted(func(y func(string) bool) {
@@ -1051,6 +1093,16 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 				return nil, err
 			}
 			wPut = append(wPut, wd)
+		case "connection":
+			if v == nil {
+				cDel = append(cDel, idStr)
+				continue
+			}
+			var c connection
+			if err := json.Unmarshal(v, &c); err != nil {
+				return nil, err
+			}
+			cPut = append(cPut, c)
 		case "widgets":
 			if v != nil {
 				_ = json.Unmarshal(v, &order)
@@ -1091,13 +1143,35 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 			return warnings, fmt.Errorf("putting the appearance back: %w", err)
 		}
 	}
-	if len(wPut) > 0 || len(wDel) > 0 || order != nil {
+	if len(wPut) > 0 || len(wDel) > 0 || order != nil || len(cPut) > 0 || len(cDel) > 0 {
+		// connections first (widgets refer to them); their secrets stay as
+		// they are now, and one that comes back has none
+		for _, c := range cPut {
+			i := slices.IndexFunc(ps.Connections, func(x connection) bool { return x.ID == c.ID })
+			if i < 0 {
+				c.Secrets = nil
+				ps.Connections = append(ps.Connections, c)
+				if k, ok := findKind(s.connKinds(ps), c.Kind); ok && len(k.spec.Secrets) > 0 {
+					warnings = append(warnings, fmt.Sprintf("connection %q is back without its secrets: enter them again in Settings → Plugins → Connections", c.Name))
+				}
+				continue
+			}
+			c.Secrets = ps.Connections[i].Secrets
+			ps.Connections[i] = c
+		}
 		for _, wd := range wPut {
 			m := s.manifestFor(ps, wd.Plugin)
 			i := slices.IndexFunc(ps.Widgets, func(w pluginWidget) bool { return w.ID == wd.ID })
 			if i < 0 {
+				if _, ok := ps.conn(wd.Connection); wd.Connection != "" && !ok {
+					warnings = append(warnings, fmt.Sprintf("widget %q is back, but its connection is gone: give it one in Settings → Plugins", widgetName(wd, m)))
+					wd.Connection = ""
+				}
+				if spec := m.ConnSpec(); wd.Connection != "" && spec != nil {
+					wd.Settings = without(wd.Settings, spec)
+				}
 				for _, f := range m.Settings {
-					if f.Type == "secret" {
+					if f.Type == "secret" && wd.Connection == "" {
 						warnings = append(warnings, fmt.Sprintf("widget %q is back without its %s: enter it again in Settings → Plugins", widgetName(wd, m), f.Label))
 						break
 					}
@@ -1115,12 +1189,24 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 					settings[k] = v
 				}
 			}
-			cur.Title, cur.Enabled, cur.Private, cur.Settings = wd.Title, wd.Enabled, wd.Private, settings
+			settings, conn := s.undoConnection(ps, m, *cur, wd, settings, &warnings)
+			cur.Title, cur.Enabled, cur.Private, cur.Settings, cur.Connection = wd.Title, wd.Enabled, wd.Private, settings, conn
 			s.plugEng.Forget(wd.ID)
 		}
 		for _, id := range wDel {
 			ps.Widgets = slices.DeleteFunc(ps.Widgets, func(w pluginWidget) bool { return w.ID == id })
 			s.plugEng.Forget(id)
+		}
+		// a connection taken away while widgets still use it: they keep a
+		// copy of its settings, so they go on working
+		for _, id := range cDel {
+			for i := range ps.Widgets {
+				if wd := &ps.Widgets[i]; wd.Connection == id {
+					wd.Settings, wd.Connection = s.effective(ps, *wd), ""
+					s.plugEng.Forget(wd.ID)
+				}
+			}
+			ps.Connections = slices.DeleteFunc(ps.Connections, func(c connection) bool { return c.ID == id })
 		}
 		if order != nil {
 			pos := map[string]int{}

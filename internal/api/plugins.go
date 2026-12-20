@@ -31,6 +31,10 @@ type pluginState struct {
 	// Repos are plugin repositories the admin added (catalog URLs), next
 	// to the official one. Their plugins are not verified.
 	Repos []string `json:"repos,omitempty"`
+	// Connections are services widgets share (connections.go).
+	// ConnectionsSet: widget settings were turned into connections (0.20).
+	Connections    []connection `json:"connections,omitempty"`
+	ConnectionsSet bool         `json:"connectionsSet,omitempty"`
 }
 
 // sourceNative marks an installed plugin that is compiled into CasaDash.
@@ -70,6 +74,9 @@ type pluginWidget struct {
 	// Only CasaDash's own widgets (Links, Notes, Embed) can belong to a user.
 	Owner    int64          `json:"owner,omitempty"`
 	Settings map[string]any `json:"settings"`
+	// Connection: the connection the widget takes its address and secrets
+	// from ("": it holds them in Settings).
+	Connection string `json:"connection,omitempty"`
 	// State is what the plugin asked to get back on its next run.
 	State json.RawMessage `json:"state,omitempty"`
 	// Dismissed are keys of suggestions the admin turned down.
@@ -509,6 +516,9 @@ type widgetBody struct {
 	Enabled  *bool          `json:"enabled"`
 	Private  *bool          `json:"private"`
 	Settings map[string]any `json:"settings"`
+	// Connection: "" own settings, "new" make one from the settings, or a
+	// connection id. Left out on update: keep it as it is.
+	Connection *string `json:"connection"`
 	// Own: a widget of the caller's own (always so without Edit or Plugins)
 	Own bool `json:"own"`
 }
@@ -536,12 +546,20 @@ func (s *Server) handleWidgetCreate(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "plugin not installed")
 		return
 	}
-	clean, err := m.CleanSettings(body.Settings)
+	conn := ""
+	if body.Connection != nil {
+		conn = *body.Connection
+	}
+	if conn != "" && !canCtx(r.Context(), PermPlugins) {
+		httpErr(w, http.StatusForbidden, "only people who manage plugins use connections")
+		return
+	}
+	clean, connID, err := s.widgetSettings(&ps, m, body.Settings, nil, conn, body.Title)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	wd := pluginWidget{ID: newWidgetID(), Plugin: m.ID, Title: clip(body.Title, 60), Enabled: true, Settings: clean, Owner: owner}
+	wd := pluginWidget{ID: newWidgetID(), Plugin: m.ID, Title: clip(body.Title, 60), Enabled: true, Settings: clean, Owner: owner, Connection: connID}
 	if body.Private != nil {
 		wd.Private = *body.Private
 	}
@@ -576,13 +594,26 @@ func (s *Server) handleWidgetUpdate(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, http.StatusBadRequest, "plugin not installed")
 			return
 		}
-		if body.Settings != nil {
-			clean, err := m.CleanSettings(restoreSecrets(m, body.Settings, wd.Settings))
+		conn := wd.Connection
+		if body.Connection != nil {
+			conn = *body.Connection
+		}
+		if conn != wd.Connection && !canCtx(r.Context(), PermPlugins) {
+			httpErr(w, http.StatusForbidden, "only people who manage plugins use connections")
+			return
+		}
+		if body.Settings != nil || conn != wd.Connection {
+			in := body.Settings
+			if in == nil {
+				in = masked(m, s.effective(ps, *wd))
+			}
+			clean, connID, err := s.widgetSettings(&ps, m, in, s.effective(ps, *wd), conn, body.Title)
 			if err != nil {
 				httpErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			wd.Settings = clean
+			wd = &ps.Widgets[i] // widgetSettings may have added a connection, not a widget
+			wd.Settings, wd.Connection = clean, connID
 		}
 		wd.Title = clip(body.Title, 60)
 		if body.Enabled != nil {
@@ -706,15 +737,24 @@ func (s *Server) handleWidgetTest(w http.ResponseWriter, r *http.Request) {
 	opts := s.runOpts(ps, pluginWidget{Plugin: body.Plugin})
 	for _, wd := range ps.Widgets {
 		if wd.ID == body.ID && body.ID != "" {
-			prev = wd.Settings
+			prev = s.effective(ps, wd)
 			opts = s.runOpts(ps, wd)
 		}
 	}
-	clean, err := m.CleanSettings(restoreSecrets(m, body.Settings, prev))
+	conn := ""
+	if body.Connection != nil && *body.Connection != connNew {
+		conn = *body.Connection
+	}
+	if conn != "" && !canCtx(r.Context(), PermPlugins) {
+		httpErr(w, http.StatusForbidden, "only people who manage plugins use connections")
+		return
+	}
+	clean, connID, err := s.widgetSettings(&ps, m, body.Settings, prev, conn, "")
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	clean = s.effective(ps, pluginWidget{Plugin: m.ID, Settings: clean, Connection: connID})
 	if m.ID == releasesID {
 		who, _ := userFrom(r.Context())
 		writeJSON(w, http.StatusOK, s.releasesResult(r.Context(), pluginWidget{Plugin: releasesID, Settings: clean}, &who, false))
@@ -838,12 +878,13 @@ func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, http.StatusTooManyRequests, fmt.Sprintf("at most %d actions a minute per widget; try again shortly", actionsPerMinute))
 			return
 		}
-		res, err := s.plugEng.RunAction(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), m, wd.Settings, body.Action)
+		eff := s.effective(ps, wd)
+		res, err := s.plugEng.RunAction(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), m, eff, body.Action)
 		if err == nil && res.Error == "" && m.Code != nil {
 			// a code plugin's action returns the whole widget: keep it as
 			// the latest result (also for hidden widgets and Detected apps)
 			s.keepState(r.Context(), wd, res.State)
-			s.plugEng.Put(wd.ID, m, wd.Settings, res)
+			s.plugEng.Put(wd.ID, m, eff, res)
 		} else {
 			if err == nil {
 				s.keepState(r.Context(), wd, res.State)
@@ -854,7 +895,7 @@ func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		out := *res
+		out := s.externalLinks(ps, wd, *res)
 		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
 		writeJSON(w, http.StatusOK, &out)
 		return
@@ -877,9 +918,9 @@ func (s *Server) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ps := s.loadPlugins(r.Context())
-	res := s.plugEng.Get(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
+	res := s.plugEng.Get(plugins.WithRun(r.Context(), s.runOpts(ps, wd)), wd.ID, p.Manifest, s.effective(ps, wd))
 	s.keepState(r.Context(), wd, res.State)
-	out := withImageLinks(*res, wd.ID)
+	out := withImageLinks(s.externalLinks(ps, wd, *res), wd.ID)
 	if id, ok := s.identify(r); ok && id.can(PermPlugins) {
 		out.Suggestions = s.openSuggestions(r.Context(), wd, res.Suggestions)
 	} else {
@@ -907,7 +948,11 @@ func clip(s string, n int) string {
 
 // stripSecrets removes secret settings (for backups).
 func (s *Server) stripSecrets(ps pluginState) pluginState {
-	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets)), PrivacySet: ps.PrivacySet, Repos: ps.Repos}
+	out := pluginState{Installed: ps.Installed, Widgets: make([]pluginWidget, len(ps.Widgets)), PrivacySet: ps.PrivacySet, Repos: ps.Repos,
+		ConnectionsSet: ps.ConnectionsSet}
+	for _, c := range ps.Connections {
+		out.Connections = append(out.Connections, publicConn(c))
+	}
 	for i, wd := range ps.Widgets {
 		m := s.manifestFor(ps, wd.Plugin)
 		clean := map[string]any{}

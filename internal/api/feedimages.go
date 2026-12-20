@@ -118,7 +118,7 @@ func (s *Server) handleWidgetImage(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(s.dataDir, "images")
 	path := filepath.Join(dir, hash)
 	if _, err := os.Stat(path); err != nil {
-		allowed := plugins.AllowedHosts(p.Manifest, wd.Settings)
+		allowed := plugins.AllowedHosts(p.Manifest, s.effective(s.loadPlugins(r.Context()), wd))
 		anyHost := p.Manifest.Fetch != nil && p.Manifest.Fetch.Format == "feed"
 		if err := s.fetchImage(r.Context(), src, path, allowed, anyHost); err != nil {
 			code := http.StatusBadGateway

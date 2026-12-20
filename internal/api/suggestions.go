@@ -158,7 +158,7 @@ func (s *Server) detectedApps(ctx context.Context) ([]suggestion, int) {
 		if p == nil || p.Manifest == nil || p.Manifest.Code == nil {
 			continue
 		}
-		res := s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
+		res := s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, s.effective(ps, wd))
 		s.keepState(ctx, wd, res.State)
 		from := wd.Title
 		if from == "" {

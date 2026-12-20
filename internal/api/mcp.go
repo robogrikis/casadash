@@ -632,7 +632,7 @@ func (s *Server) mcpWidgetData(ctx context.Context, args map[string]any) (map[st
 		if wd.Plugin == releasesID {
 			res = s.releasesResult(ctx, wd, nil, false) // the latest of each project; the releases tool says what is new
 		} else {
-			res = s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, wd.Settings)
+			res = s.plugEng.Get(plugins.WithRun(ctx, s.runOpts(ps, wd)), wd.ID, p.Manifest, s.effective(ps, wd))
 			s.keepState(ctx, wd, res.State)
 		}
 		r := *res
