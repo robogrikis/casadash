@@ -217,6 +217,8 @@ func (s *Server) Handler() http.Handler {
 	rec(dash, "PUT /api/pages/{id}", s.pageGate("page", s.handleUpdatePage))
 	risky(anyOf(PermEdit, PermOwnPages, PermSystem), "DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
 	rec(dash, "POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
+	rec(dash, "POST /api/pages/{id}/phone", s.pageGate("page", s.handleCreatePhone))
+	rec(dash, "PUT /api/pages/{id}/arrange", s.pageGate("page", s.handleArrange))
 	rec(dash, "POST /api/groups", s.handleCreateGroup)
 	rec(dash, "PUT /api/groups/{id}", s.pageGate("group", s.handleRenameGroup))
 	rec(dash, "DELETE /api/groups/{id}", s.pageGate("group", s.handleDeleteGroup))
@@ -391,6 +393,15 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 		g.Tiles = tiles
 		visGroups = append(visGroups, g)
+	}
+	// phone versions name only the items the caller sees
+	if !v.all {
+		for i, p := range visPages {
+			if p.Arrange != nil {
+				a := store.CleanArrangement(visGroups, p.PhoneOf, *p.Arrange)
+				visPages[i].Arrange = &a
+			}
+		}
 	}
 	// names of the users whose own pages the caller sees (their display
 	// name if they set one), so the page bar can say whose page it is
@@ -1015,6 +1026,16 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		b.Pages[i].Look = cleanLook(b.Pages[i].Look)
 		if b.Pages[i].Name = clip(b.Pages[i].Name, 40); b.Pages[i].Name == "" {
 			b.Pages[i].Name = "Page"
+		}
+		// phone versions: only sizes a grid item can have
+		if a := b.Pages[i].Arrange; a != nil {
+			for k, v := range a.Sizes {
+				if size, err := validSize(v); err != nil {
+					delete(a.Sizes, k)
+				} else if size == "" {
+					a.Sizes[k] = "1x1"
+				}
+			}
 		}
 	}
 	// users first: pages and widgets refer to them

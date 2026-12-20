@@ -137,6 +137,7 @@ func argBool(args map[string]any, key string) (v, ok bool) {
 type where struct {
 	pages  map[int64]string
 	groups []store.Group
+	all    []store.Page
 }
 
 func (s *Server) where(ctx context.Context) (where, error) {
@@ -144,7 +145,7 @@ func (s *Server) where(ctx context.Context) (where, error) {
 	if err != nil {
 		return where{}, err
 	}
-	w := where{pages: map[int64]string{}, groups: groups}
+	w := where{pages: map[int64]string{}, groups: groups, all: pages}
 	for _, p := range pages {
 		w.pages[p.ID] = p.Name
 	}
@@ -157,6 +158,11 @@ func (w where) groupLabel(g store.Group) string {
 
 // group finds a group by id or name, narrowed by page (name or id).
 func (w where) group(name, page string) (store.Group, error) {
+	if page != "" {
+		if p, err := anyPage(page, w.all); err == nil && p.PhoneOf != 0 {
+			return store.Group{}, phoneErr(p, w.all)
+		}
+	}
 	var found []store.Group
 	for _, g := range w.groups {
 		if page != "" && !strings.EqualFold(w.pages[g.PageID], page) && strconv.FormatInt(g.PageID, 10) != page {

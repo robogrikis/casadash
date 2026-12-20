@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -32,6 +33,10 @@ type Page struct {
 	// Shared: who else sees it besides its owner (and admins): "u:<user id>",
 	// "g:<group id>", or "all" for everyone logged in.
 	Shared []string `json:"shared"`
+	// PhoneOf: this page is the phone version of that page (phone.go); it
+	// shows that page's groups and apps in its own Arrange.
+	PhoneOf int64        `json:"phoneOf,omitempty"`
+	Arrange *Arrangement `json:"arrange,omitempty"`
 }
 
 func sharedText(sh []string) string {
@@ -180,6 +185,8 @@ func migrate(db *sql.DB) error {
 		{"api_tokens", "user_id", "INTEGER NOT NULL DEFAULT 0"},
 		{"history", "user_id", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "sso", "TEXT NOT NULL DEFAULT ''"},
+		{"pages", "phone_of", "INTEGER NOT NULL DEFAULT 0"},
+		{"pages", "arrange", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, c.table, c.col).Scan(&n); err != nil {
@@ -219,7 +226,7 @@ func migrate(db *sql.DB) error {
 // ---- pages ----
 
 func (s *Store) Pages(ctx context.Context) ([]Page, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar, look, owner, shared FROM pages ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, position, public, sidebar, look, owner, shared, phone_of, arrange FROM pages ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -227,12 +234,18 @@ func (s *Store) Pages(ctx context.Context) ([]Page, error) {
 	out := []Page{}
 	for rows.Next() {
 		var p Page
-		var look, shared string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar, &look, &p.Owner, &shared); err != nil {
+		var look, shared, arrange string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar, &look, &p.Owner, &shared, &p.PhoneOf, &arrange); err != nil {
 			return nil, err
 		}
 		p.Look = scanLook(look)
 		p.Shared = scanShared(shared)
+		if p.PhoneOf != 0 {
+			p.Arrange = scanArrange(arrange)
+			if p.Arrange == nil {
+				p.Arrange = &Arrangement{Groups: []ArrangedGroup{}}
+			}
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -241,7 +254,7 @@ func (s *Store) Pages(ctx context.Context) ([]Page, error) {
 // HomePage is the first page of the shared dashboard.
 func (s *Store) HomePage(ctx context.Context) (Page, error) {
 	var p Page
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, position, public, sidebar FROM pages ORDER BY owner != 0, position, id LIMIT 1`).
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, position, public, sidebar FROM pages WHERE phone_of=0 ORDER BY owner != 0, position, id LIMIT 1`).
 		Scan(&p.ID, &p.Name, &p.Position, &p.Public, &p.Sidebar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
@@ -260,8 +273,29 @@ func (s *Store) CreatePage(ctx context.Context, p Page) (Page, error) {
 	return p, err
 }
 
+// UpdatePage saves a page's name, visibility, side column and look. A
+// phone version keeps its full page's visibility, and a full page passes
+// its visibility on to its phone version.
 func (s *Store) UpdatePage(ctx context.Context, p Page) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=?, look=?, owner=?, shared=? WHERE id=?`, p.Name, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared), p.ID))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := affected(tx.ExecContext(ctx, `UPDATE pages SET name=?, public=?, sidebar=?, look=?, owner=?, shared=? WHERE id=?`, p.Name, p.Public, p.Sidebar, lookText(p.Look), p.Owner, sharedText(p.Shared), p.ID)); err != nil {
+		return err
+	}
+	if err := followFullPage(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// followFullPage gives every phone version its full page's visibility.
+func followFullPage(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE pages SET (public, owner, shared) = (SELECT f.public, f.owner, f.shared FROM pages AS f WHERE f.id=pages.phone_of)
+		WHERE phone_of!=0 AND phone_of IN (SELECT id FROM pages)`)
+	return err
 }
 
 // ErrLastPage is returned when deleting the only page.
@@ -276,7 +310,7 @@ func (s *Store) DeletePage(ctx context.Context, id int64) error {
 	defer tx.Rollback()
 	var n int
 	// the shared dashboard keeps at least one page; users' own pages can all go
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE owner=0 OR id=?`, id).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE owner=0 AND phone_of=0 OR id=?`, id).Scan(&n); err != nil {
 		return err
 	}
 	var owner int64
@@ -287,20 +321,51 @@ func (s *Store) DeletePage(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM groups WHERE page_id=?`, id); err != nil {
 		return err
 	}
+	// its phone version goes with it
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pages WHERE phone_of=? AND phone_of!=0`, id); err != nil {
+		return err
+	}
 	if err := affected(tx.ExecContext(ctx, `DELETE FROM pages WHERE id=?`, id)); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// SetPageOrder puts the pages in the given order; the first is the home page.
+// SetPageOrder puts the pages in the given order; the first is the home
+// page. Phone versions always come right after their full page.
 func (s *Store) SetPageOrder(ctx context.Context, ids []int64) error {
+	phone := map[int64]int64{} // full page -> its phone version
+	isPhone := map[int64]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, phone_of FROM pages WHERE phone_of!=0`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, of int64
+		if err := rows.Scan(&id, &of); err != nil {
+			rows.Close()
+			return err
+		}
+		phone[of] = id
+		isPhone[id] = true
+	}
+	rows.Close()
+	var order []int64
+	for _, id := range ids {
+		if isPhone[id] {
+			continue
+		}
+		order = append(order, id)
+		if p, ok := phone[id]; ok {
+			order = append(order, p)
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for i, id := range ids {
+	for i, id := range order {
 		if _, err := tx.ExecContext(ctx, `UPDATE pages SET position=? WHERE id=?`, i, id); err != nil {
 			return err
 		}
@@ -345,7 +410,7 @@ func (s *Store) DuplicatePage(ctx context.Context, id int64, name string, owner 
 			copyOf = append(copyOf, g)
 		}
 	}
-	if err := insertGroups(ctx, tx, p.ID, copyOf, 0); err != nil {
+	if _, _, err := insertGroups(ctx, tx, p.ID, copyOf, 0); err != nil {
 		return Page{}, err
 	}
 	return p, tx.Commit()
@@ -520,8 +585,16 @@ func (s *Store) ReplaceLayout(ctx context.Context, pages []Page, groups []Group)
 		}
 		id, _ := res.LastInsertId()
 		ids[p.ID] = id
-		if i == 0 {
+		if i == 0 && p.PhoneOf == 0 {
 			first = id
+		}
+	}
+	if first == 0 {
+		for _, p := range pages {
+			if p.PhoneOf == 0 {
+				first = ids[p.ID]
+				break
+			}
 		}
 	}
 	byPage := map[int64][]Group{}
@@ -537,11 +610,41 @@ func (s *Store) ReplaceLayout(ctx context.Context, pages []Page, groups []Group)
 		byPage[pid] = append(byPage[pid], g)
 	}
 	pos := 0
+	gmap, tmap := map[int64]int64{}, map[int64]int64{}
 	for _, pid := range order {
-		if err := insertGroups(ctx, tx, pid, byPage[pid], pos); err != nil {
+		gm, tm, err := insertGroups(ctx, tx, pid, byPage[pid], pos)
+		if err != nil {
 			return err
 		}
+		maps.Copy(gmap, gm)
+		maps.Copy(tmap, tm)
 		pos += len(byPage[pid])
+	}
+	// phone versions: their full page and arrangement with the new ids; a
+	// phone version whose full page isn't in the backup becomes a page
+	for _, p := range pages {
+		if p.PhoneOf == 0 {
+			continue
+		}
+		of, ok := ids[p.PhoneOf]
+		if !ok || of == ids[p.ID] {
+			continue
+		}
+		a := remapArrangement(p.Arrange, gmap, tmap)
+		if a == nil {
+			a = &Arrangement{Groups: []ArrangedGroup{}}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE pages SET phone_of=?, arrange=? WHERE id=?`, of, arrangeText(a), ids[p.ID]); err != nil {
+			return err
+		}
+	}
+	// one phone version per page, never of another phone version
+	if _, err := tx.ExecContext(ctx, `UPDATE pages SET phone_of=0, arrange='' WHERE phone_of!=0 AND (
+		phone_of IN (SELECT id FROM pages WHERE phone_of!=0) OR id NOT IN (SELECT MIN(id) FROM pages WHERE phone_of!=0 GROUP BY phone_of))`); err != nil {
+		return err
+	}
+	if err := followFullPage(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -583,24 +686,30 @@ func (s *Store) AppendGroups(ctx context.Context, pageID int64, groups []Group) 
 	return added, tx.Commit()
 }
 
-func insertGroups(ctx context.Context, tx *sql.Tx, pageID int64, groups []Group, start int) error {
+// insertGroups adds groups with their tiles to a page and returns their new
+// ids by the ones they had.
+func insertGroups(ctx context.Context, tx *sql.Tx, pageID int64, groups []Group, start int) (gmap, tmap map[int64]int64, err error) {
+	gmap, tmap = map[int64]int64{}, map[int64]int64{}
 	for gi, g := range groups {
 		if !GroupLayout(g.Layout) {
 			g.Layout = ""
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO groups(page_id, name, position, layout) VALUES(?,?,?,?)`, pageID, g.Name, start+gi, g.Layout)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		gid, _ := res.LastInsertId()
+		gmap[g.ID] = gid
 		for ti, t := range g.Tiles {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, hide_down, css, position)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.HideDown, t.CSS, ti); err != nil {
-				return err
+			res, err := tx.ExecContext(ctx, `INSERT INTO tiles(group_id, name, url, icon, description, status_url, new_tab, ping, size, widget, private, hide_down, css, position)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, gid, t.Name, t.URL, t.Icon, t.Description, t.StatusURL, t.NewTab, t.Ping, t.Size, t.Widget, t.Private, t.HideDown, t.CSS, ti)
+			if err != nil {
+				return nil, nil, err
 			}
+			tmap[t.ID], _ = res.LastInsertId()
 		}
 	}
-	return nil
+	return gmap, tmap, nil
 }
 
 // ---- key/value JSON settings ----

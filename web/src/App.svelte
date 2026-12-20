@@ -28,6 +28,7 @@
   import AppIcon from './components/AppIcon.svelte'
   import type { WeatherNow } from './lib/api'
   import { enginesOf, parseSearch, searchUrl, shortcutHints } from './lib/search'
+  import { arrange, arrangementOf, phoneChoice, PHONE_WIDTH } from './lib/phone.svelte'
 
   const FLIP = 180
 
@@ -38,18 +39,30 @@
   let searchEl = $state<HTMLInputElement>()
 
   let st = $derived(store.state)
+  let innerW = $state(window.innerWidth)
 
   // ---- pages: each has its own link (#name); no link means the home page ----
-  let pages = $derived(st?.pages ?? [])
+  let allPages = $derived(st?.pages ?? [])
+  // phone versions ("A – phone") aren't tabs: phones open them instead of A
+  let pages = $derived(allPages.filter((p) => !p.phoneOf))
+  let phoneFor = $derived(new Map(allPages.filter((p) => p.phoneOf).map((p) => [p.phoneOf!, p])))
   let hash = $state(decodeURIComponent(location.hash.slice(1)))
   function slugOf(p: Page): string {
     const base = p.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
     const clash = pages.some((o) => o.id !== p.id && o.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') === base)
     return base && !clash && !/^p\d+$/.test(base) ? base : `p${p.id}`
   }
-  let page = $derived(pages.find((p) => slugOf(p) === hash) ?? pages[0])
-  // this page's look: its own settings on top of Settings → Appearance
-  let ap = $derived(st ? effective(st.settings.appearance, page?.look) : undefined)
+  // "#media/phone" is Media's phone version; narrow screens open it by
+  // themselves unless this device chose full pages
+  let narrow = $derived(innerW <= PHONE_WIDTH)
+  let hashBase = $derived(hash.replace(/\/phone$/, ''))
+  let fullPage = $derived(pages.find((p) => slugOf(p) === hashBase) ?? pages[0])
+  let phonePage = $derived(fullPage ? phoneFor.get(fullPage.id) : undefined)
+  let page = $derived((hash.endsWith('/phone') || (narrow && !phoneChoice.full)) && phonePage ? phonePage : fullPage)
+  let onPhonePage = $derived(!!page?.phoneOf)
+  // this page's look: its own settings on top of Settings → Appearance (a
+  // phone version has its full page's look)
+  let ap = $derived(st ? effective(st.settings.appearance, fullPage?.look) : undefined)
   $effect(() => {
     store.look = ap ?? null
   })
@@ -81,7 +94,7 @@
   let appQuery = $derived(hit.explicit ? '' : query)
   let searchFocus = $state(false)
   let hints = $derived(searchFocus && !hit.explicit && (query === '' || query.trimStart().startsWith('!')) ? shortcutHints(query, engines.engines) : [])
-  let searchOn = $derived(!!st?.settings.search.enabled && page?.look?.search !== false)
+  let searchOn = $derived(!!st?.settings.search.enabled && fullPage?.look?.search !== false)
   // the next and previous pages' image wallpapers load early, for the fade
   $effect(() => {
     const i = pages.findIndex((p) => p.id === page?.id)
@@ -92,7 +105,8 @@
     }
   })
   $effect(() => {
-    store.pageId = page?.id ?? 0
+    // the page whose groups and apps are shown (a phone version's full page)
+    store.pageId = fullPage?.id ?? 0
   })
   $effect(() => {
     if (!store.showPage) return
@@ -101,16 +115,46 @@
   })
   function goto(p: Page | undefined) {
     if (!p) return
-    location.hash = p.id === pages[0]?.id ? '' : slugOf(p)
-    if (p.id === pages[0]?.id) history.replaceState(null, '', location.pathname + location.search)
-    hash = p.id === pages[0]?.id ? '' : slugOf(p)
+    // a phone version: its full page's link with /phone
+    const full = p.phoneOf ? pages.find((x) => x.id === p.phoneOf) : p
+    if (!full) return
+    // narrow screens open the phone version by themselves
+    const h = p.phoneOf && !narrow ? slugOf(full) + '/phone' : full.id === pages[0]?.id ? '' : slugOf(full)
+    location.hash = h
+    if (!h) history.replaceState(null, '', location.pathname + location.search)
+    hash = h
+  }
+  // switch between a page and its phone version (on narrow screens this
+  // device remembers the choice)
+  function showFull() {
+    if (narrow) phoneChoice.set(true)
+    goto(fullPage)
+  }
+  function showPhone() {
+    if (narrow) phoneChoice.set(false)
+    goto(phonePage)
+  }
+
+  // the phone version's own choices: hidden items and groups, groups that
+  // start folded, and its own sizes
+  let arranged = $derived(onPhonePage && page && st ? arrange(st.groups, page.phoneOf!, page.arrange) : null)
+  let hiddenTiles = $derived(arranged?.hiddenTiles ?? new Set<number>())
+  let newTiles = $derived(arranged?.newTiles ?? new Set<number>())
+  let hiddenGroups = $derived(new Set(arranged?.groups.filter((g) => g.hidden).map((g) => g.id) ?? []))
+  let foldedGroups = $derived(new Set(arranged?.groups.filter((g) => g.folded).map((g) => g.id) ?? []))
+  let newGroups = $derived(new Set(arranged?.groups.filter((g) => g.isNew).map((g) => g.id) ?? []))
+  /** folded here: the phone version's default, turned around on this device */
+  function isShut(g: Group) {
+    return foldedGroups.has(g.id) !== device.folded.includes(g.id)
   }
 
   // Keep a local, mutable copy of this page's groups for drag & drop.
   $effect(() => {
     const g = store.state?.groups
     const pid = page?.id
-    if (g && !dragging) layout = structuredClone($state.snapshot(g)).filter((x) => x.pageId === pid) as Group[]
+    if (!g || dragging) return
+    if (arranged) layout = structuredClone($state.snapshot(arranged.groups)).map(({ isNew, hidden, folded, ...x }) => x) as Group[]
+    else layout = structuredClone($state.snapshot(g)).filter((x) => x.pageId === pid) as Group[]
   })
 
   // on phones the page bar scrolls: keep the page you're on in view
@@ -177,7 +221,8 @@
     if (!q)
       return layout
         .map((g) => {
-          const tiles = g.tiles.filter((t) => (!t.widget || widgetVisible(t.widget)) && (showOffline || !offline(t)))
+          if (hiddenGroups.has(g.id)) return null
+          const tiles = g.tiles.filter((t) => (!t.widget || widgetVisible(t.widget)) && (showOffline || !offline(t)) && !hiddenTiles.has(t.id))
           // a group whose apps are all hidden hides its heading too
           return tiles.length || !g.tiles.some(offline) ? { ...g, tiles } : null
         })
@@ -187,28 +232,29 @@
     return (st?.groups ?? [])
       .map((g) => ({
         ...g,
-        name: g.pageId !== page?.id && pages.length > 1 ? `${pageName.get(g.pageId)} · ${g.name}` : g.name,
+        name: g.pageId !== fullPage?.id && pages.length > 1 ? `${pageName.get(g.pageId)} · ${g.name}` : g.name,
         tiles: g.tiles.filter((t) => !t.widget && [t.name, t.description, t.url].some((v) => v.toLowerCase().includes(q))),
       }))
       .filter((g) => g.tiles.length)
-      .sort((a, b) => Number(b.pageId === page?.id) - Number(a.pageId === page?.id))
+      .sort((a, b) => Number(b.pageId === fullPage?.id) - Number(a.pageId === fullPage?.id))
   })
 
   // ---- grid geometry: columns follow the page width ----
   const GAP = 14
   let groupsW = $state(0)
-  let innerW = $state(1200)
-  let tileMin = $derived(innerW <= 900 ? 100 : ap?.tileSize === 's' ? 94 : ap?.tileSize === 'l' ? 146 : 118)
+  let tileMin = $derived(innerW <= 900 || onPhonePage ? 100 : ap?.tileSize === 's' ? 94 : ap?.tileSize === 'l' ? 146 : 118)
   let rowH = $derived.by(() => {
     const desc = ap?.descriptions ?? true
-    if (innerW <= 600) return desc ? 112 : 96 // phones: two columns of shorter tiles
+    if (innerW <= 600 || onPhonePage) return desc ? 112 : 96 // phones: two columns of shorter tiles
     if (ap?.tileSize === 's') return 96
     if (ap?.tileSize === 'l') return desc ? 172 : 148
     return desc ? 138 : 114
   })
   // phones: apps in two columns, widgets the full width at their content's
   // height; the sizes set on a wider screen stay for wider screens
-  let phone = $derived(innerW <= 600)
+  // a phone version always shows the phone layout (on a desktop: a preview
+  // at phone width, for editing)
+  let phone = $derived(innerW <= 600 || onPhonePage)
   let cols = $derived(phone ? (groupsW >= 2 * tileMin + GAP ? 2 : 1) : Math.max(1, Math.floor((groupsW + GAP) / (tileMin + GAP))))
   let cellW = $derived(cols > 0 ? (groupsW - (cols - 1) * GAP) / cols : tileMin)
 
@@ -372,10 +418,59 @@
   function saveOrder() {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(async () => {
-      const order = layout.map((g) => ({ groupId: g.id, tileIds: g.tiles.map((t) => t.id) }))
-      await store.run(() => api.put('/api/order', order))
+      if (onPhonePage) await saveArrangement()
+      else {
+        const order = layout.map((g) => ({ groupId: g.id, tileIds: g.tiles.map((t) => t.id) }))
+        await store.run(() => api.put('/api/order', order))
+      }
       dragging = false
     }, 50)
+  }
+  // ---- phone version: its own order, hidden items, folded groups, sizes ----
+  function phoneSizes(): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(page?.arrange?.sizes ?? {})) out[k] = v
+    return out
+  }
+  async function saveArrangement(change: { hidden?: Set<number>; hiddenGroups?: Set<number>; folded?: Set<number>; sizes?: Record<string, string> } = {}) {
+    if (!page?.phoneOf) return
+    const a = arrangementOf(layout, change.hidden ?? hiddenTiles, change.hiddenGroups ?? hiddenGroups, change.folded ?? foldedGroups, change.sizes ?? phoneSizes())
+    await store.run(() => api.put(`/api/pages/${page!.id}/arrange`, a))
+  }
+  function toggled<T>(set: Set<T>, v: T): Set<T> {
+    const n = new Set(set)
+    if (n.has(v)) n.delete(v)
+    else n.add(v)
+    return n
+  }
+  const hideTile = (t: Tile) => saveArrangement({ hidden: toggled(hiddenTiles, t.id) })
+  const hideGroup = (g: Group) => saveArrangement({ hiddenGroups: toggled(hiddenGroups, g.id) })
+  const foldGroup = (g: Group) => saveArrangement({ folded: toggled(foldedGroups, g.id) })
+  function widenTile(t: Tile) {
+    const sizes = phoneSizes()
+    sizes[String(t.id)] = cellsOf(t)[0] >= 2 ? '1x1' : '2x1'
+    return saveArrangement({ sizes })
+  }
+  async function makePhoneVersion() {
+    if (!fullPage) return
+    if (phonePage) return showPhone()
+    if (
+      !confirm(
+        `Make a phone version of "${fullPage.name}"?\n\nPhones open it instead of this page. It shows the same apps and widgets (change one and it changes on both), in an order of its own where you can also hide things. Visitors and shared users see it when they see this page.`,
+      )
+    )
+      return
+    const p = await store.run(() => api.post<Page>(`/api/pages/${fullPage!.id}/phone`, {}), 'Phone version made: arrange it for phones')
+    if (p) {
+      if (narrow) phoneChoice.set(false)
+      goto(p)
+    }
+  }
+  async function removePhoneVersion() {
+    if (!page?.phoneOf || !fullPage) return
+    if (!confirm(`Remove "${page.name}"? Phones show "${fullPage.name}" again. Its apps and widgets stay on "${fullPage.name}".`)) return
+    const id = page.id
+    if (await store.run(() => api.del(`/api/pages/${id}`), 'Phone version removed')) goto(fullPage)
   }
   function moveGroup(i: number, d: number) {
     const j = i + d
@@ -390,7 +485,8 @@
     await store.run(() => api.put(`/api/groups/${g.id}`, { name }))
   }
   async function deleteGroup(g: Group) {
-    if (!confirm(`Delete group "${g.name}"${g.tiles.length ? ` and its ${g.tiles.length} app(s)` : ''}?`)) return
+    const both = onPhonePage ? ` from "${fullPage?.name}" and its phone version (to leave it out on phones only, hide it with the eye)` : phonePage ? ' (from the phone version too)' : ''
+    if (!confirm(`Delete group "${g.name}"${g.tiles.length ? ` and its ${g.tiles.length} app(s)` : ''}${both}?`)) return
     await store.run(() => api.del(`/api/groups/${g.id}`), 'Group deleted')
   }
   async function addGroup() {
@@ -425,6 +521,7 @@
     name = name.trim()
     if (!name || name === p.name) return
     await updatePage(p, { name })
+    if (p.phoneOf) return
     hash = slugOf({ ...p, name })
     location.hash = p.id === pages[0]?.id ? '' : hash
   }
@@ -435,7 +532,8 @@
   async function deletePage(p: Page) {
     const groups = (st?.groups ?? []).filter((g) => g.pageId === p.id)
     const apps = groups.reduce((n, g) => n + g.tiles.filter((t) => !t.widget).length, 0)
-    if (!confirm(`Delete page "${p.name}"${groups.length ? ` with its ${groups.length} group(s) and ${apps} app(s)` : ''}? This can't be undone.`)) return
+    const ph = phoneFor.get(p.id)
+    if (!confirm(`Delete page "${p.name}"${groups.length ? ` with its ${groups.length} group(s) and ${apps} app(s)` : ''}${ph ? `, and its phone version "${ph.name}"` : ''}? This can't be undone.`)) return
     if (await store.run(() => api.del(`/api/pages/${p.id}`), 'Page deleted')) goto(pages.find((x) => x.id !== p.id))
   }
   async function movePage(i: number, d: number) {
@@ -455,16 +553,17 @@
     touch = store.editing || !onApps || e.touches.length !== 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }
   }
   function onTouchEnd(e: TouchEvent) {
-    if (!touch || pages.length < 2 || !page) return
+    if (!touch || pages.length < 2 || !fullPage) return
     const dx = e.changedTouches[0].clientX - touch.x
     const dy = e.changedTouches[0].clientY - touch.y
     touch = null
     if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) / 2) return
-    const i = pages.findIndex((p) => p.id === page!.id)
+    const i = pages.findIndex((p) => p.id === fullPage?.id)
     goto(pages[i + (dx < 0 ? 1 : -1)])
   }
   async function deleteTile(t: Tile) {
-    if (!confirm(`Remove ${t.name}?`)) return
+    const both = onPhonePage ? ` It goes from "${fullPage?.name}" too. To leave it out on phones only, hide it with the eye.` : phonePage ? ' It goes from the phone version too.' : ''
+    if (!confirm(`Remove ${t.name}?${both}`)) return
     await store.run(() => api.del(`/api/tiles/${t.id}`), `Removed ${t.name}`)
   }
 
@@ -506,7 +605,7 @@
     <button class="btn" onclick={() => store.load()}>Retry</button>
   </div>
 {:else if st}
-  <div class="page" class:phone style="--row: {rowH}px; --gap: {GAP}px; --cols: {cols}" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
+  <div class="page" class:phone class:phonepreview={onPhonePage && !narrow} style="--row: {rowH}px; --gap: {GAP}px; --cols: {cols}" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
     <header class="top">
       <h1 class="sr-only">{st.settings.title || 'CasaDash'}</h1>
       {#if ap?.brand !== false}
@@ -590,8 +689,8 @@
           <a
             href={p.id === pages[0].id ? '#' : '#' + slugOf(p)}
             class="pagetab glass"
-            class:active={p.id === page?.id}
-            aria-current={p.id === page?.id ? 'page' : undefined}
+            class:active={p.id === fullPage?.id}
+            aria-current={p.id === fullPage?.id ? 'page' : undefined}
             onclick={(e) => {
               e.preventDefault()
               goto(p)
@@ -628,13 +727,28 @@
     {#if store.editHere}
       <div class="editbar glass">
         <Icon name="edit" />
-        <span class="hint">{phone ? 'Hold an app to drag it, or use its arrows.' : 'Edit mode: drag to reorder or move between groups, drag a corner to resize.'}</span>
+        <span class="hint"
+          >{#if onPhonePage}<strong>Phone version of {fullPage?.name}.</strong> Same apps and widgets, own order: hold to drag or use the arrows; the eye hides something on phones only.
+          {:else}{phone ? 'Hold an app to drag it, or use its arrows.' : 'Edit mode: drag to reorder or move between groups, drag a corner to resize.'}{/if}</span
+        >
         <span class="spacer"></span>
         <button class="btn small" onclick={() => (store.tileEditor = { tile: {} })}><Icon name="plus" /> App</button>
         <button class="btn small" onclick={addGroup}><Icon name="plus" /> Group</button>
         <button class="btn small primary" onclick={toggleEdit}>Done</button>
       </div>
-      {#if page}
+      {#if page?.phoneOf}
+        <div class="pagebar glass">
+          <Icon name="phone" />
+          <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Name of the phone version" />
+          <span class="muted small" title="Visitors and shared users see it whenever they may see the full page">Seen by whoever sees {fullPage?.name}</span>
+          <label class="check" title="Show the column of widgets on the phone version">
+            <input type="checkbox" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
+          </label>
+          <span class="spacer"></span>
+          <button class="btn small" title="Edit the full page" onclick={showFull}>Full page</button>
+          <button class="mini danger" title="Remove the phone version (its apps stay on the full page)" onclick={removePhoneVersion}><Icon name="trash" /></button>
+        </div>
+      {:else if page}
         {@const pi = pages.findIndex((p) => p.id === page!.id)}
         <div class="pagebar glass">
           <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Page name" />
@@ -651,6 +765,9 @@
           {#if pi === 0}<span class="muted small">Home page</span>{/if}
           <button class="mini" title="Move left (the first page is the home page)" onclick={() => movePage(pi, -1)} disabled={pi === 0}>←</button>
           <button class="mini" title="Move right" onclick={() => movePage(pi, 1)} disabled={pi === pages.length - 1}>→</button>
+          <button class="mini" title={phonePage ? `Edit the phone version (${phonePage.name})` : 'Make a phone version: the same apps, arranged for phones'} onclick={makePhoneVersion}
+            ><Icon name="phone" />{phonePage ? ' Phone' : ''}</button
+          >
           <button class="mini" title="Duplicate this page" onclick={() => duplicatePage(page!)}><Icon name="copy" /></button>
           <button class="mini danger" title={pages.length === 1 ? 'The last page stays' : 'Delete this page'} onclick={() => deletePage(page!)} disabled={pages.length === 1}><Icon name="trash" /></button>
         </div>
@@ -702,12 +819,17 @@
         {/if}
 
         {#each filtered as g, gi (g.id)}
-          <section class="group">
+          <section class="group" class:hiddenhere={store.editHere && hiddenGroups.has(g.id)}>
             <div class="ghead">
               {#if store.editHere}
                 <input class="gname-input" value={g.name} onchange={(e) => renameGroup(g, (e.target as HTMLInputElement).value)} aria-label="Group name" />
                 <button class="mini" title="Move up" onclick={() => moveGroup(gi, -1)} disabled={gi === 0}>↑</button>
                 <button class="mini" title="Move down" onclick={() => moveGroup(gi, 1)} disabled={gi === layout.length - 1}>↓</button>
+                {#if onPhonePage}
+                  {#if newGroups.has(g.id)}<span class="newbadge" title="Added to {fullPage?.name} after the phone version was arranged">New</span>{/if}
+                  <button class="mini" class:on={hiddenGroups.has(g.id)} title={hiddenGroups.has(g.id) ? 'Hidden on phones: show it' : 'Hide this group on phones'} aria-label={hiddenGroups.has(g.id) ? `Show ${g.name} on phones` : `Hide ${g.name} on phones`} onclick={() => hideGroup(g)}><Icon name={hiddenGroups.has(g.id) ? 'eyeoff' : 'eye'} /></button>
+                  <button class="mini" class:on={foldedGroups.has(g.id)} title={foldedGroups.has(g.id) ? 'Starts folded on phones: start open' : 'Start folded on phones'} aria-label="Start {g.name} folded" onclick={() => foldGroup(g)}><Icon name="chevron" /></button>
+                {/if}
                 <select class="glayout" value={g.layout ?? ''} title="How this group shows its apps" aria-label="Layout of {g.name}" onchange={(e) => setLayout(g, (e.target as HTMLSelectElement).value)}>
                   <option value="">Tiles</option>
                   <option value="list">List</option>
@@ -716,7 +838,7 @@
                 <button class="mini danger" title="Delete group" onclick={() => deleteGroup(g)}><Icon name="trash" /></button>
               {:else}
                 {@const apps = g.tiles.filter((t) => !t.widget).length}
-                {@const shut = device.folded.includes(g.id) && !appQuery.trim()}
+                {@const shut = (onPhonePage ? isShut(g) : device.folded.includes(g.id)) && !appQuery.trim()}
                 <h2>
                   <button class="fold" class:shut aria-expanded={!shut} title={shut ? 'Show' : 'Fold (on this device)'} onclick={() => device.toggleFold(g.id)}>
                     {g.name}<Icon name="chevron" />
@@ -743,7 +865,8 @@
               >
                 {#each layout[gi].tiles as t, ti (t.id)}
                   {@const [w, h] = cellsOf(t)}
-                  <div class="item" style={span(t, g)} animate:flip={{ duration: FLIP }}>
+                  <div class="item" class:hiddenhere={hiddenTiles.has(t.id)} style={span(t, g)} animate:flip={{ duration: FLIP }}>
+                    {#if newTiles.has(t.id)}<span class="newbadge item-new" title="Added to {fullPage?.name} after the phone version was arranged">New</span>{/if}
                     {#if t.private || (t.widget && privateWidgets.has(t.widget))}
                       <span class="lockbadge" title="Private: hidden from visitors and from users who can’t edit the dashboard (on your own page: only you)"><Icon name="lock" /></span>
                     {/if}
@@ -757,6 +880,13 @@
                         <button class="mini" title="Move earlier" aria-label="Move earlier" disabled={ti === 0} onclick={() => moveTile(gi, ti, -1)}><Icon name="up" /></button>
                         <button class="mini" title="Move later" aria-label="Move later" disabled={ti === layout[gi].tiles.length - 1} onclick={() => moveTile(gi, ti, 1)}><Icon name="down" /></button>
                       </div>
+                      {#if onPhonePage}
+                        {@const label = t.name || 'this widget'}
+                        <div class="moves phoneopts" class:app={!t.widget}>
+                          <button class="mini" class:on={hiddenTiles.has(t.id)} title={hiddenTiles.has(t.id) ? 'Hidden on phones: show it' : 'Hide on phones (stays on the full page)'} aria-label={hiddenTiles.has(t.id) ? `Show ${label} on phones` : `Hide ${label} on phones`} onclick={() => hideTile(t)}><Icon name={hiddenTiles.has(t.id) ? 'eyeoff' : 'eye'} /></button>
+                          {#if !t.widget && !g.layout && cols > 1}<button class="mini" class:on={w >= 2} title={w >= 2 ? 'One column wide on phones' : 'Two columns wide on phones'} aria-label={w >= 2 ? `Make ${label} narrow on phones` : `Make ${label} wide on phones`} onclick={() => widenTile(t)}><Icon name="wide" /></button>{/if}
+                        </div>
+                      {/if}
                     {:else if !g.layout}<ResizeHandle
                       w={Math.min(w, cols)}
                       {h}
@@ -790,7 +920,7 @@
                   </select>
                 {/if}
               </div>
-            {:else if !device.folded.includes(g.id) || appQuery.trim()}
+            {:else if !(onPhonePage ? isShut(g) : device.folded.includes(g.id)) || appQuery.trim()}
               <div class="grid" class:list={g.layout === 'list'} class:compact={g.layout === 'compact'}>
                 {#each g.tiles as t (t.id)}
                   {@const [w, h] = cellsOf(t)}
@@ -810,6 +940,12 @@
         {#if offlineCount && !appQuery.trim()}
           <button class="offline-note" onclick={() => (showOffline = !showOffline)} aria-pressed={showOffline}>
             {showOffline ? 'Hide offline apps' : `${offlineCount} offline ${offlineCount === 1 ? 'app' : 'apps'} hidden · show`}
+          </button>
+        {/if}
+
+        {#if !store.editing && !query.trim() && (onPhonePage || (narrow && phonePage))}
+          <button class="offline-note" onclick={onPhonePage ? showFull : showPhone}>
+            {onPhonePage ? (narrow ? 'Show the full page on this device' : `Phone version of ${fullPage?.name} · back to the full page`) : 'Show the phone version'}
           </button>
         {/if}
 
@@ -1085,6 +1221,12 @@
     margin: -8px 0 18px;
     font-size: 14px;
   }
+  .pagebar > :global(svg) {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    color: var(--accent);
+  }
   .pname {
     max-width: 220px;
     font-weight: 650;
@@ -1335,6 +1477,51 @@
   }
   .offline-note:hover {
     color: var(--text);
+  }
+  /* a phone version on a wider screen: shown at phone width, to arrange it */
+  .phonepreview main {
+    max-width: 430px;
+    margin-inline: auto;
+    grid-template-columns: 1fr;
+  }
+  .phonepreview aside {
+    position: static;
+    max-height: none;
+    order: 2;
+  }
+  .hiddenhere {
+    opacity: 0.45;
+  }
+  .newbadge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .item-new {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+  }
+  .mini.on {
+    color: var(--accent);
+  }
+  /* phone version: hide and width, on the bottom edge (apps: right, under
+     the edit buttons; widgets: left, across from the arrows) */
+  .moves.phoneopts {
+    flex-direction: row;
+    top: auto;
+    bottom: 6px;
+    left: 6px;
+    right: auto;
+  }
+  .moves.phoneopts.app {
+    left: auto;
+    right: 6px;
   }
   .noresult {
     text-align: center;
