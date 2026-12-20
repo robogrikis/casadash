@@ -19,9 +19,8 @@ class Store {
 
   // UI panels
   tileEditor = $state<{ tile: Partial<Tile>; groupId?: number } | null>(null)
+  /** the Appearance drawer (everything else is the Settings page, #settings/<section>) */
   settingsOpen = $state(false)
-  /** the settings tab to open with (then cleared) */
-  settingsTab = $state('')
   dockerOpen = $state(false)
   /** plugin widgets whose last result offered apps to add (header button) */
   suggesting = $state<Record<string, boolean>>({})
@@ -103,6 +102,20 @@ class Store {
     if (!p) return false
     return p.owner ? p.owner === this.me && this.can('own_pages') : this.can('edit')
   }
+
+  /** Open Settings: Appearance is the side drawer, every other section is
+   * the full Settings page at #settings/<section>. */
+  openSettings(section = '') {
+    if (section === 'look' || section === 'appearance') {
+      if (location.hash.startsWith('#settings')) location.hash = this.backHash
+      this.settingsOpen = true
+      return
+    }
+    if (!location.hash.startsWith('#settings')) this.backHash = location.hash
+    location.hash = section ? `settings/${section}` : 'settings'
+  }
+  /** where Settings goes back to: the page that was open */
+  backHash = $state('')
 
   requireAuth(then: () => void) {
     if (this.state?.authed) then()

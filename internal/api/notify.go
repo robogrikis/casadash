@@ -222,6 +222,7 @@ type notifier struct {
 	lastRel   time.Time
 	lastProj  time.Time
 	lastTok   time.Time
+	lastRound time.Time // the last round of checks (Settings → Background tasks)
 	client    *http.Client
 	// sent counts pushes; results replaces the health checks (tests)
 	sent    int
@@ -358,6 +359,7 @@ func (s *Server) notifyRound(ctx context.Context, now time.Time) {
 	}
 	nt := s.notifier
 	nt.mu.Lock()
+	nt.lastRound = now
 	tok := st.Notify.Tokens.On && now.Sub(nt.lastTok) >= time.Hour
 	det := st.Notify.Detected.On && now.Sub(nt.lastDet) >= detectedEvery
 	rel := st.Notify.Releases.On && now.Sub(nt.lastRel) >= releasesEvery

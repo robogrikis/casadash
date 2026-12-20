@@ -66,6 +66,9 @@ func (p *Pinger) Results() map[int64]Result {
 	return out
 }
 
+// Interval is how often the checks run on their own.
+func (p *Pinger) Interval() time.Duration { return p.interval }
+
 // Kick schedules an immediate round (e.g. after a tile was added).
 func (p *Pinger) Kick() {
 	select {

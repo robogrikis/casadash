@@ -1168,7 +1168,7 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 				c.Secrets = nil
 				ps.Connections = append(ps.Connections, c)
 				if k, ok := findKind(s.connKinds(ps), c.Kind); ok && len(k.spec.Secrets) > 0 {
-					warnings = append(warnings, fmt.Sprintf("connection %q is back without its secrets: enter them again in Settings → Plugins → Connections", c.Name))
+					warnings = append(warnings, fmt.Sprintf("connection %q is back without its secrets: enter them again in Settings → Plugins and connections → Connections", c.Name))
 				}
 				continue
 			}
@@ -1180,7 +1180,7 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 			i := slices.IndexFunc(ps.Widgets, func(w pluginWidget) bool { return w.ID == wd.ID })
 			if i < 0 {
 				if _, ok := ps.conn(wd.Connection); wd.Connection != "" && !ok {
-					warnings = append(warnings, fmt.Sprintf("widget %q is back, but its connection is gone: give it one in Settings → Plugins", widgetName(wd, m)))
+					warnings = append(warnings, fmt.Sprintf("widget %q is back, but its connection is gone: give it one in Settings → Widgets", widgetName(wd, m)))
 					wd.Connection = ""
 				}
 				if spec := m.ConnSpec(); wd.Connection != "" && spec != nil {
@@ -1188,7 +1188,7 @@ func (s *Server) applyEntities(ctx context.Context, want, cur map[string]json.Ra
 				}
 				for _, f := range m.Settings {
 					if f.Type == "secret" && wd.Connection == "" {
-						warnings = append(warnings, fmt.Sprintf("widget %q is back without its %s: enter it again in Settings → Plugins", widgetName(wd, m), f.Label))
+						warnings = append(warnings, fmt.Sprintf("widget %q is back without its %s: enter it again in Settings → Widgets", widgetName(wd, m), f.Label))
 						break
 					}
 				}

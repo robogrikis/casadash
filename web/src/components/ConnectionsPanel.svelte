@@ -2,12 +2,23 @@
   // Connections: services (a Pi-hole, a Sonarr, a GitHub token) whose
   // address and secrets several widgets share. Secrets are write-only: the
   // server sends set ones back masked and keeps them when the mask returns.
-  import { api, type ConnKind, type ConnList, type Connection, type PluginField, type PluginWidget } from '../lib/api'
+  import { api, type ConnKind, type ConnList, type Connection, type PluginField, type PluginWidget, type WidgetRun } from '../lib/api'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
 
-  let { conns, widgets, reload }: { conns: ConnList; widgets: PluginWidget[]; reload: () => Promise<void> } = $props()
+  let { conns, widgets, runs = {}, reload }: { conns: ConnList; widgets: PluginWidget[]; runs?: Record<string, WidgetRun>; reload: () => Promise<void> } = $props()
+
+  /** OK, Error (a widget using it failed), Missing secret or Not used */
+  function status(c: Connection): { label: string; cls: string; title: string } {
+    const k = kindOf(c.kind)
+    if ((k?.fields ?? []).some((f) => f.type === 'secret' && f.required && !c.secrets?.[f.key])) return { label: 'Missing secret', cls: 'warn', title: 'A required password or key is not set' }
+    if (!c.widgets.length) return { label: 'Not used', cls: '', title: 'No widget uses it' }
+    const bad = c.widgets.find((id) => widgets.find((w) => w.id === id)?.enabled && runs[id]?.failsInRow)
+    if (bad) return { label: 'Error', cls: 'bad', title: `${widgetName(bad)}: ${runs[bad]?.lastError ?? 'failed'}` }
+    if (!c.widgets.some((id) => runs[id])) return { label: 'Not run yet', cls: '', title: 'Its widgets run when someone looks at them' }
+    return { label: 'OK', cls: 'ok', title: 'The widgets that use it ran without errors' }
+  }
 
   const MASK = '••••••••'
   type Form = { id: string; name: string; kind: string; url: string; externalUrl: string; tile: number; values: Record<string, unknown>; secrets: Record<string, string> }
@@ -148,6 +159,7 @@
   </p>
   {#each conns.connections as c (c.id)}
     {@const k = kindOf(c.kind)}
+    {@const st = status(c)}
     <div class="wrow">
       <span class="pi"><AppIcon icon={k?.icon ?? ''} name={kindName(c.kind)} size={18} /></span>
       <span class="wt" title={c.url}>
@@ -155,7 +167,8 @@
         <span class="muted small">· {kindName(c.kind)}{c.url ? ` · ${c.url}` : ''}{c.tile && appName(c.tile) ? ` · app ${appName(c.tile)}` : ''}</span>
         <span class="muted small" title={c.widgets.map(widgetName).join(', ')}>· {c.widgets.length ? `${c.widgets.length} widget${c.widgets.length === 1 ? '' : 's'}` : 'not used'}</span>
       </span>
-      <button class="icon-btn" title="Edit" onclick={() => open(c)}><Icon name="edit" /></button>
+      <span class="badge {st.cls}" title={st.title}>{st.label}</span>
+      <button class="icon-btn" title="Edit" aria-label="Edit" onclick={() => open(c)}><Icon name="edit" /></button>
       <button class="icon-btn" title={c.widgets.length ? `Used by ${c.widgets.map(widgetName).join(', ')}` : 'Remove'} disabled={busy || c.widgets.length > 0} onclick={() => remove(c)}><Icon name="trash" /></button>
     </div>
   {/each}
@@ -173,6 +186,27 @@
 {/if}
 
 <style>
+  .badge {
+    flex: none;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 18px;
+    border: 1px solid var(--glass-border);
+    white-space: nowrap;
+  }
+  .badge.ok {
+    color: #2e9e5b;
+    border-color: currentColor;
+  }
+  .badge.warn {
+    color: #d08a1a;
+    border-color: currentColor;
+  }
+  .badge.bad {
+    color: #e5484d;
+    border-color: currentColor;
+  }
   .card {
     border: 1px solid var(--glass-border);
     border-radius: 12px;

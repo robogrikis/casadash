@@ -8,8 +8,12 @@
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
   import Icon from './Icon.svelte'
+  import WidgetView from './PluginWidget.svelte'
+  import { when } from '../lib/util'
 
-  let { s = $bindable(), goto }: { s: Settings; goto: (tab: 'widgets' | 'docker') => void } = $props()
+  // view: which part of Settings shows (widgets and the picker, or a tab of Plugins)
+  type View = 'widgets' | 'installed' | 'connections' | 'catalog' | 'repos'
+  let { s = $bindable(), goto, view = 'widgets' }: { s: Settings; goto: (section: string) => void; view?: View } = $props()
 
   const MASK = '••••••••'
   let data = $state<PluginList | null>(null)
@@ -52,6 +56,62 @@
   const OFFICIAL = 'https://raw.githubusercontent.com/robogrikis/casadash-plugins/dist/'
   const officialRoot = $derived(repos?.[0]?.url.replace(/[^/]*$/, '') ?? OFFICIAL)
   const isVerified = (url: string) => url.startsWith(officialRoot)
+
+  // ---- the widget picker ----
+  let picking = $state(false)
+  let pickQ = $state('')
+  let kindFilter = $state<PluginKind | ''>('')
+  const pickable = $derived.by(() => {
+    const all = [
+      ...(data?.builtin ?? []).filter((m) => m.id !== 'releases' || store.can('edit') || store.can('plugins')),
+      ...(data?.installed ?? []).filter((p) => !p.missing && p.manifest.widget !== undefined).map((p) => p.manifest),
+    ]
+    const q = pickQ.trim().toLowerCase()
+    return q ? all.filter((m) => `${m.name} ${m.description ?? ''} ${m.id}`.toLowerCase().includes(q)) : all
+  })
+  /** "needs a Pi-hole connection" / "uses Pi-hole (host)" */
+  function connHint(id: string) {
+    const k = connKindOf(id)
+    if (!k) return ''
+    const have = connsOf(id)
+    const needed = k.fields.some((f) => f.required)
+    if (!have.length) return needed ? `Needs a ${k.name} connection: you can make it while adding the widget` : `Can use a ${k.name} connection (optional)`
+    return `Uses ${have.length === 1 ? `the connection “${have[0].name}”` : `one of ${have.length} ${k.name} connections`}`
+  }
+
+  // ---- status badges ----
+  type Badge = { label: string; cls: string; title: string }
+  function secretSet(w: PluginWidget, key: string) {
+    if (w.connection) return !!conns?.connections.find((c) => c.id === w.connection)?.secrets?.[key]
+    return !!w.settings[key]
+  }
+  const missingSecret = (m: PluginManifest, w: PluginWidget) => (m.settings ?? []).some((f) => f.type === 'secret' && f.required && !secretSet(w, f.key))
+  /** one widget: only problems, so a long list stays calm */
+  function widgetStatus(m: PluginManifest, w: PluginWidget): Badge | null {
+    if (!store.can('plugins')) return null
+    if (missingSecret(m, w)) return { label: 'Missing secret', cls: 'warn', title: 'A required password or key is not set' }
+    const r = data?.runs?.[w.id]
+    if (w.enabled && r?.failsInRow) return { label: 'Error', cls: 'bad', title: r.lastError ?? '' }
+    return null
+  }
+  function pluginStatus(p: PluginView): Badge {
+    if (p.missing) return { label: 'Error', cls: 'bad', title: "This plugin's files are missing" }
+    const ws = widgetsOf(p.manifest.id)
+    if (!ws.length) return { label: 'No widgets', cls: '', title: 'Installed, but no widget uses it yet' }
+    if (!ws.some((w) => w.enabled)) return { label: 'Disabled', cls: '', title: 'All its widgets are hidden from the dashboard' }
+    if (ws.some((w) => missingSecret(p.manifest, w))) return { label: 'Missing secret', cls: 'warn', title: 'A widget is missing a required password or key' }
+    const bad = ws.find((w) => w.enabled && data?.runs?.[w.id]?.failsInRow)
+    if (bad) return { label: 'Error', cls: 'bad', title: data?.runs?.[bad.id]?.lastError ?? '' }
+    if (!ws.some((w) => w.enabled && data?.runs?.[w.id])) return { label: 'Not run yet', cls: '', title: 'Its widgets run when someone looks at them' }
+    return { label: 'OK', cls: 'ok', title: 'Its widgets ran without errors' }
+  }
+  function lastRunOf(id: string) {
+    const ts = widgetsOf(id)
+      .map((w) => data?.runs?.[w.id]?.lastRun ?? '')
+      .filter((t) => t && !t.startsWith('0001'))
+      .sort()
+    return ts[ts.length - 1] ?? ''
+  }
 
   const kinds: Record<PluginKind, { name: string; hint: string }> = {
     light: { name: 'Light', hint: 'No code: settings and a template. The safest and lightest kind.' },
@@ -203,6 +263,7 @@
     for (const f of m.settings ?? []) values[f.key] = f.default ?? empty(f)
     const have = connsOf(m.id)
     edit = { id: '', plugin: m, title: '', visible: true, values, connection: connKindOf(m.id) ? (have[0]?.id ?? 'new') : '' }
+    picking = false
     preview = null
     previewErr = ''
   }
@@ -243,6 +304,23 @@
       previewErr = (e as Error).message
     }
   }
+  // live preview: the editor tests by itself a moment after a change, once
+  // the required settings are filled in (the same request as Test)
+  const ready = () => !!edit && (edit.plugin.settings ?? []).every((f) => !f.required || fromConn(f.key) || (edit!.values[f.key] !== '' && edit!.values[f.key] != null))
+  let lastTested = ''
+  $effect(() => {
+    if (!edit) return
+    const b = JSON.stringify(body())
+    if (b === lastTested || !ready()) return
+    const t = setTimeout(() => {
+      lastTested = b
+      test()
+    }, 900)
+    return () => clearTimeout(t)
+  })
+  // what the preview widget needs to know about itself
+  const previewInfo = $derived(edit ? { id: edit.id || 'preview', plugin: edit.plugin.id, name: edit.plugin.name, title: edit.title, icon: edit.plugin.icon, type: edit.plugin.widget?.type ?? '', ui: !!edit.plugin.ui } : null)
+
   // run one of the plugin's actions (e.g. Scan) with the saved settings,
   // also for a widget that isn't shown on the dashboard
   let saved = $state('') // the settings as saved, to know when the form differs
@@ -268,8 +346,6 @@
     }
   }
   function openDetected() {
-    edit = null
-    store.settingsOpen = false
     store.dockerOpen = true
   }
   async function restoreDismissed() {
@@ -307,7 +383,9 @@
 
 {#if edit}
   {@const m = edit.plugin}
-  <button class="btn small" onclick={() => (edit = null)}>← Back to plugins</button>
+  <button class="btn small" onclick={() => (edit = null)}><Icon name="left" /> Back</button>
+  <div class="editor">
+  <div class="form">
   <h4>{edit.id ? 'Edit' : 'New'} {m.name} widget</h4>
   <label class="field"><span>Title (optional)</span><input type="text" maxlength="60" bind:value={edit.title} placeholder="Defaults to what the plugin provides" /></label>
   <label class="check" title="When off, only you (logged in) see this widget">
@@ -387,77 +465,114 @@
     <p class="muted small">{changed ? 'Save the widget to use ' + edit.plugin.actions.map((a) => a.label).join(', ') + ' with these settings.' : 'Buttons work even when the widget is off the dashboard.'}</p>
   {/if}
   {#if previewErr}<p class="small" class:err-text={!previewErr.endsWith('…')}>{previewErr}</p>{/if}
-  {#if preview}
-    <div class="preview">
-      <p class="small">✓ Works{preview.title ? `: ${preview.title}` : ''}</p>
+  </div>
+  <aside class="live" aria-label="Preview">
+    <h4>Preview</h4>
+    {#if preview && previewInfo}
+      {#if edit.plugin.ui}
+        <p class="muted small">This plugin draws its own view, which shows on the dashboard once the widget is saved. What it found:</p>
+      {/if}
+      <WidgetView w={previewInfo} {preview} />
       {#if preview.warning}<p class="small muted">⚠ {preview.warning}</p>{/if}
       {#each Object.entries(preview.found ?? {}) as [k, v] (k)}
         {@const f = edit.plugin.settings?.find((x) => x.key === k)}
         <p class="small found">
           Found {f?.label ?? k}: <code>{v}</code>
           <button class="btn small" onclick={() => copy(v)}>Copy</button>
-          {#if edit.values[k] !== v}<button class="btn small" onclick={() => edit && (edit.values[k] = v)}>Use it</button>{:else}<span class="muted">in the box above, press Save to keep it</span>{/if}
+          {#if edit.values[k] !== v}<button class="btn small" onclick={() => edit && (edit.values[k] = v)}>Use it</button>{:else}<span class="muted">in the box, press Save to keep it</span>{/if}
         </p>
       {/each}
       {#if preview.suggestions?.length}
         <button class="link small" onclick={openDetected}>{preview.suggestions.length} found app{preview.suggestions.length === 1 ? '' : 's'} to add →</button>
       {/if}
-      {#if preview.type === 'releases'}
-        {@const rd = preview.data as ReleasesData}
-        <ul class="small">
-          {#each rd.projects.slice(0, 8) as p (p.i)}<li>{p.name}: {#if p.version}<strong>{p.version}</strong>{:else}<span class="err-text">{p.error || 'nothing yet'}</span>{/if}</li>{/each}
-        </ul>
-      {/if}
-      {#if preview.items}
-        <ul class="small">{#each preview.items.slice(0, 5) as it, i (i)}<li>{it.title}{#if it.meta} <span class="muted">· {it.meta}</span>{/if}</li>{/each}</ul>
-      {/if}
-      {#if preview.stats}
-        <ul class="small">{#each preview.stats as st, i (i)}<li>{st.label}: <strong>{st.value}</strong></li>{/each}</ul>
-      {/if}
-      {#if preview.meters}
-        <ul class="small">{#each preview.meters as mt, i (i)}<li>{mt.label}: <strong>{mt.value || `${mt.percent.toFixed(0)}%`}</strong></li>{/each}</ul>
-      {/if}
-    </div>
+    {:else if !previewErr}
+      <p class="muted small">{ready() ? 'Loading…' : 'Fill in the settings: the widget shows here as it will on the dashboard.'}</p>
+    {/if}
+  </aside>
+  </div>
+{:else if picking}
+  <!-- the widget picker: every kind of widget this user may add -->
+  <div class="row nowrap">
+    <button class="btn small" onclick={() => (picking = false)}><Icon name="left" /> Back</button>
+    <input type="search" class="grow" bind:value={pickQ} placeholder="Find a widget…" aria-label="Find a widget" />
+  </div>
+  <div class="picker">
+    {#each pickable as m (m.id)}
+      {@const hint = connHint(m.id)}
+      <button class="pcard" onclick={() => newWidget(m)}>
+        <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
+        <strong>{m.name}</strong>
+        <span class="muted small">{m.description ?? ''}</span>
+        {#if hint}<span class="hint small">{hint}</span>{/if}
+        {#if widgetsOf(m.id).length}<span class="muted small">{widgetsOf(m.id).length} on the dashboard</span>{/if}
+      </button>
+    {:else}
+      <p class="muted small">No widget matches “{pickQ}”.</p>
+    {/each}
+  </div>
+  {#if store.can('plugins')}
+    <p class="muted small">More widgets come with plugins: <button class="link" onclick={() => goto('plugins/catalog')}>get plugins</button>.</p>
   {/if}
-{:else}
+{:else if view === 'widgets'}
   {#if store.can('plugins')}
     <p class="muted small">
-      Plugins add widgets, as many as you like each.
+      Widgets show information from CasaDash or from your services. Add one, then place it on a page in edit mode.
       <a href="https://github.com/robogrikis/casadash/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">How plugins work</a>
     </p>
   {:else}
     <p class="muted small">Your own widgets: Links, Notes and Embed. Add them here, then place them on your pages in edit mode.</p>
   {/if}
+  <div class="row"><button class="btn primary" onclick={() => ((picking = true), (pickQ = ''))}><Icon name="plus" /> Add a widget</button></div>
 
-  <h4>Part of CasaDash</h4>
-  <div class="card">
-    {#if store.isAdmin}
-    <div class="bi">
-      <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
+  {#if store.isAdmin}
+    <h4>Part of CasaDash</h4>
+    <div class="card">
+      <div class="bi">
+        <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
+      </div>
+      {#if s.widgets.host}
+        <label class="check sub"><input type="checkbox" bind:checked={s.widgets.public} /> Host stats visible without login</label>
+        <p class="muted small sub">In Docker, mount the host's <code>/proc</code> at <code>/host/proc</code>. Reachable from the internet? Keep server stats private.</p>
+      {/if}
+      <div class="bi">
+        <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers (button in the top bar)</span></label>
+        <button class="link" onclick={() => goto('docker')}>Docker hosts</button>
+      </div>
+      <p class="muted small">Switches here are kept with <strong>Save</strong>.</p>
     </div>
-    <div class="bi">
-      <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers</span></label>
-      <button class="link" onclick={() => goto('docker')}>Settings</button>
-    </div>
-    {/if}
-    {#each (data?.builtin ?? []).filter((m) => m.id !== 'releases' || store.can('edit') || store.can('plugins')) as m (m.id)}
-      <div class="bi col">
-        <span><strong>{m.name}</strong> · {m.description}</span>
+  {/if}
+
+  <h4>Your widgets</h4>
+  {#if !data}
+    <p class="muted">Loading…</p>
+  {:else if !data.widgets.length}
+    <p class="muted small">No widgets yet.</p>
+  {/if}
+  {#each [...(data?.builtin ?? []), ...(data?.installed ?? []).map((p) => p.manifest)] as m (m.id)}
+    {#if widgetsOf(m.id).length}
+      <div class="card">
+        <div class="ph">
+          <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={22} /></span>
+          <strong>{m.name}</strong>
+          <span class="spacer"></span>
+          <button class="btn small" onclick={() => newWidget(m)}><Icon name="plus" /> Add</button>
+        </div>
         {#each widgetsOf(m.id) as w (w.id)}
+          {@const st = widgetStatus(m, w)}
           <div class="wrow">
-            <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
+            <input type="checkbox" checked={w.enabled} title="Show on the dashboard" aria-label="Show on the dashboard" onchange={() => toggle(w)} />
             <span class="wt"
-              >{w.title || m.name}
+              >{w.title || (w.settings.url as string) || (w.settings.repo as string) || connName(w.connection) || m.name}
               {#if m.id === 'links'}<span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span>{/if}
-              {#if m.id === 'embed'}<span class="muted small">· {w.settings.url}</span>{/if}
               {#if m.id === 'releases'}<span class="muted small">· {((w.settings.projects as unknown[]) ?? []).length} projects</span>{/if}
               {#if w.connection && connName(w.connection)}<span class="muted small">· {connName(w.connection)}</span>{/if}</span
             >
+            {#if st}<span class="badge {st.cls}" title={st.title}>{st.label}</span>{/if}
             {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
-            <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
-            <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
-            <button class="icon-btn" title="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>
-            <button class="icon-btn" title="Remove" onclick={() => removeWidget(w)}><Icon name="trash" /></button>
+            <button class="icon-btn" title="Move up" aria-label="Move up" onclick={() => move(w, -1)}>↑</button>
+            <button class="icon-btn" title="Move down" aria-label="Move down" onclick={() => move(w, 1)}>↓</button>
+            <button class="icon-btn" title="Edit" aria-label="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>
+            <button class="icon-btn" title="Remove" aria-label="Remove" onclick={() => removeWidget(w)}><Icon name="trash" /></button>
           </div>
         {/each}
         {#if m.id === 'releases' && oldReleases.length && store.can('plugins')}
@@ -470,82 +585,81 @@
             <button class="btn small primary" disabled={busy} onclick={mergeReleases}>Merge into one</button>
           </div>
         {/if}
-        <button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add {m.name.toLowerCase()} widget</button>
       </div>
-    {/each}
-  </div>
-
-  {#if !store.can('plugins')}
-    <p class="muted small">Plugins and their widgets are managed by the admins. Widgets you add here are yours: put them on your own pages.</p>
-  {:else if !data}
-    <p class="muted">Loading…</p>
-  {:else}
-    <h4>Installed</h4>
-    {#if !data.installed.length}<p class="muted small">No plugins installed yet. Pick one below.</p>{/if}
-    {#each data.installed as p (p.manifest.id)}
-      {@const m = p.manifest}
-      <div class="card">
-        <div class="ph">
-          <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
-          <div class="pt">
-            <strong>{m.name}</strong>
-            {#if p.kind}<span class="badge {p.kind}" title={kinds[p.kind].hint}>{kinds[p.kind].name}</span>{/if}
-            {#if !p.missing && !p.verified}<span class="badge warn" title="Nobody from CasaDash has checked this plugin">Not verified</span>{/if}
-            <span class="muted small">{m.version} · {sourceText(p)}</span>
-            {#if m.description}<div class="muted small">{m.description}</div>{/if}
-            {#if p.grants?.includes('lan')}<div class="muted small">Allowed to search your local network</div>{/if}
-            {#if updateFor(p)}
-              {@const up = updateFor(p)!}
-              <button class="btn small primary update" disabled={busy} onclick={() => installEntry(up, true)}>Update to {up.version}</button>
-            {/if}
-            {#if laterFor(p)}
-              {@const l = laterFor(p)!}
-              <div class="muted small">Version {l.version} needs CasaDash {l.needs} or newer: update CasaDash to get it.</div>
-            {/if}
-          </div>
-        </div>
-        {#if p.missing}<p class="err-text small">This plugin's files are missing. Remove it, then install it again.</p>{/if}
-        {#each widgetsOf(m.id) as w (w.id)}
-          <div class="wrow">
-            <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
-            <span class="wt"
-              >{w.title || (w.settings.url as string) || (w.settings.repo as string) || connName(w.connection) || m.name}
-              {#if w.connection && connName(w.connection)}<span class="muted small">· {connName(w.connection)}</span>{/if}</span
-            >
-            {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
-            <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
-            <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
-            <button class="icon-btn" title="Edit" onclick={() => editWidget(w)}><Icon name="edit" /></button>
-            <button class="icon-btn" title="Remove" onclick={() => removeWidget(w)}><Icon name="trash" /></button>
-          </div>
-        {/each}
-        <div class="row">
-          {#if !p.missing}<button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add widget</button>{/if}
-          <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
-          <span class="spacer"></span>
-          <button class="btn small danger" onclick={() => uninstall(p)}><Icon name="trash" /> Remove</button>
-        </div>
-        {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
-      </div>
-    {/each}
-
-    <h4>Connections</h4>
-    {#if conns}<ConnectionsPanel {conns} widgets={data.widgets} reload={load} />{/if}
-
-    <h4>Get plugins</h4>
-    <ul class="kinds small">
-      {#each Object.values(kinds) as k (k.name)}<li><span class="badge {k.name.toLowerCase()}">{k.name}</span> {k.hint}</li>{/each}
-    </ul>
-    {#if catalogErr}
-      <p class="muted small">Could not load the plugin lists ({catalogErr}). <button class="link" onclick={loadCatalog}>Try again</button></p>
     {/if}
-    {#each repos ?? [{ url: '', name: 'casadash-plugins', verified: true, plugins: [] }] as r, ri (r.url || ri)}
-      <div class="repo">
-        <strong>{r.name}</strong>
-        {#if r.verified}<span class="badge ok" title="Plugins here are checked by the CasaDash project">Verified</span>{:else}<span class="badge warn" title="Nobody from CasaDash has checked these plugins">Not verified</span>{/if}
+  {/each}
+{:else if !store.can('plugins')}
+  <p class="muted small">Plugins are managed by the admins.</p>
+{:else if !data}
+  <p class="muted">Loading…</p>
+{:else if view === 'installed'}
+  {#if !data.installed.length}<p class="muted small">No plugins installed yet. <button class="link" onclick={() => goto('plugins/catalog')}>Get plugins</button></p>{/if}
+  {#each data.installed as p (p.manifest.id)}
+    {@const m = p.manifest}
+    {@const st = pluginStatus(p)}
+    {@const last = lastRunOf(m.id)}
+    <div class="card">
+      <div class="ph">
+        <span class="pi"><AppIcon icon={m.icon ?? ''} name={m.name} size={28} /></span>
+        <div class="pt">
+          <strong>{m.name}</strong>
+          <span class="badge {st.cls}" title={st.title}>{st.label}</span>
+          {#if p.kind}<span class="badge {p.kind}" title={kinds[p.kind].hint}>{kinds[p.kind].name}</span>{/if}
+          {#if !p.missing && !p.verified}<span class="badge warn" title="Nobody from CasaDash has checked this plugin">Not verified</span>{/if}
+          <span class="muted small">{m.version} · {sourceText(p)}</span>
+          {#if m.description}<div class="muted small">{m.description}</div>{/if}
+          {#if !p.missing}
+            <div class="muted small">
+              {widgetsOf(m.id).length ? `${widgetsOf(m.id).length} widget${widgetsOf(m.id).length === 1 ? '' : 's'}` : 'No widgets'}{last ? ` · refreshed ${when(last)}` : ''}
+              · can contact {hosts(m)}
+            </div>
+          {/if}
+          {#if p.grants?.includes('lan')}<div class="muted small">Allowed to search your local network</div>{/if}
+          {#if st.cls === 'bad' && st.title}<div class="err-text small">{st.title}</div>{/if}
+          {#if updateFor(p)}
+            {@const up = updateFor(p)!}
+            <button class="btn small primary update" disabled={busy} onclick={() => installEntry(up, true)}>Update to {up.version}</button>
+          {/if}
+          {#if laterFor(p)}
+            {@const l = laterFor(p)!}
+            <div class="muted small">Version {l.version} needs CasaDash {l.needs} or newer: update CasaDash to get it.</div>
+          {/if}
+        </div>
       </div>
-      {#if r.error}<p class="muted small">Could not load this list ({r.error}). Built-in plugins still install. <button class="link" onclick={loadCatalog}>Try again</button></p>{/if}
-      {#if ri === 0}
+      {#if p.missing}<p class="err-text small">This plugin's files are missing. Remove it, then install it again.</p>{/if}
+      <div class="row">
+        {#if !p.missing}<button class="btn small primary" onclick={() => newWidget(m)}><Icon name="plus" /> Add widget</button>{/if}
+        {#if widgetsOf(m.id).length}<button class="btn small" onclick={() => goto('widgets')}>Its widgets</button>{/if}
+        <button class="btn small" onclick={() => (readme = readme === m.id ? null : m.id)}>{readme === m.id ? 'Hide' : 'Read'} README</button>
+        <span class="spacer"></span>
+        <button class="btn small danger" onclick={() => uninstall(p)}><Icon name="trash" /> Remove</button>
+      </div>
+      {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
+    </div>
+  {/each}
+{:else if view === 'connections'}
+  {#if conns}<ConnectionsPanel {conns} widgets={data.widgets} runs={data.runs ?? {}} reload={load} />{/if}
+{:else if view === 'catalog'}
+  <ul class="kinds small">
+    {#each Object.entries(kinds) as [id, k] (id)}
+      <li>
+        <button class="badge {id}" class:off={kindFilter && kindFilter !== id} aria-pressed={kindFilter === id} onclick={() => (kindFilter = kindFilter === id ? '' : (id as PluginKind))}>{k.name}</button>
+        {k.hint}
+      </li>
+    {/each}
+  </ul>
+  {#if kindFilter}<p class="muted small">Showing {kinds[kindFilter].name} plugins only. <button class="link" onclick={() => (kindFilter = '')}>Show all</button></p>{/if}
+  {#if catalogErr}
+    <p class="muted small">Could not load the plugin lists ({catalogErr}). <button class="link" onclick={loadCatalog}>Try again</button></p>
+  {/if}
+  {#each repos ?? [{ url: '', name: 'casadash-plugins', verified: true, plugins: [] }] as r, ri (r.url || ri)}
+    <div class="repo">
+      <strong>{r.name}</strong>
+      {#if r.verified}<span class="badge ok" title="Plugins here are checked by the CasaDash project">Verified</span>{:else}<span class="badge warn" title="Nobody from CasaDash has checked these plugins">Not verified</span>{/if}
+    </div>
+    {#if r.error}<p class="muted small">Could not load this list ({r.error}). Built-in plugins still install. <button class="link" onclick={loadCatalog}>Try again</button></p>{/if}
+    <div class="cards">
+      {#if ri === 0 && (!kindFilter || kindFilter === 'native')}
         {#each data.available as p (p.manifest.id)}
           {@const m = p.manifest}
           <div class="card">
@@ -567,7 +681,7 @@
           </div>
         {/each}
       {/if}
-      {#each repoAvailable(r) as c (c.id)}
+      {#each repoAvailable(r).filter((c) => !kindFilter || c.kind === kindFilter) as c (c.id)}
         <div class="card">
           <div class="ph">
             <span class="pi"><AppIcon icon={c.icon ?? ''} name={c.name} size={28} /></span>
@@ -585,36 +699,118 @@
           </div>
         </div>
       {/each}
-      {#if repos && !r.error && !repoAvailable(r).length && !(ri === 0 && data.available.length)}
-        <p class="muted small">Everything from {r.name} is installed.</p>
-      {/if}
-    {/each}
-
-    <h4>Plugin repositories</h4>
-    <p class="muted small">
-      Plugins from other repositories are <strong>not verified</strong>: <a href={REVIEW} target="_blank" rel="noreferrer">how to check a plugin</a>.
-    </p>
-    {#each data.repos as u (u)}
-      <div class="wrow">
-        <span class="wt" title={u}>{u}</span>
-        <button class="icon-btn" title="Remove this repository" disabled={busy} onclick={() => removeRepo(u)}><Icon name="trash" /></button>
-      </div>
-    {/each}
-    <div class="row nowrap">
-      <input type="url" bind:value={newRepo} placeholder="https://…/catalog.json" />
-      <button class="btn" disabled={!newRepo.trim() || busy} onclick={addRepo}>Add</button>
     </div>
-
-    <h4>Install from a link</h4>
-    <div class="row nowrap">
-      <input type="url" bind:value={installUrl} placeholder="https://…/manifest.json" />
-      <button class="btn" disabled={!installUrl.trim() || busy} onclick={installFromUrl}>Install</button>
+    {#if repos && !r.error && !repoAvailable(r).length && !(ri === 0 && data.available.length)}
+      <p class="muted small">Everything from {r.name} is installed.</p>
+    {/if}
+  {/each}
+{:else if view === 'repos'}
+  <p class="muted small">
+    Plugins from other repositories are <strong>not verified</strong>: <a href={REVIEW} target="_blank" rel="noreferrer">how to check a plugin</a>.
+    The official casadash-plugins repository is always listed.
+  </p>
+  {#each data.repos as u (u)}
+    <div class="wrow">
+      <span class="wt" title={u}>{u}</span>
+      <button class="icon-btn" title="Remove this repository" aria-label="Remove this repository" disabled={busy} onclick={() => removeRepo(u)}><Icon name="trash" /></button>
     </div>
-    <small class="muted">Plugins can only contact the hosts they declare and the addresses you type into their settings.</small>
-  {/if}
+  {/each}
+  <div class="row nowrap">
+    <input type="url" bind:value={newRepo} placeholder="https://…/catalog.json" aria-label="Repository address" />
+    <button class="btn" disabled={!newRepo.trim() || busy} onclick={addRepo}>Add</button>
+  </div>
+
+  <h4>Install from a link</h4>
+  <div class="row nowrap">
+    <input type="url" bind:value={installUrl} placeholder="https://…/manifest.json" aria-label="Plugin manifest address" />
+    <button class="btn" disabled={!installUrl.trim() || busy} onclick={installFromUrl}>Install</button>
+  </div>
+  <small class="muted">Plugins can only contact the hosts they declare and the addresses you type into their settings.</small>
 {/if}
 
 <style>
+  .card .row {
+    flex-wrap: wrap;
+  }
+  .btn :global(svg) {
+    width: 15px;
+    height: 15px;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .picker,
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+  }
+  .cards .card {
+    margin: 0;
+  }
+  .pcard {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    text-align: left;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border);
+    background: var(--input);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+  }
+  .pcard:hover,
+  .pcard:focus-visible {
+    border-color: var(--accent);
+  }
+  .hint {
+    color: var(--accent);
+  }
+  .editor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+    gap: 24px;
+    align-items: start;
+  }
+  .live {
+    position: sticky;
+    top: 12px;
+  }
+  .live :global(.widget) {
+    margin-bottom: 8px;
+  }
+  @media (max-width: 1100px) {
+    .editor {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .live {
+      position: static;
+    }
+  }
+  .sub {
+    margin-left: 26px;
+  }
+  .badge.bad {
+    color: #e5484d;
+    border-color: currentColor;
+  }
+  button.badge {
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    color: inherit;
+  }
+  button.badge.native {
+    color: #fff;
+  }
+  button.badge.off {
+    opacity: 0.45;
+  }
   .merge {
     display: flex;
     flex-direction: column;
@@ -674,16 +870,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .bi.col {
-    flex-direction: column;
-    align-items: stretch;
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--glass-border);
-  }
-  .bi.col > .btn {
-    align-self: flex-start;
   }
   .bi .check {
     flex: 1;
@@ -758,16 +944,6 @@
   }
   .found code {
     user-select: all;
-  }
-  .preview {
-    margin-top: 10px;
-    padding: 10px;
-    border-radius: 10px;
-    background: var(--input);
-  }
-  .preview ul {
-    margin: 4px 0 0;
-    padding-left: 18px;
   }
   .readme {
     font-size: 13px;

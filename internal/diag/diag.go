@@ -155,6 +155,17 @@ var (
 	reHome  = regexp.MustCompile(`(/home/|/Users/|\\Users\\)[^/\\\s"']+`)
 )
 
+// Hide returns s with only the secrets (and API tokens) replaced: for the
+// admin's own log view, where addresses are useful and theirs to see.
+func (r *Redactor) Hide(s string) string {
+	secrets := append([]string(nil), r.secrets...)
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	for _, v := range secrets {
+		s = strings.ReplaceAll(s, v, "••••")
+	}
+	return reToken.ReplaceAllString(s, "cdt_••••")
+}
+
 // Clean returns s with secrets, configured hosts, URLs, IPs and emails replaced.
 func (r *Redactor) Clean(s string) string {
 	if s == "" {

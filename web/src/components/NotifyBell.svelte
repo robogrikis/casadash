@@ -49,10 +49,7 @@
     await load()
   }
 
-  function settings(tab: string) {
-    store.settingsTab = tab
-    store.settingsOpen = true
-  }
+  const settings = (section: string) => store.openSettings(section)
   /** follow a notification's link */
   function follow(n: Notification) {
     if (!n.read) read([n.id])

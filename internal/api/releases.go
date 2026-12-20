@@ -514,7 +514,7 @@ func (s *Server) mcpReleases(ctx context.Context, args map[string]any) (map[stri
 	}
 	res := map[string]any{"projects": out, "new": newCount, "tracked": len(seen)}
 	if widgets == 0 {
-		res["note"] = "There is no Releases widget yet: add one in CasaDash (Settings → Plugins → Releases) to track projects."
+		res["note"] = "There is no Releases widget yet: add one in CasaDash (Settings → Widgets → Add a widget → Releases) to track projects."
 	} else {
 		res["note"] = "\"new\" means newer than what the token's user marked as viewed in the widget, or than the installed version when one is set."
 	}

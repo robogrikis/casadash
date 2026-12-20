@@ -15,9 +15,9 @@ Status: **phases 1 to 7 done.** The plugin format will change while CasaDash is 
 | **Plugin** | A package: `manifest.json`, `README.md`, optional icon, optional code. Describes *what* it can show and *what settings* it needs. |
 | **Widget** | One configured use of a plugin, with its own settings and title. A plugin can have many widgets, e.g. three RSS feeds. |
 | **Built-in widget** | Part of CasaDash itself (host stats, Docker). Can be switched off, not removed. |
-| **Repository** | A place that publishes plugins with a `catalog.json`. The official one is [casadash-plugins](https://github.com/robogrikis/casadash-plugins); you can add others in Settings → Plugins. |
+| **Repository** | A place that publishes plugins with a `catalog.json`. The official one is [casadash-plugins](https://github.com/robogrikis/casadash-plugins); you can add others in Settings → Plugins and connections → Repositories. |
 | **Verified** | The plugin was checked by the CasaDash project: Native plugins and everything from casadash-plugins. Plugins from other repositories or links are *not verified*. |
-| **Catalog** | The list of plugins a repository offers, shown in Settings → Plugins. |
+| **Catalog** | The list of plugins a repository offers, shown in Settings → Plugins and connections → Get plugins. |
 
 The ids `links`, `notes` and `embed`, and the setting types `links` and `note`, belong to CasaDash's own widgets (stored like plugin widgets, with what they show typed by the admin); plugins can't use them.
 
@@ -88,7 +88,7 @@ Before you install a plugin from someone else, read [Checking a plugin before yo
 
 ### Connections
 
-A connection keeps a service's address and secrets once (Settings → Plugins → Connections): two Pi-hole widgets, one password. It has a name, a kind, an internal address (what CasaDash calls), an external address (what browsers open), write-only secrets, other options of the service, a *Test* button and optionally a linked app tile.
+A connection keeps a service's address and secrets once (Settings → Plugins and connections → Connections): two Pi-hole widgets, one password. It has a name, a kind, an internal address (what CasaDash calls), an external address (what browsers open), write-only secrets, other options of the service, a *Test* button and optionally a linked app tile.
 
 - Every plugin with a `secret` setting uses connections, with no manifest change: kind = the plugin's id (the *GitHub releases* plugin and CasaDash's own *Releases* widget share kind `github`), settings as for `connection` without `keys`. Plugins without a secret (a news feed) keep their address in each widget, unless they declare `connection`.
 - A widget either uses a connection or keeps its own settings. With a connection it stores only the other settings; when it runs, CasaDash puts the connection's settings back under the plugin's own keys, so templates, code and native plugins see exactly the same settings as before. A connection's address counts as typed by the user (the plugin may contact it).
@@ -355,7 +355,7 @@ Keep the version older CasaDash installs at the same `manifest` path it always h
 3. **Code plugins** (done): wazero runtime with the sandbox above, install from a URL with checksum, stats + meters + list output, Go SDK and template in `casadash-plugins`. **Pulse** is available there as a code plugin with its own README, plus **Pi-hole v6** (login, read, logout).
 4. **Custom UI and actions** (done): `ui.html` in a sandboxed iframe, declared actions that the admin confirms, and the casadash-plugins catalog inside Settings → Plugins. Pulse 1.1 has its own UI with tabs (VMs & LXC, Docker, Storage) like the built-in widget; Pi-hole 1.1 can pause and resume blocking.
 5. **Native plugins** (done): trusted plugins compiled into CasaDash from the same source as their WebAssembly build. Pulse is the first; it replaces the old built-in Pulse widget, whose settings move over automatically. A guide for checking a plugin before you trust it: [plugin-review.md](plugin-review.md).
-6. **Diagnostics** (done): *Settings → Import / Backup → Download diagnostics* shows each widget's runs, average and longest run time, output size, errors and next retry, with addresses and secrets replaced by placeholders. **Later:** hooks for the AI/MCP ideas in the roadmap.
+6. **Diagnostics** (done): *Settings → Import and backup → Download diagnostics* shows each widget's runs, average and longest run time, output size, errors and next retry, with addresses and secrets replaced by placeholders. **Later:** hooks for the AI/MCP ideas in the roadmap.
 7. **Repositories and three kinds** (done, 0.8): every plugin lives in casadash-plugins and CasaDash ships with none installed; Light, Sandboxed and Native kinds shown in the plugin list; Pi-hole becomes Native; your own plugin repositories, marked *not verified*; Light plugins get their own layout and action buttons; actions are limited to 10 a minute per widget; a fresh install starts with CasaDash's release notes.
 8. **Suggested apps, plugin state and LAN access** (v0.9): plugins can suggest links as app tiles (shown with Docker's in the *Detected apps* panel, which replaces the Docker panel; Docker now suggests every published port) and keep a little state per widget; native plugins can search the LAN with the admin's permission. First user: the **PS5** plugin (finds a jailbroken PS5, shows whether it is on or in rest mode, suggests its homebrew web pages).
 

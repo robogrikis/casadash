@@ -278,8 +278,18 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []string{}
 	}
+	// how each widget last ran, for the status badges in Settings → Plugins and connections
+	type runView struct {
+		LastRun    *time.Time `json:"lastRun,omitempty"`
+		LastError  string     `json:"lastError,omitempty"`
+		FailsInRow int        `json:"failsInRow,omitempty"`
+	}
+	runs := map[string]runView{}
+	for id, rs := range s.plugEng.Stats() {
+		runs[id] = runView{LastRun: timePtr(rs.LastRun), LastError: rs.LastError, FailsInRow: rs.FailsInRow}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"installed": installed, "available": available, "widgets": widgets, "repos": repos,
-		"builtin": builtinManifests})
+		"builtin": builtinManifests, "runs": runs})
 }
 
 func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {

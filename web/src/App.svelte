@@ -15,6 +15,7 @@
   import LoginModal from './components/LoginModal.svelte'
   import PluginWidget from './components/PluginWidget.svelte'
   import SettingsDrawer from './components/SettingsDrawer.svelte'
+  import SettingsPage from './components/SettingsPage.svelte'
   import NotifyBell from './components/NotifyBell.svelte'
   import TileCard from './components/TileCard.svelte'
   import TileEditor from './components/TileEditor.svelte'
@@ -47,6 +48,11 @@
   let pages = $derived(allPages.filter((p) => !p.phoneOf))
   let phoneFor = $derived(new Map(allPages.filter((p) => p.phoneOf).map((p) => [p.phoneOf!, p])))
   let hash = $state(decodeURIComponent(location.hash.slice(1)))
+  // #settings/<section> is the Settings page; the dashboard page behind it
+  // stays the one that was open (its look, and "the page you have open")
+  const isSettings = (h: string) => h === 'settings' || h.startsWith('settings/')
+  let settingsRoute = $derived(isSettings(hash))
+  let pageHash = $state(isSettings(decodeURIComponent(location.hash.slice(1))) ? '' : decodeURIComponent(location.hash.slice(1)))
   function slugOf(p: Page): string {
     const base = p.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
     const clash = pages.some((o) => o.id !== p.id && o.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') === base)
@@ -55,10 +61,10 @@
   // "#media/phone" is Media's phone version; narrow screens open it by
   // themselves unless this device chose full pages
   let narrow = $derived(innerW <= PHONE_WIDTH)
-  let hashBase = $derived(hash.replace(/\/phone$/, ''))
+  let hashBase = $derived(pageHash.replace(/\/phone$/, ''))
   let fullPage = $derived(pages.find((p) => slugOf(p) === hashBase) ?? pages[0])
   let phonePage = $derived(fullPage ? phoneFor.get(fullPage.id) : undefined)
-  let page = $derived((hash.endsWith('/phone') || (narrow && !phoneChoice.full)) && phonePage ? phonePage : fullPage)
+  let page = $derived((pageHash.endsWith('/phone') || (narrow && !phoneChoice.full)) && phonePage ? phonePage : fullPage)
   let onPhonePage = $derived(!!page?.phoneOf)
   // this page's look: its own settings on top of Settings → Appearance (a
   // phone version has its full page's look)
@@ -122,7 +128,7 @@
     const h = p.phoneOf && !narrow ? slugOf(full) + '/phone' : full.id === pages[0]?.id ? '' : slugOf(full)
     location.hash = h
     if (!h) history.replaceState(null, '', location.pathname + location.search)
-    hash = h
+    hash = pageHash = h
   }
   // switch between a page and its phone version (on narrow screens this
   // device remembers the choice)
@@ -363,7 +369,10 @@
   })
 
   onMount(() => {
-    const onHash = () => (hash = decodeURIComponent(location.hash.slice(1)))
+    const onHash = () => {
+      hash = decodeURIComponent(location.hash.slice(1))
+      if (!isSettings(hash)) pageHash = hash
+    }
     window.addEventListener('hashchange', onHash)
     store.load().then(() => {
       // first run, or back from a single sign-on that failed
@@ -604,6 +613,8 @@
     <p class="muted">{store.error}</p>
     <button class="btn" onclick={() => store.load()}>Retry</button>
   </div>
+{:else if st && settingsRoute && st.authed}
+  <SettingsPage route={hash} />
 {:else if st}
   <div class="page" class:phone class:phonepreview={onPhonePage && !narrow} style="--row: {rowH}px; --gap: {GAP}px; --cols: {cols}" class:tile-s={ap?.tileSize === 's'} class:tile-l={ap?.tileSize === 'l'}>
     <header class="top">
@@ -630,8 +641,11 @@
       {/if}
       {#if st.authed}
         {@const who = st.user ? st.user.displayName || st.user.name : ''}
-        <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => (store.settingsOpen = true)}><Icon name="gear" /></button>
-        <button class="icon-btn" title={who ? `Your account (${who})` : 'Your account'} aria-label={who ? `Account (${who})` : 'Account'} onclick={() => ((store.settingsTab = 'account'), (store.settingsOpen = true))}>
+        {#if store.can('edit') || store.isAdmin || store.can('own_pages')}
+          <button class="icon-btn wideonly" title="Appearance" aria-label="Appearance" onclick={() => store.openSettings('look')}><Icon name="brush" /></button>
+        {/if}
+        <button class="icon-btn" title="Settings" aria-label="Settings" onclick={() => store.openSettings()}><Icon name="gear" /></button>
+        <button class="icon-btn" title={who ? `Your account (${who})` : 'Your account'} aria-label={who ? `Account (${who})` : 'Account'} onclick={() => store.openSettings('account')}>
           {#if st.user?.avatar}<img class="me" src={st.user.avatar} alt="" />{:else}<Icon name="user" />{/if}
         </button>
       {:else}
@@ -811,7 +825,7 @@
                 <button class="btn primary" onclick={() => store.requireAuth(() => (store.tileEditor = { tile: {} }))}><Icon name="plus" /> Add app</button>
                 <button class="btn" onclick={addGroup}><Icon name="plus" /> Add group</button>
                 {#if store.isAdmin}
-                  <button class="btn" onclick={() => store.requireAuth(() => (store.settingsOpen = true))}><Icon name="upload" /> Import from homepage</button>
+                  <button class="btn" onclick={() => store.requireAuth(() => store.openSettings('backup'))}><Icon name="upload" /> Import from homepage</button>
                 {/if}
               </div>
             {/if}
@@ -990,6 +1004,12 @@
     inset: 0;
     z-index: -1;
     transition: background 0.45s;
+  }
+  /* phones: Appearance is reached through Settings, the title keeps its room */
+  @media (max-width: 600px) {
+    .wideonly {
+      display: none;
+    }
   }
   .page {
     max-width: 1500px;

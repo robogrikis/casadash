@@ -14,7 +14,7 @@ Nothing you download ever runs outside the sandbox. Native plugins only arrive w
 
 ## Verified and not verified
 
-Plugins from [casadash-plugins](https://github.com/robogrikis/casadash-plugins), the official repository, are **verified**: the CasaDash project checked them before publishing. You can add other people's repositories in **Settings → Plugins → Plugin repositories**, or install from a link. Those plugins are **not verified**: nobody from CasaDash has looked at them. They may break when CasaDash changes, stop working, or misbehave within the limits below. CasaDash asks before installing one. Use the checklist on this page first.
+Plugins from [casadash-plugins](https://github.com/robogrikis/casadash-plugins), the official repository, are **verified**: the CasaDash project checked them before publishing. You can add other people's repositories in **Settings → Plugins and connections → Repositories**, or install from a link. Those plugins are **not verified**: nobody from CasaDash has looked at them. They may break when CasaDash changes, stop working, or misbehave within the limits below. CasaDash asks before installing one. Use the checklist on this page first.
 
 ## What CasaDash already prevents
 
@@ -98,7 +98,7 @@ Files:
 
 3. Read the answer critically. An AI can miss things too; it is a second pair of eyes, not a guarantee.
 
-**To be sure the `.wasm` matches the source you reviewed,** build it yourself (`./build.sh` in casadash-plugins builds everything into `dist/`), serve that folder on your LAN, and install your own build from **Settings → Plugins → Install from a URL**.
+**To be sure the `.wasm` matches the source you reviewed,** build it yourself (`./build.sh` in casadash-plugins builds everything into `dist/`), serve that folder on your LAN, and install your own build from **Settings → Plugins and connections → Repositories → Install from a link**.
 
 ## Reporting a bad plugin
 

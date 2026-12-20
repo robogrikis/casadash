@@ -926,7 +926,7 @@ func (s *Server) mcpListConnections(ctx context.Context, _ map[string]any) (map[
 	}
 	res := map[string]any{"connections": out}
 	if len(out) == 0 {
-		res["note"] = "No connections yet. The user adds them in CasaDash (Settings → Plugins → Connections), or by adding a widget of a plugin that needs an address or API key."
+		res["note"] = "No connections yet. The user adds them in CasaDash (Settings → Plugins and connections → Connections), or by adding a widget of a plugin that needs an address or API key."
 	}
 	return res, nil
 }

@@ -20,10 +20,17 @@
   import { markdown } from '../lib/markdown'
   import ReleasesView from './ReleasesView.svelte'
 
-  let { w }: { w: WidgetSummary } = $props()
+  // preview: draw this result (the widget editor's live preview) instead of
+  // asking the server; no polling, and a plugin's own UI isn't drawn
+  let { w, preview }: { w: WidgetSummary; preview?: WidgetResult | null } = $props()
+  // svelte-ignore state_referenced_locally
+  const previewing = preview !== undefined // fixed for the component's life
   // keyed by who is signed in too, so nothing carries over to another login
   const cacheKey = () => `${store.state?.user?.id ?? 0}:${w.id}`
-  let res = $state<WidgetResult | null>(last.get(cacheKey()) ?? null)
+  let res = $state<WidgetResult | null>(previewing ? null : (last.get(cacheKey()) ?? null))
+  $effect(() => {
+    if (previewing) res = preview ?? null
+  })
   let err = $state('')
   let frame = $state<HTMLIFrameElement>()
   let frameH = $state(120)
@@ -118,12 +125,13 @@
   // a widget was saved: reload (skips the first run; onMount loads)
   let seenRev = store.widgetRev
   $effect(() => {
-    if (store.widgetRev !== seenRev) {
+    if (!previewing && store.widgetRev !== seenRev) {
       seenRev = store.widgetRev
       tick()
     }
   })
   onMount(() => {
+    if (previewing) return
     tick()
     const stop = every(tick, 30_000)
     window.addEventListener('message', onMessage)
@@ -144,6 +152,7 @@
     return (res?.suggestions ?? []).filter((s) => !urls.has(s.url.toLowerCase().replace(/\/+$/, ''))).length
   })
   $effect(() => {
+    if (previewing) return
     const has = found > 0
     if (!!store.suggesting[w.id] !== has) store.suggesting[w.id] = has
   })
@@ -198,7 +207,7 @@
   {#if res?.warning && !problem}
     <p class="muted small warning" title={res.warning}>⚠ {res.warning}</p>
   {/if}
-  {#if w.ui}
+  {#if w.ui && !previewing}
     <div class="frame">
       <iframe
         bind:this={frame}

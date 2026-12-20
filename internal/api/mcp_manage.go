@@ -1192,7 +1192,7 @@ func settingFields(m *plugins.Manifest) []map[string]any {
 			e["options"] = opts
 		}
 		if f.Type == "secret" {
-			e["note"] = "secret: only the user can set it, in CasaDash (Settings → Plugins)"
+			e["note"] = "secret: only the user can set it, in CasaDash (Settings → Widgets)"
 		}
 		out = append(out, e)
 	}
@@ -1448,7 +1448,7 @@ func (s *Server) findWidget(ps pluginState, want string) (pluginWidget, *plugins
 	return pluginWidget{}, nil, fmt.Errorf("several widgets match %q: give the id, one of %s", want, strings.Join(ids, ", "))
 }
 
-var errSecretSetting = errors.New("secret settings (API keys, passwords) can only be set by the user in CasaDash (Settings → Plugins)")
+var errSecretSetting = errors.New("secret settings (API keys, passwords) can only be set by the user in CasaDash (Settings → Widgets)")
 
 // holdsSecret: a widget with a stored secret is edited only in CasaDash, so
 // a changed address can't send the secret elsewhere.
@@ -1523,7 +1523,7 @@ func (s *Server) planAddWidget(ctx context.Context, args map[string]any) (*actio
 	} else {
 		for _, f := range m.Settings {
 			if f.Type == "secret" && f.Required {
-				return nil, fmt.Errorf("%s needs %s, a secret only the user can enter: ask them to add a %s connection in CasaDash (Settings → Plugins → Connections) and use it here", m.Name, f.Label, m.Name)
+				return nil, fmt.Errorf("%s needs %s, a secret only the user can enter: ask them to add a %s connection in CasaDash (Settings → Plugins and connections → Connections) and use it here", m.Name, f.Label, m.Name)
 			}
 		}
 	}
@@ -1623,13 +1623,13 @@ func (s *Server) planUpdateWidget(ctx context.Context, args map[string]any) (*ac
 				return nil, errSecretSetting
 			}
 			if (wd.Connection != "" || conn.ID != "") && m.ConnSpec().Has(k) {
-				return nil, fmt.Errorf("%q comes from the widget's connection: change it in CasaDash (Settings → Plugins → Connections)", k)
+				return nil, fmt.Errorf("%q comes from the widget's connection: change it in CasaDash (Settings → Plugins and connections → Connections)", k)
 			}
 		}
 		// the widget's own settings: a connection's address can't change
 		// here, so only a secret the widget holds itself stops this
 		if holdsSecret(m, wd.Settings) {
-			return nil, errors.New("this widget holds a secret (API key or password), so its settings can only be changed in CasaDash (Settings → Plugins)")
+			return nil, errors.New("this widget holds a secret (API key or password), so its settings can only be changed in CasaDash (Settings → Widgets)")
 		}
 		if _, err := mcpWidgetSettings(ps, m, wd, in, conn.ID); err != nil {
 			return nil, err

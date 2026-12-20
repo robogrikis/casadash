@@ -327,6 +327,8 @@ export interface PluginManifest {
   /** lan: may ask CasaDash to search the local network (native plugins only) */
   permissions?: { hosts?: string[]; lan?: boolean }
   widget?: { type: string }
+  /** an HTML file that draws the widget in a sandboxed frame */
+  ui?: string
   /** buttons the admin can press, e.g. Scan */
   actions?: PluginAction[]
   /** set for code (WebAssembly) plugins */
@@ -434,6 +436,28 @@ export interface PluginList {
   repos: string[]
   /** widgets that are part of CasaDash (Links) */
   builtin?: PluginManifest[]
+  /** how each widget last ran (by widget id), for the status badges */
+  runs?: Record<string, WidgetRun>
+}
+
+export interface WidgetRun {
+  lastRun?: string
+  lastError?: string
+  failsInRow?: number
+}
+
+/** Settings → Background tasks (GET /api/tasks) */
+export interface BgTask {
+  id: string
+  name: string
+  kind: 'system' | 'widget'
+  every: string
+  on: boolean
+  lastRun?: string
+  nextRun?: string
+  lastError?: string
+  detail?: string
+  canRun: boolean
 }
 
 export interface PluginAction {
