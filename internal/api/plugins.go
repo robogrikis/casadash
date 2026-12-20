@@ -308,7 +308,7 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 			ip.Grants = []string{"lan"}
 		}
 	case body.URL != "":
-		m, readme, ui, code, err := fetchPluginPackage(r.Context(), body.URL)
+		m, readme, ui, code, err := fetchPluginPackage(r.Context(), body.URL, s.version)
 		if err != nil {
 			httpErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -360,8 +360,9 @@ func (s *Server) addInstalled(ctx context.Context, ip installedPlugin) (replaced
 
 // fetchPluginPackage downloads manifest.json from a URL, README.md next to
 // it, and for code plugins the .wasm file named in the manifest, checked
-// against the manifest's SHA-256.
-func fetchPluginPackage(ctx context.Context, raw string) (m *plugins.Manifest, readme, ui string, code []byte, err error) {
+// against the manifest's SHA-256. A plugin that needs a newer CasaDash than
+// have (minCasaDash) is refused before anything else is downloaded.
+func fetchPluginPackage(ctx context.Context, raw, have string) (m *plugins.Manifest, readme, ui string, code []byte, err error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 		return nil, "", "", nil, errors.New("give the http(s) URL of a plugin's manifest.json")
@@ -390,7 +391,15 @@ func fetchPluginPackage(ctx context.Context, raw string) (m *plugins.Manifest, r
 		return nil, "", "", nil, err
 	}
 	if m, err = plugins.Parse(b); err != nil {
+		// a manifest for a newer CasaDash may hold fields this one doesn't
+		// know: say what it needs instead of naming the field
+		if min := plugins.MinCasaDash(b); !meetsVersion(have, min) {
+			return nil, "", "", nil, needsNewer(min, have)
+		}
 		return nil, "", "", nil, err
+	}
+	if !meetsVersion(have, m.MinCasaDash) {
+		return nil, "", "", nil, needsNewer(m.MinCasaDash, have)
 	}
 	sibling := func(name string) string {
 		su := *u
@@ -415,6 +424,10 @@ func fetchPluginPackage(ctx context.Context, raw string) (m *plugins.Manifest, r
 		}
 	}
 	return m, string(rb), ui, code, nil
+}
+
+func needsNewer(min, have string) error {
+	return fmt.Errorf("this version of the plugin needs CasaDash %s or newer (this is %s): update CasaDash first", min, have)
 }
 
 // Code plugins are stored as <data>/plugins/<sha256>.wasm. The name is the

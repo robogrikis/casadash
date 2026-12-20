@@ -20,10 +20,15 @@ import (
 const APIVersion = 1
 
 type Manifest struct {
-	API         int     `json:"api"`
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Version     string  `json:"version"`
+	API     int    `json:"api"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// MinCasaDash is the oldest CasaDash release that can run this version
+	// of the plugin, e.g. "0.20.0" (see docs/plugins.md, "Minimum CasaDash
+	// version"). CasaDash 0.19 and older don't know the field and refuse the
+	// manifest, so catalogs list such versions only under "releases".
+	MinCasaDash string  `json:"minCasaDash,omitempty"`
 	Description string  `json:"description,omitempty"`
 	Author      string  `json:"author,omitempty"`
 	License     string  `json:"license,omitempty"`
@@ -150,7 +155,9 @@ var (
 	uiRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.html$`)
 	wasmRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.wasm$`)
 	versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$`)
-	hostRe    = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:\d+)?$`)
+	// minVersionRe: a CasaDash release, without the leading v
+	minVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	hostRe       = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:\d+)?$`)
 )
 
 // Parse decodes and validates a manifest.
@@ -162,6 +169,21 @@ func Parse(b []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
 	return &m, m.Validate()
+}
+
+// MinCasaDash reads only the minCasaDash field of a manifest, without
+// checking the rest. CasaDash uses it when Parse fails, so a plugin made for
+// a newer CasaDash (with fields this one doesn't know) is refused with
+// "needs CasaDash X" instead of an unknown-field error. "" if there is none
+// or it isn't a version.
+func MinCasaDash(b []byte) string {
+	var m struct {
+		MinCasaDash string `json:"minCasaDash"`
+	}
+	if json.Unmarshal(b, &m) != nil || !minVersionRe.MatchString(m.MinCasaDash) {
+		return ""
+	}
+	return m.MinCasaDash
 }
 
 func (m *Manifest) Validate() error {
@@ -178,6 +200,9 @@ func (m *Manifest) Validate() error {
 	}
 	if !versionRe.MatchString(m.Version) {
 		bad("version must look like 1.2.3")
+	}
+	if m.MinCasaDash != "" && !minVersionRe.MatchString(m.MinCasaDash) {
+		bad("minCasaDash must look like 0.20.0")
 	}
 	if m.ID == "links" || m.ID == "notes" || m.ID == "embed" || m.ID == "releases" {
 		bad("id %s is taken by one of CasaDash's own widgets", m.ID)

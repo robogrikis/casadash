@@ -195,6 +195,26 @@ func (s *Server) mcpFindIcon(ctx context.Context, args map[string]any) (map[stri
 
 // page finds a page by name or id; "" is the first page.
 func (w where) page(name string, pages []store.Page) (store.Page, error) {
+	p, err := anyPage(name, pages)
+	if err == nil && p.PhoneOf != 0 {
+		return p, phoneErr(p, pages)
+	}
+	return p, err
+}
+
+// phoneErr: groups and apps of a phone version are its full page's.
+func phoneErr(p store.Page, pages []store.Page) error {
+	full := "its full page"
+	for _, o := range pages {
+		if o.ID == p.PhoneOf {
+			full = fmt.Sprintf("%q", o.Name)
+		}
+	}
+	return fmt.Errorf("%q is the phone version of %s: it shows that page's groups and apps (the same ones), so name %s to change them. The phone's own order and hidden apps are changed in the dashboard's edit mode", p.Name, full, full)
+}
+
+// anyPage finds a page by name or id, phone versions included.
+func anyPage(name string, pages []store.Page) (store.Page, error) {
 	if len(pages) == 0 {
 		return store.Page{}, errors.New("the dashboard has no pages")
 	}

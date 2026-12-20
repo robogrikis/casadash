@@ -89,7 +89,7 @@ func init() {
 			plan:     (*Server).planUpdatePage,
 		}, mcpTool{
 			Name: "delete_page", Title: "Delete page", Scope: store.ScopeActions, Destructive: true,
-			Description: "Deletes a page with all its groups and apps. The last page can't be deleted." + approval,
+			Description: "Deletes a page with all its groups and apps, and its phone version if it has one. Deleting a phone version itself only removes that arrangement: its apps stay on the full page. The last page can't be deleted." + approval,
 			Props:       map[string]any{"page": strProp("The page (name or id).")},
 			Required:    []string{"page"},
 			plan:        (*Server).planDeletePage,
@@ -371,7 +371,7 @@ func (s *Server) namePage(ctx context.Context, name string) (store.Page, []store
 	if name == "" {
 		return store.Page{}, nil, errors.New("say which page (its name or id; see list_apps)")
 	}
-	p, err := where{}.page(name, pages)
+	p, err := anyPage(name, pages)
 	return p, pages, err
 }
 
@@ -479,6 +479,9 @@ func (s *Server) planUpdatePage(ctx context.Context, args map[string]any) (*acti
 	}
 	public, setPublic := argBool(args, "public")
 	if setPublic && public != p.Public {
+		if p.PhoneOf != 0 {
+			return nil, errors.New("a phone version is visible to whoever sees its full page: change that page instead")
+		}
 		changes = append(changes, "make it "+visibility(public))
 	}
 	sidebar, setSidebar := argBool(args, "sidebar")
@@ -519,7 +522,30 @@ func (s *Server) planDeletePage(ctx context.Context, args map[string]any) (*acti
 	if err != nil {
 		return nil, err
 	}
-	if len(pages) <= 1 {
+	full := 0
+	var phone string
+	for _, o := range pages {
+		if o.PhoneOf == 0 && o.Owner == 0 {
+			full++
+		}
+		if o.PhoneOf == p.ID {
+			phone = o.Name
+		}
+	}
+	if p.PhoneOf != 0 {
+		id := p.ID
+		return &actionPlan{
+			Summary: fmt.Sprintf("Remove %q, the phone version of a page (its apps stay on the full page; phones show the full page again)", p.Name),
+			Details: map[string]any{"page": p.Name},
+			run: func(ctx context.Context) (map[string]any, error) {
+				if err := s.store.DeletePage(ctx, id); err != nil {
+					return nil, fmt.Errorf("deleting the phone version: %w", err)
+				}
+				return map[string]any{"deleted": p.Name}, nil
+			},
+		}, nil
+	}
+	if full <= 1 && p.Owner == 0 {
 		return nil, errors.New("the last page can't be deleted")
 	}
 	_, groups, err := s.layout(ctx)
@@ -542,6 +568,9 @@ func (s *Server) planDeletePage(ctx context.Context, args map[string]any) (*acti
 	if len(gs) > 0 {
 		what = fmt.Sprintf("with its %d groups (%s) and %d apps", len(gs), strings.Join(gs, ", "), apps)
 	}
+	if phone != "" {
+		what += fmt.Sprintf(", and its phone version %q", phone)
+	}
 	id := p.ID
 	return &actionPlan{
 		Summary: fmt.Sprintf("Delete page %q, %s", p.Name, what),
@@ -561,6 +590,8 @@ func (s *Server) planReorderPages(ctx context.Context, args map[string]any) (*ac
 	if err != nil {
 		return nil, fmt.Errorf("reading pages: %w", err)
 	}
+	// phone versions aren't in the page tabs: they keep their places
+	pages = slices.DeleteFunc(pages, func(p store.Page) bool { return p.PhoneOf != 0 })
 	order, err := ordered(pages, argStrings(args, "pages"), func(p store.Page, n string) bool { return idOrName(p.ID, p.Name, n) }, "page")
 	if err != nil {
 		return nil, err
@@ -579,9 +610,16 @@ func (s *Server) planReorderPages(ctx context.Context, args map[string]any) (*ac
 			}
 			cur = byIDs(cur, ids, func(p store.Page) int64 { return p.ID })
 			var all []int64
+			var phones []int64
 			for _, p := range cur {
-				all = append(all, p.ID)
+				if p.PhoneOf != 0 {
+					phones = append(phones, p.ID)
+				} else {
+					all = append(all, p.ID)
+				}
 			}
+			all = append(all, phones...)
+			cur = slices.DeleteFunc(cur, func(p store.Page) bool { return p.PhoneOf != 0 })
 			if err := s.store.SetPageOrder(ctx, all); err != nil {
 				return nil, fmt.Errorf("saving the order: %w", err)
 			}
@@ -1218,8 +1256,12 @@ func (s *Server) mcpPluginCatalog(ctx context.Context, _ map[string]any) (map[st
 		if s.native(e.ID) != nil || e.Kind == "native" {
 			continue
 		}
-		list = append(list, map[string]any{"id": e.ID, "name": e.Name, "version": e.Version, "description": e.Description,
-			"kind": e.Kind, "installed": have[e.ID]})
+		item := map[string]any{"id": e.ID, "name": e.Name, "version": e.Version, "description": e.Description,
+			"kind": e.Kind, "installed": have[e.ID]}
+		if e.Needs != "" {
+			item["needsCasaDash"] = e.Needs
+		}
+		list = append(list, item)
 	}
 	out["plugins"] = list
 	return out, nil
@@ -1291,11 +1333,14 @@ func (s *Server) planInstallPlugin(ctx context.Context, args map[string]any) (*a
 		return nil, fmt.Errorf("%q is not in the official casadash-plugins catalog (see plugin_catalog). Plugins from other "+
 			"repositories or links can only be installed in CasaDash itself (Settings → Plugins)", want)
 	}
+	if entry.Needs != "" {
+		return nil, fmt.Errorf("%s %s needs CasaDash %s or newer (this is %s): update CasaDash first", entry.Name, entry.Version, entry.Needs, s.version)
+	}
 	if !s.verified(entry.Manifest) {
 		return nil, errors.New("this catalog entry points outside the official repository; install it in CasaDash if you trust it")
 	}
 	// download now, so the approval card can show what the plugin may contact
-	m, readme, ui, code, err := fetchPluginPackage(ctx, entry.Manifest)
+	m, readme, ui, code, err := fetchPluginPackage(ctx, entry.Manifest, s.version)
 	if err != nil {
 		return nil, err
 	}

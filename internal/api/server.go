@@ -217,6 +217,8 @@ func (s *Server) Handler() http.Handler {
 	rec(dash, "PUT /api/pages/{id}", s.pageGate("page", s.handleUpdatePage))
 	risky(anyOf(PermEdit, PermOwnPages, PermSystem), "DELETE /api/pages/{id}", "Before deleting a page", s.handleDeletePage)
 	rec(dash, "POST /api/pages/{id}/duplicate", s.handleDuplicatePage)
+	rec(dash, "POST /api/pages/{id}/phone", s.pageGate("page", s.handleCreatePhone))
+	rec(dash, "PUT /api/pages/{id}/arrange", s.pageGate("page", s.handleArrange))
 	rec(dash, "POST /api/groups", s.handleCreateGroup)
 	rec(dash, "PUT /api/groups/{id}", s.pageGate("group", s.handleRenameGroup))
 	rec(dash, "DELETE /api/groups/{id}", s.pageGate("group", s.handleDeleteGroup))
@@ -384,14 +386,29 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		if !v.page(g.PageID) {
 			continue
 		}
+		// the health check address often names a LAN host: only for those
+		// who may change the app
+		hideCheck := !s.editsPageOf(pages, who, g.PageID)
 		tiles := []store.Tile{}
 		for _, t := range g.Tiles {
 			if v.tile(t.ID) {
+				if hideCheck {
+					t.StatusURL = ""
+				}
 				tiles = append(tiles, t)
 			}
 		}
 		g.Tiles = tiles
 		visGroups = append(visGroups, g)
+	}
+	// phone versions name only the items the caller sees
+	if !v.all {
+		for i, p := range visPages {
+			if p.Arrange != nil {
+				a := store.CleanArrangement(visGroups, p.PhoneOf, *p.Arrange)
+				visPages[i].Arrange = &a
+			}
+		}
 	}
 	// names of the users whose own pages the caller sees (their display
 	// name if they set one), so the page bar can say whose page it is
@@ -440,13 +457,68 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	res := s.pinger.Results()
 	vis := s.visitorView(r)
+	// An error names the address that was checked ("dial tcp 192.168.1.x:
+	// 8080: ..."). For apps with their own health check address, only those
+	// who may change the app see it; the others get up/down without it.
+	hidden := s.hiddenCheckAddrs(r)
 	out := make(map[string]health.Result, len(res))
 	for id, v := range res {
 		if vis.tile(id) {
+			if hidden[id] && v.Error != "" {
+				v.Error = "no answer"
+			}
 			out[strconv.FormatInt(id, 10)] = v
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// editsPageOf: who (nil: a visitor) may change the apps on the page.
+func (s *Server) editsPageOf(pages []store.Page, who *identity, pageID int64) bool {
+	if who == nil {
+		return false
+	}
+	if who.seesAll() {
+		return true
+	}
+	for _, p := range pages {
+		if p.ID == pageID {
+			return who.editsPage(p)
+		}
+	}
+	return false
+}
+
+// hiddenCheckAddrs: apps whose health check address the caller may not see.
+func (s *Server) hiddenCheckAddrs(r *http.Request) map[int64]bool {
+	ctx := r.Context()
+	var who *identity
+	if id, ok := s.identify(r); ok {
+		if id.seesAll() {
+			return nil
+		}
+		who = &id
+	}
+	pages, err := s.store.Pages(ctx)
+	if err != nil {
+		return nil
+	}
+	groups, err := s.store.Layout(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[int64]bool{}
+	for _, g := range groups {
+		if s.editsPageOf(pages, who, g.PageID) {
+			continue
+		}
+		for _, t := range g.Tiles {
+			if t.StatusURL != "" {
+				out[t.ID] = true
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -961,6 +1033,16 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 		b.Pages[i].Look = cleanLook(b.Pages[i].Look)
 		if b.Pages[i].Name = clip(b.Pages[i].Name, 40); b.Pages[i].Name == "" {
 			b.Pages[i].Name = "Page"
+		}
+		// phone versions: only sizes a grid item can have
+		if a := b.Pages[i].Arrange; a != nil {
+			for k, v := range a.Sizes {
+				if size, err := validSize(v); err != nil {
+					delete(a.Sizes, k)
+				} else if size == "" {
+					a.Sizes[k] = "1x1"
+				}
+			}
 		}
 	}
 	// users first: pages and widgets refer to them

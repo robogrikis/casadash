@@ -119,6 +119,16 @@
     </label>
     <label class="check"><input type="checkbox" bind:checked={form.newTab} /> Open in new tab</label>
     <label class="check"><input type="checkbox" bind:checked={form.ping} /> Show online status</label>
+    {#if form.ping}
+      <label class="field">
+        <span>Health check address <span class="muted">(optional)</span></span>
+        <input type="url" bind:value={form.statusUrl} placeholder="Empty: check the link above" />
+      </label>
+      <p class="muted small hint">
+        Checked instead of the link, for example <code>http://192.168.1.x:8080/health</code> when the link is a public address behind a login. Only
+        people who can edit this app see it.
+      </p>
+    {/if}
     <label class="check" title="Off: private. Visitors and users who can’t edit the dashboard don’t see it; on your own page, only you do.">
       <input type="checkbox" bind:checked={form.visible} /> Visible to everyone who sees the page
     </label>
@@ -130,10 +140,6 @@
         Hidden from the dashboard after 2 failed checks, back on the first good one. Edit mode and search still show it. The check runs from the
         CasaDash server, so turn this on only if the server can reach the app.
       </p>
-      <label class="field">
-        <span>Status check URL</span>
-        <input type="url" bind:value={form.statusUrl} placeholder="Defaults to the app URL (use an internal address if the public one is behind auth)" />
-      </label>
     {/if}
     <details class="css" bind:open={cssOpen}>
       <summary>Custom CSS</summary>
