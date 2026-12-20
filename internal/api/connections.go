@@ -154,6 +154,12 @@ func without(settings map[string]any, spec *plugins.Conn) map[string]any {
 // sameService: the key migration and "new connection" merge on: kind,
 // address (without a trailing slash), secrets and options.
 func (c connection) sameService() string {
+	if len(c.Values) == 0 { // stored empty maps come back as nil
+		c.Values = nil
+	}
+	if len(c.Secrets) == 0 {
+		c.Secrets = nil
+	}
 	b, _ := json.Marshal(struct {
 		K, U string
 		V    map[string]any
@@ -812,7 +818,7 @@ func (s *Server) undoConnection(ps pluginState, m *plugins.Manifest, cur, wd plu
 	// connection; otherwise the widget gets its own settings back, with the
 	// secrets it uses now (as undo always keeps secrets as they are).
 	snap := connFrom(spec.Kind, spec, settings)
-	if strings.TrimRight(snap.URL, "/") == strings.TrimRight(c.URL, "/") && string(mustRaw(snap.Values)) == string(mustRaw(c.Values)) {
+	if strings.TrimRight(snap.URL, "/") == strings.TrimRight(c.URL, "/") && (len(snap.Values) == 0 && len(c.Values) == 0 || string(mustRaw(snap.Values)) == string(mustRaw(c.Values))) {
 		return without(settings, spec), c.ID
 	}
 	eff := s.effective(ps, cur)
@@ -859,4 +865,68 @@ func (s *Server) restoreConnections(b *pluginState, cur pluginState) {
 			b.Widgets[i].Connection = ""
 		}
 	}
+}
+
+// ---------- MCP ----------
+
+// mcpListConnections lists connections for an assistant: never secrets,
+// only which ones are set.
+func (s *Server) mcpListConnections(ctx context.Context, _ map[string]any) (map[string]any, error) {
+	ps := s.loadPlugins(ctx)
+	kinds := s.connKinds(ps)
+	tiles, _ := s.store.Tiles(ctx)
+	type conn struct {
+		ID          string   `json:"id"`
+		Name        string   `json:"name"`
+		Kind        string   `json:"kind"`
+		URL         string   `json:"url,omitempty"`
+		ExternalURL string   `json:"externalUrl,omitempty"`
+		App         string   `json:"app,omitempty"`
+		SecretsSet  []string `json:"secretsSet"`
+		Plugins     []string `json:"plugins"`
+		Widgets     []string `json:"widgets"`
+	}
+	out := []conn{}
+	for _, c := range ps.Connections {
+		e := conn{ID: c.ID, Name: c.Name, Kind: c.Kind, URL: c.URL, ExternalURL: c.ExternalURL, SecretsSet: []string{}, Plugins: []string{}, Widgets: []string{}}
+		for _, t := range tiles {
+			if t.ID == c.Tile && c.Tile != 0 {
+				e.App = t.Name
+			}
+		}
+		k, ok := findKind(kinds, c.Kind)
+		for key, v := range c.Secrets {
+			if v == "" {
+				continue
+			}
+			label := key
+			if ok {
+				for _, f := range k.Fields {
+					if f.Key == key {
+						label = f.Label
+					}
+				}
+			}
+			e.SecretsSet = append(e.SecretsSet, label)
+		}
+		slices.Sort(e.SecretsSet)
+		if ok {
+			for _, id := range k.Plugins {
+				if m := s.manifestFor(ps, id); m != nil {
+					e.Plugins = append(e.Plugins, m.Name)
+				}
+			}
+		}
+		for _, wd := range ps.Widgets {
+			if wd.Connection == c.ID {
+				e.Widgets = append(e.Widgets, widgetName(wd, s.manifestFor(ps, wd.Plugin)))
+			}
+		}
+		out = append(out, e)
+	}
+	res := map[string]any{"connections": out}
+	if len(out) == 0 {
+		res["note"] = "No connections yet. The user adds them in CasaDash (Settings → Plugins → Connections), or by adding a widget of a plugin that needs an address or API key."
+	}
+	return res, nil
 }

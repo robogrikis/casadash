@@ -69,6 +69,7 @@ Other MCP clients work the same way: the server is at `/mcp` (Streamable HTTP tr
 | `app_status` | Health-check results: up or down, HTTP status, response time, the error, when it was checked. Optional: `app` (part of a name, or an id). |
 | `docker_containers` | Containers on your Docker hosts: name, image, state, status, compose stack, ports. Optional: one `host`. |
 | `list_widgets` | Your plugin widgets: id, plugin, title, whether shown or private, whose they are (users' own widgets), how untitled notes start, and where they are placed. |
+| `list_connections` | The connections (services widgets share: a Pi-hole, a Sonarr, a GitHub token): name, kind, addresses, linked app, which secrets are set (never their values), the plugins that can use each and the widgets that do. Needs a token whose user manages plugins. |
 | `widget_data` | What one widget currently shows (by its id or title). |
 | `detected_apps` | Apps CasaDash found (Docker ports with image and compose stack, plugin suggestions, network scan results) that aren't on your dashboard yet. |
 | `releases` | What has new releases: the projects in Releases widgets with their latest version, release date, the installed version (if known) and whether it is new for the token's user. `new_only` lists just the new ones. |

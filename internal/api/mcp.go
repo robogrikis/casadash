@@ -288,6 +288,13 @@ var mcpTools = []mcpTool{
 		run:         (*Server).mcpListWidgets,
 	},
 	{
+		Name: "list_connections", Title: "List connections",
+		Description: "The connections set up in CasaDash: services (a Pi-hole, a Sonarr, a GitHub token, ...) whose address and secrets plugin widgets share. " +
+			"Each has an id, name, kind, the address CasaDash calls, the address browsers open, the linked app, which secrets are set (never their values), " +
+			"the plugins that can use it and the widgets that do. Pass a connection to add_widget to add a widget without needing its secrets.",
+		run: (*Server).mcpListConnections,
+	},
+	{
 		Name: "widget_data", Title: "Widget data",
 		Description: "What a plugin widget currently shows (items, stats, meters, the plugin's own data or its error). Use list_widgets to find the widget.",
 		Props:       map[string]any{"widget": strProp("The widget's id or title.")},
@@ -627,6 +634,8 @@ func (s *Server) mcpListWidgets(ctx context.Context, _ map[string]any) (map[stri
 		Owner   string `json:"owner,omitempty"`   // a user's own widget: whose
 		Preview string `json:"preview,omitempty"` // untitled notes: how they start
 		Placed  string `json:"placed"`
+		// Connection: the name of the connection it uses
+		Connection string `json:"connection,omitempty"`
 	}
 	out := []widget{}
 	for _, wd := range ps.Widgets {
@@ -643,6 +652,9 @@ func (s *Server) mcpListWidgets(ctx context.Context, _ map[string]any) (map[stri
 		}
 		if p, ok := placedIn["plugin:"+wd.ID]; ok {
 			w.Placed = p
+		}
+		if c, ok := ps.conn(wd.Connection); ok {
+			w.Connection = c.Name
 		}
 		out = append(out, w)
 	}
@@ -728,7 +740,7 @@ func mcpToolPerm(name string) string {
 		return PermContainers
 	case "scan_network", "network_scan_status", "undo_change":
 		return PermSystem
-	case "install_plugin", "uninstall_plugin", "add_widget", "update_widget", "remove_widget", "reorder_widgets", "plugin_catalog":
+	case "list_connections", "install_plugin", "uninstall_plugin", "add_widget", "update_widget", "remove_widget", "reorder_widgets", "plugin_catalog":
 		return PermPlugins
 	case "add_app", "update_app", "remove_app", "add_detected_app", "dismiss_detected_app", "create_group", "update_group",
 		"delete_group", "reorder_groups", "reorder_apps", "create_page", "update_page", "delete_page", "reorder_pages",

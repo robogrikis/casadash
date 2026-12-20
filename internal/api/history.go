@@ -723,6 +723,15 @@ func conflicts(ch []change, cur map[string]json.RawMessage) []string {
 					out = append(out, k)
 				}
 			}
+		case "widget": // a widget using a connection the set added
+			var wd struct {
+				Connection string `json:"connection"`
+			}
+			if json.Unmarshal(raw, &wd) == nil && wd.Connection != "" {
+				if c, ok := mine["connection:"+wd.Connection]; ok && c.Before == nil {
+					out = append(out, k)
+				}
+			}
 		}
 	}
 	for _, c := range ch {

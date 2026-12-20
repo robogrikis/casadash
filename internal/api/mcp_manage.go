@@ -208,14 +208,15 @@ func init() {
 			Name: "add_widget", Title: "Add widget", Scope: store.ScopeActions,
 			Description: "Adds a widget of an installed plugin, in the side column or placed in a group. Settings are the plugin's " +
 				"(see list_plugins). Secret settings (API keys, passwords) can't be set here: a plugin that needs one is set up in " +
-				"CasaDash (Settings → Plugins)." + approval,
+				"CasaDash (Settings → Plugins), or uses a connection the user made there (see list_connections)." + approval,
 			Props: map[string]any{
-				"plugin":   strProp("The plugin's id or name."),
-				"title":    strProp("A title; empty for the plugin's own."),
-				"settings": objProp("The plugin's settings by key, e.g. {\"url\": \"http://192.168.1.x\"}."),
-				"private":  boolProp("Only the logged-in user sees it. Default false."),
-				"group":    strProp("Place it in this group (name or id) instead of the side column."),
-				"page":     strProp("The page of that group, if several pages have one with that name."),
+				"plugin":     strProp("The plugin's id or name."),
+				"connection": strProp("A connection (name or id, see list_connections) of the plugin's kind: the widget takes its address and secrets from it. Leave out to give the settings here."),
+				"title":      strProp("A title; empty for the plugin's own."),
+				"settings":   objProp("The plugin's settings by key, e.g. {\"url\": \"http://192.168.1.x\"}."),
+				"private":    boolProp("Only the logged-in user sees it. Default false."),
+				"group":      strProp("Place it in this group (name or id) instead of the side column."),
+				"page":       strProp("The page of that group, if several pages have one with that name."),
 			},
 			Required: []string{"plugin"},
 			plan:     (*Server).planAddWidget,
@@ -223,16 +224,17 @@ func init() {
 			Name: "update_widget", Title: "Change widget", Scope: store.ScopeActions,
 			Description: "Changes a widget: title, shown or hidden, private, settings (merged with the current ones), or where it is: " +
 				"in a group or back in the side column. Settings of a widget that holds a secret (API key, password) can only be " +
-				"changed in CasaDash." + approval,
+				"changed in CasaDash; a widget that uses a connection can change its other settings, never the connection's." + approval,
 			Props: map[string]any{
-				"widget":   strProp("The widget (id, title or plugin name; see list_widgets)."),
-				"title":    strProp("The new title."),
-				"shown":    boolProp("Show (true) or hide (false) the widget."),
-				"private":  boolProp("Only the logged-in user sees it."),
-				"settings": objProp("Settings to change, by key."),
-				"group":    strProp("Move it into this group (name or id)."),
-				"page":     strProp("The page of that group, if several pages have one with that name."),
-				"sidebar":  boolProp("true: move it back to the side column."),
+				"widget":     strProp("The widget (id, title or plugin name; see list_widgets)."),
+				"connection": strProp("Use this connection (name or id, see list_connections) for the widget's address and secrets."),
+				"title":      strProp("The new title."),
+				"shown":      boolProp("Show (true) or hide (false) the widget."),
+				"private":    boolProp("Only the logged-in user sees it."),
+				"settings":   objProp("Settings to change, by key."),
+				"group":      strProp("Move it into this group (name or id)."),
+				"page":       strProp("The page of that group, if several pages have one with that name."),
+				"sidebar":    boolProp("true: move it back to the side column."),
 			},
 			Required: []string{"widget"},
 			plan:     (*Server).planUpdateWidget,
@@ -1508,14 +1510,38 @@ func (s *Server) planAddWidget(ctx context.Context, args map[string]any) (*actio
 			return nil, errSecretSetting
 		}
 	}
-	for _, f := range m.Settings {
-		if f.Type == "secret" && f.Required {
-			return nil, fmt.Errorf("%s needs %s, a secret only the user can enter: ask them to add this widget in CasaDash (Settings → Plugins)", m.Name, f.Label)
+	var conn connection
+	if want := argString(args, "connection"); want != "" {
+		if conn, err = mcpConnFor(ps, m, want); err != nil {
+			return nil, err
+		}
+		for k := range in {
+			if m.ConnSpec().Has(k) {
+				return nil, fmt.Errorf("%q comes from connection %q: leave it out", k, conn.Name)
+			}
+		}
+	} else {
+		for _, f := range m.Settings {
+			if f.Type == "secret" && f.Required {
+				return nil, fmt.Errorf("%s needs %s, a secret only the user can enter: ask them to add a %s connection in CasaDash (Settings → Plugins → Connections) and use it here", m.Name, f.Label, m.Name)
+			}
 		}
 	}
-	clean, err := m.CleanSettings(in)
+	merged := map[string]any{}
+	for k, v := range in {
+		merged[k] = v
+	}
+	if conn.ID != "" {
+		for k, v := range connValues(conn, m.ConnSpec()) {
+			merged[k] = v
+		}
+	}
+	clean, err := m.CleanSettings(merged)
 	if err != nil {
 		return nil, err
+	}
+	if conn.ID != "" {
+		clean = without(clean, m.ConnSpec())
 	}
 	g, label, err := s.widgetGroup(ctx, args)
 	if err != nil {
@@ -1535,7 +1561,10 @@ func (s *Server) planAddWidget(ctx context.Context, args map[string]any) (*actio
 	for k, v := range clean {
 		details[k] = v
 	}
-	pid := m.ID
+	if conn.ID != "" {
+		details["connection"] = conn.Name
+	}
+	pid, cid := m.ID, conn.ID
 	return &actionPlan{
 		Summary: fmt.Sprintf("Add a %s widget %q %s", m.Name, shown, where),
 		Details: details,
@@ -1544,7 +1573,10 @@ func (s *Server) planAddWidget(ctx context.Context, args map[string]any) (*actio
 			if s.manifestFor(ps, pid) == nil {
 				return nil, errors.New("the plugin is not installed any more")
 			}
-			wd := pluginWidget{ID: newWidgetID(), Plugin: pid, Title: title, Enabled: true, Private: private, Settings: clean}
+			if _, ok := ps.conn(cid); cid != "" && !ok {
+				return nil, errors.New("the connection is gone")
+			}
+			wd := pluginWidget{ID: newWidgetID(), Plugin: pid, Title: title, Enabled: true, Private: private, Settings: clean, Connection: cid}
 			ps.Widgets = append(ps.Widgets, wd)
 			if err := s.savePlugins(ctx, ps); err != nil {
 				return nil, fmt.Errorf("saving the widget: %w", err)
@@ -1570,7 +1602,19 @@ func (s *Server) planUpdateWidget(ctx context.Context, args map[string]any) (*ac
 		return nil, err
 	}
 	var ch []string
-	if len(in) > 0 {
+	var conn connection
+	if want := argString(args, "connection"); want != "" {
+		if m == nil {
+			return nil, errors.New("the widget's plugin is not installed")
+		}
+		if conn, err = mcpConnFor(ps, m, want); err != nil {
+			return nil, err
+		}
+		if conn.ID != wd.Connection {
+			ch = append(ch, fmt.Sprintf("use connection %q", conn.Name))
+		}
+	}
+	if len(in) > 0 || conn.ID != "" {
 		if m == nil {
 			return nil, errors.New("the widget's plugin is not installed")
 		}
@@ -1578,18 +1622,16 @@ func (s *Server) planUpdateWidget(ctx context.Context, args map[string]any) (*ac
 			if m.Secret(k) {
 				return nil, errSecretSetting
 			}
+			if (wd.Connection != "" || conn.ID != "") && m.ConnSpec().Has(k) {
+				return nil, fmt.Errorf("%q comes from the widget's connection: change it in CasaDash (Settings → Plugins → Connections)", k)
+			}
 		}
+		// the widget's own settings: a connection's address can't change
+		// here, so only a secret the widget holds itself stops this
 		if holdsSecret(m, wd.Settings) {
 			return nil, errors.New("this widget holds a secret (API key or password), so its settings can only be changed in CasaDash (Settings → Plugins)")
 		}
-		merged := map[string]any{}
-		for k, v := range wd.Settings {
-			merged[k] = v
-		}
-		for k, v := range in {
-			merged[k] = v
-		}
-		if _, err := m.CleanSettings(merged); err != nil {
+		if _, err := mcpWidgetSettings(ps, m, wd, in, conn.ID); err != nil {
 			return nil, err
 		}
 		keys := slices.Sorted(func(yield func(string) bool) {
@@ -1632,7 +1674,7 @@ func (s *Server) planUpdateWidget(ctx context.Context, args map[string]any) (*ac
 	if len(ch) == 0 {
 		return nil, errors.New("nothing to change")
 	}
-	id := wd.ID
+	id, cid := wd.ID, conn.ID
 	return &actionPlan{
 		Summary: fmt.Sprintf("Change widget %q: %s", widgetName(wd, m), strings.Join(ch, "; ")),
 		Details: map[string]any{"widget": id, "changes": ch},
@@ -1643,23 +1685,19 @@ func (s *Server) planUpdateWidget(ctx context.Context, args map[string]any) (*ac
 				return nil, errors.New("the widget is gone")
 			}
 			cur := &ps.Widgets[i]
-			if len(in) > 0 {
+			if len(in) > 0 || cid != "" {
 				m := s.manifestFor(ps, cur.Plugin)
 				if m == nil || holdsSecret(m, cur.Settings) {
 					return nil, errors.New("the widget's settings can only be changed in CasaDash now")
 				}
-				merged := map[string]any{}
-				for k, v := range cur.Settings {
-					merged[k] = v
-				}
-				for k, v := range in {
-					merged[k] = v
-				}
-				clean, err := m.CleanSettings(merged)
+				clean, err := mcpWidgetSettings(ps, m, *cur, in, cid)
 				if err != nil {
 					return nil, err
 				}
 				cur.Settings = clean
+				if cid != "" {
+					cur.Connection = cid
+				}
 			}
 			if setTitle {
 				cur.Title = title
@@ -1757,4 +1795,57 @@ func (s *Server) planReorderWidgets(ctx context.Context, args map[string]any) (*
 			return map[string]any{"widgets": list}, nil
 		},
 	}, nil
+}
+
+// mcpConnFor finds a connection (id or name) a widget of plugin m can use.
+func mcpConnFor(ps pluginState, m *plugins.Manifest, want string) (connection, error) {
+	spec := m.ConnSpec()
+	if spec == nil {
+		return connection{}, fmt.Errorf("%s widgets don't use connections", m.Name)
+	}
+	var found []connection
+	for _, c := range ps.Connections {
+		if c.ID == want || strings.EqualFold(c.Name, want) {
+			found = append(found, c)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		return connection{}, fmt.Errorf("no connection %q (see list_connections)", want)
+	case len(found) > 1:
+		return connection{}, fmt.Errorf("several connections are called %q: give the id", want)
+	case found[0].Kind != spec.Kind:
+		return connection{}, fmt.Errorf("connection %q is for %s, not %s", found[0].Name, found[0].Kind, m.Name)
+	}
+	return found[0], nil
+}
+
+// mcpWidgetSettings: a widget's settings with in merged, checked, for
+// saving (without the connection's part if it uses one). conn: switch to
+// this connection ("": keep the widget's).
+func mcpWidgetSettings(ps pluginState, m *plugins.Manifest, wd pluginWidget, in map[string]any, conn string) (map[string]any, error) {
+	if conn == "" {
+		conn = wd.Connection
+	}
+	merged := map[string]any{}
+	for k, v := range wd.Settings {
+		merged[k] = v
+	}
+	for k, v := range in {
+		merged[k] = v
+	}
+	c, ok := ps.conn(conn)
+	if !ok {
+		return m.CleanSettings(merged)
+	}
+	spec := m.ConnSpec()
+	merged = without(merged, spec)
+	for k, v := range connValues(c, spec) {
+		merged[k] = v
+	}
+	clean, err := m.CleanSettings(merged)
+	if err != nil {
+		return nil, err
+	}
+	return without(clean, spec), nil
 }

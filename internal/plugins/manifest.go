@@ -244,6 +244,11 @@ func (m *Manifest) Validate() error {
 	}
 	if c := m.Connection; c != nil {
 		errs = append(errs, c.validate(m)...)
+		// CasaDash 0.19 refuses the unknown field; saying so lets catalogs
+		// keep offering older CasaDash the previous version
+		if m.MinCasaDash == "" && !m.Native {
+			bad("connection needs CasaDash 0.20: set minCasaDash to \"0.20.0\" or later")
+		}
 	}
 	if m.UI != "" && !uiRe.MatchString(m.UI) {
 		bad("ui must be an .html file name next to manifest.json")

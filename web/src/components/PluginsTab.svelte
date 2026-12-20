@@ -1,8 +1,9 @@
 <script lang="ts">
   import LinksEditor from './LinksEditor.svelte'
+  import ConnectionsPanel from './ConnectionsPanel.svelte'
   import ProjectsEditor from './ProjectsEditor.svelte'
   import { onMount } from 'svelte'
-  import { api, type CatalogEntry, type PluginKind, type PluginList, type PluginAction, type PluginField, type PluginManifest, type PluginView, type PluginWidget, type ReleaseProject, type ReleasesData, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
+  import { api, type CatalogEntry, type ConnList, type PluginKind, type PluginList, type PluginAction, type PluginField, type PluginManifest, type PluginView, type PluginWidget, type ReleaseProject, type ReleasesData, type RepoCatalog, type Settings, type WidgetResult } from '../lib/api'
   import { markdown } from '../lib/markdown'
   import { store } from '../lib/store.svelte'
   import AppIcon from './AppIcon.svelte'
@@ -17,13 +18,16 @@
   let busy = $state(false)
 
   // inline widget editor
-  let edit = $state<{ id: string; plugin: PluginManifest; title: string; visible: boolean; values: Record<string, unknown>; dismissed?: number } | null>(null)
+  // connection: '' own settings, 'new' make one from the settings, or a connection id
+  let edit = $state<{ id: string; plugin: PluginManifest; title: string; visible: boolean; values: Record<string, unknown>; dismissed?: number; connection: string } | null>(null)
+  let conns = $state<ConnList | null>(null)
   let preview = $state<WidgetResult | null>(null)
   let previewErr = $state('')
 
   async function load() {
     try {
       data = await api.get<PluginList>('/api/plugins')
+      if (store.can('plugins')) conns = await api.get<ConnList>('/api/connections')
     } catch (e) {
       store.toast((e as Error).message, 'err')
     }
@@ -165,11 +169,40 @@
     return h.length ? h.join(', ') : 'nothing'
   }
 
+  // ---- connections in the widget editor ----
+  /** the kind of connection a plugin's widgets use (only for people who manage plugins) */
+  const connKindOf = (pluginId: string) => conns?.kinds.find((k) => k.plugins.includes(pluginId))
+  const connsOf = (pluginId: string) => {
+    const k = connKindOf(pluginId)
+    return k ? (conns?.connections ?? []).filter((c) => c.kind === k.kind) : []
+  }
+  const connName = (id?: string) => conns?.connections.find((c) => c.id === id)?.name ?? ''
+  /** a setting that comes from the widget's connection, not shown in the editor */
+  function fromConn(key: string) {
+    if (!edit || !edit.connection || edit.connection === 'new') return false
+    return !!connKindOf(edit.plugin.id)?.fields.some((f) => f.key === key)
+  }
+  /** switching to own settings or a new connection starts from the connection's values */
+  function pickConnection(next: string) {
+    if (!edit) return
+    const prev = conns?.connections.find((c) => c.id === edit!.connection)
+    const k = connKindOf(edit.plugin.id)
+    if (prev && k && (next === '' || next === 'new')) {
+      for (const f of k.fields) {
+        if (f.key === k.urlKey) edit.values[f.key] = prev.url ?? ''
+        else if (f.type === 'secret') edit.values[f.key] = next === '' && prev.secrets?.[f.key] ? MASK : ''
+        else if (prev.values && f.key in prev.values) edit.values[f.key] = prev.values[f.key]
+      }
+    }
+    edit.connection = next
+  }
+
   // ---- widget editor ----
   function newWidget(m: PluginManifest) {
     const values: Record<string, unknown> = {}
     for (const f of m.settings ?? []) values[f.key] = f.default ?? empty(f)
-    edit = { id: '', plugin: m, title: '', visible: true, values }
+    const have = connsOf(m.id)
+    edit = { id: '', plugin: m, title: '', visible: true, values, connection: connKindOf(m.id) ? (have[0]?.id ?? 'new') : '' }
     preview = null
     previewErr = ''
   }
@@ -178,7 +211,7 @@
     if (!m) return
     const values: Record<string, unknown> = {}
     for (const f of m.settings ?? []) values[f.key] = w.settings[f.key] ?? empty(f)
-    edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values, dismissed: w.dismissed?.length ?? 0 }
+    edit = { id: w.id, plugin: m, title: w.title, visible: !w.private, values, dismissed: w.dismissed?.length ?? 0, connection: w.connection ?? '' }
     saved = JSON.stringify(body())
     preview = null
     previewErr = ''
@@ -188,14 +221,16 @@
     const settings: Record<string, unknown> = {}
     for (const f of edit.plugin.settings ?? []) {
       const v = edit.values[f.key]
-      if (v === '' || v === null || v === undefined) continue
+      if (v === '' || v === null || v === undefined || fromConn(f.key)) continue
       if (f.type === 'projects') {
         settings[f.key] = (v as ReleaseProject[]).filter((p) => p.repo?.trim())
         continue
       }
       settings[f.key] = f.type === 'number' ? Number(v) : v
     }
-    return { plugin: edit.plugin.id, title: edit.title.trim(), private: !edit.visible, settings }
+    const out: Record<string, unknown> = { plugin: edit.plugin.id, title: edit.title.trim(), private: !edit.visible, settings }
+    if (connKindOf(edit.plugin.id)) out.connection = edit.connection
+    return out
   }
   async function test() {
     if (!edit) return
@@ -278,7 +313,23 @@
   <label class="check" title="When off, only you (logged in) see this widget">
     <input type="checkbox" bind:checked={edit.visible} /> Visible to everyone who sees the page <span class="muted small">(off: only people who edit the dashboard, and the widget’s own user)</span>
   </label>
-  {#each m.settings ?? [] as f (f.key)}
+  {#if connKindOf(m.id)}
+    {@const ck = connKindOf(m.id)!}
+    <label class="field">
+      <span>Connection</span>
+      <select value={edit.connection} onchange={(e) => pickConnection(e.currentTarget.value)}>
+        {#each connsOf(m.id) as c (c.id)}<option value={c.id}>{c.name}{c.url ? ` · ${c.url}` : ''}</option>{/each}
+        <option value="new">New {ck.name} connection from the settings below</option>
+        <option value="">Own settings (this widget only)</option>
+      </select>
+      <small>
+        {#if edit.connection === 'new'}The address and secrets below are saved as a connection other widgets can use too (or join an equal one).
+        {:else if edit.connection}Address and secrets come from “{connName(edit.connection)}”: change them under Connections, for every widget that uses it.
+        {:else}This widget keeps its own address and secrets.{/if}
+      </small>
+    </label>
+  {/if}
+  {#each (m.settings ?? []).filter((f) => !fromConn(f.key)) as f (f.key)}
     {#if f.type === 'bool'}
       <label class="check"><input type="checkbox" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
     {:else if f.type === 'note'}
@@ -399,7 +450,8 @@
               >{w.title || m.name}
               {#if m.id === 'links'}<span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span>{/if}
               {#if m.id === 'embed'}<span class="muted small">· {w.settings.url}</span>{/if}
-              {#if m.id === 'releases'}<span class="muted small">· {((w.settings.projects as unknown[]) ?? []).length} projects</span>{/if}</span
+              {#if m.id === 'releases'}<span class="muted small">· {((w.settings.projects as unknown[]) ?? []).length} projects</span>{/if}
+              {#if w.connection && connName(w.connection)}<span class="muted small">· {connName(w.connection)}</span>{/if}</span
             >
             {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
@@ -456,7 +508,10 @@
         {#each widgetsOf(m.id) as w (w.id)}
           <div class="wrow">
             <input type="checkbox" checked={w.enabled} title="Show on the dashboard" onchange={() => toggle(w)} />
-            <span class="wt">{w.title || (w.settings.url as string) || (w.settings.repo as string) || m.name}</span>
+            <span class="wt"
+              >{w.title || (w.settings.url as string) || (w.settings.repo as string) || connName(w.connection) || m.name}
+              {#if w.connection && connName(w.connection)}<span class="muted small">· {connName(w.connection)}</span>{/if}</span
+            >
             {#if w.private}<span class="muted" title="Private: hidden from visitors and from users who can’t edit the dashboard"><Icon name="lock" /></span>{/if}
             <button class="icon-btn" title="Move up" onclick={() => move(w, -1)}>↑</button>
             <button class="icon-btn" title="Move down" onclick={() => move(w, 1)}>↓</button>
@@ -473,6 +528,9 @@
         {#if readme === m.id}<div class="readme">{@html markdown(p.readme || '_No README._')}</div>{/if}
       </div>
     {/each}
+
+    <h4>Connections</h4>
+    {#if conns}<ConnectionsPanel {conns} widgets={data.widgets} reload={load} />{/if}
 
     <h4>Get plugins</h4>
     <ul class="kinds small">
