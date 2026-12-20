@@ -99,6 +99,7 @@ For UI changes, also run the app (`go run ./cmd/casadash -data ./data/dev`) and 
 - Keep it small: no CGO, a single static binary, no runtime Node. Prefer the standard library. Every new dependency needs a reason and an AGPL-compatible license, and goes into [CREDITS.md](CREDITS.md).
 - Go: `gofmt`, wrap errors with context, tests next to the code (`*_test.go`), fakes and `httptest` rather than real services.
 - Svelte 5 runes (`$state`, `$derived`, `$effect`). All user settings are edited in the GUI, so a new option needs a UI control, backend validation in `normalize()`, and a default.
+- Dialogs and side panels use `Modal.svelte` (a native `<dialog>` opened with `showModal()`: the browser keeps focus inside, Escape reaches only the topmost dialog; focus goes back to the opener). Ask with `ask()` from `lib/ask.svelte.ts`, never `confirm()`. On/off settings are `<input type="checkbox" role="switch">` inside a `.check` label (styled in `app.css`); checkboxes that pick items from a list stay plain. Anything that must show above an open dialog has to be in the top layer too (the toasts are a `popover`). Code that reacts to Escape on the window must skip it while `dialog[open]` exists.
 - Keep `README.md`, `ROADMAP.md` and the in-app help in step with behaviour changes.
 
 **Licensing**

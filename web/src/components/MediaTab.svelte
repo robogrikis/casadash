@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // The media library: everything uploaded to CasaDash, where it is used,
   // and buttons to use, add or delete files. Only CasaDash's own uploads
   // folder is shown, never the rest of the server's disk.
@@ -45,7 +46,7 @@
       store.toast('This file is selected in Appearance. Choose something else there and save first.', 'err')
       return
     }
-    if (!confirm(`Delete ${f.kind === 'video' ? 'this video' : 'this image'} (${size(f.size)})? This can't be undone.`)) return
+    if (!(await ask({ text: `Delete ${f.kind === 'video' ? 'this video' : 'this image'} (${size(f.size)})? This can't be undone.`, ok: 'Delete', danger: true }))) return
     busy = true
     try {
       await api.del(`/api/uploads/${encodeURIComponent(f.name)}`)

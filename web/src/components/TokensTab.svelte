@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // API tokens let AI assistants (MCP clients such as Claude Code) read the
   // dashboard through /mcp and, if allowed, ask for changes that the admin
   // approves on the dashboard. A token is shown once; the server keeps a hash.
@@ -66,7 +67,7 @@
   }
 
   async function revoke(t: ApiToken) {
-    if (!confirm(`Revoke "${t.name}"? Programs using it lose access at once. This can't be undone.`)) return
+    if (!(await ask({ text: `Revoke "${t.name}"? Programs using it lose access at once. This can't be undone.`, ok: 'Revoke', danger: true }))) return
     try {
       await api.del(`/api/tokens/${t.id}`)
       if (made && t.prefix && made.token.startsWith(t.prefix)) made = null

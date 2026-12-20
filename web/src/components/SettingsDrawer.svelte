@@ -292,7 +292,7 @@
         {/if}
       </div>
       <h4 class="first">Top of the page</h4>
-      <label class="check"><input type="checkbox" bind:checked={A.brand} /> Show logo and title (top left) {@render own('brand')}</label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={A.brand} /> Show logo and title (top left) {@render own('brand')}</label>
       {#if A.brand && !scope}
         <div class="two">
           <label class="field"><span>Title</span><input type="text" bind:value={s.title} placeholder="Leave empty for the logo only" /></label>
@@ -352,9 +352,9 @@
           <video class="probe" src={A.wallpaper.trim()} preload="metadata" muted {@attach checkVideo}></video>
         {/key}
         {#if videoErr}<p class="err small">{videoErr}</p>{/if}
-        <label class="check"><input type="checkbox" bind:checked={A.videoPaused} /> Don't animate: show the video's first frame as a still {@render own('videoPaused')}</label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={A.videoPaused} /> Don't animate: show the video's first frame as a still {@render own('videoPaused')}</label>
         <label class="check" title="Only this browser; others keep playing it. Applies at once.">
-          <input type="checkbox" checked={device.videoOn} onchange={(e) => device.setVideo((e.target as HTMLInputElement).checked)} />
+          <input type="checkbox" role="switch" checked={device.videoOn} onchange={(e) => device.setVideo((e.target as HTMLInputElement).checked)} />
           Play the video on <strong>this device</strong>
         </label>
         <div class="field">
@@ -391,10 +391,10 @@
           <select bind:value={A.tileSize}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
         </label>
       </div>
-      <label class="check"><input type="checkbox" bind:checked={A.descriptions} /> Show descriptions on tiles {@render own('descriptions')}</label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={A.descriptions} /> Show descriptions on tiles {@render own('descriptions')}</label>
       {#if !scope}
       <label class="check" title="Each app can change it in its editor">
-        <input type="checkbox" bind:checked={s.apps.hideDown} /> New apps hide while they're down
+        <input type="checkbox" role="switch" bind:checked={s.apps.hideDown} /> New apps hide while they're down
       </label>
       <p class="muted small">
         For new apps, including detected ones and those added by an AI assistant. Only apps with an online status check; edit mode still shows
@@ -426,7 +426,7 @@
           <p class="small">Changes: {themeInfo.changes.join(', ')}. It replaces the default look for every page; the history can undo it. Unsaved changes here are dropped.</p>
           {#if themeInfo.imageHosts.length}
             <label class="check">
-              <input type="checkbox" bind:checked={themeWallpaper} /> Use its wallpaper, an image from {themeInfo.imageHosts.join(', ')}
+              <input type="checkbox" role="switch" bind:checked={themeWallpaper} /> Use its wallpaper, an image from {themeInfo.imageHosts.join(', ')}
             </label>
             <p class="muted small">Browsers (visitors' too) would load it straight from that site, which then sees their address.</p>
           {/if}
@@ -438,9 +438,9 @@
       {/if}
       {/if}
       <h4>Clock, date and weather</h4>
-      <label class="check"><input type="checkbox" bind:checked={A.clock} /> Show clock and date {@render own('clock')}</label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={A.clock} /> Show clock and date {@render own('clock')}</label>
       {#if A.clock}
-        <label class="check"><input type="checkbox" bind:checked={A.showGreeting} /> Show greeting {@render own('showGreeting')}</label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={A.showGreeting} /> Show greeting {@render own('showGreeting')}</label>
         {#if scope}
           <!-- greeting text, time zone and formats: the same on every page -->
         {:else}
@@ -482,7 +482,7 @@
             </label>
           {/if}
         </div>
-        <label class="check"><input type="checkbox" bind:checked={A.seconds} /> Show seconds</label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={A.seconds} /> Show seconds</label>
         {#if A.dateFormat === 'custom'}
           <p class="muted small">Tokens: <code>YYYY</code> <code>YY</code> year · <code>MMMM</code> <code>MMM</code> <code>MM</code> <code>M</code> month · <code>DD</code> <code>D</code> day · <code>dddd</code> <code>ddd</code> weekday · <code>[text]</code> literal.</p>
         {/if}
@@ -491,19 +491,19 @@
       {/if}
       {#if scope && draft}
         <label class="check" title={s.weather.enabled ? '' : 'Turn the weather on for the dashboard first (under Every page)'}>
-          <input type="checkbox" bind:checked={draft.weather} disabled={!s.weather.enabled} /> Show weather on this page {@render own('weather')}
+          <input type="checkbox" role="switch" bind:checked={draft.weather} disabled={!s.weather.enabled} /> Show weather on this page {@render own('weather')}
         </label>
         <h4>Shown on this page</h4>
         <label class="check" title={s.search.enabled ? '' : 'Turn the search bar on under Every page first'}>
-          <input type="checkbox" bind:checked={draft.search} disabled={!s.search.enabled} /> Search bar {@render own('search')}
+          <input type="checkbox" role="switch" bind:checked={draft.search} disabled={!s.search.enabled} /> Search bar {@render own('search')}
         </label>
         <label class="check" title={s.widgets.host ? '' : 'Turn host stats on under Settings → Widgets first'}>
-          <input type="checkbox" bind:checked={draft.host} disabled={!s.widgets.host} /> Host stats widget {@render own('host')}
+          <input type="checkbox" role="switch" bind:checked={draft.host} disabled={!s.widgets.host} /> Host stats widget {@render own('host')}
         </label>
         <p class="muted small">These can only hide what's on for the whole dashboard.</p>
       {:else}
       <label class="check">
-        <input type="checkbox" checked={s.weather.enabled} disabled={!s.weather.place} onchange={(e) => (s!.weather.enabled = (e.target as HTMLInputElement).checked)} />
+        <input type="checkbox" role="switch" checked={s.weather.enabled} disabled={!s.weather.place} onchange={(e) => (s!.weather.enabled = (e.target as HTMLInputElement).checked)} />
         Show weather{s.weather.place ? ` for ${s.weather.place}` : ' (pick a place first)'}
       </label>
       <div class="field">
@@ -529,7 +529,7 @@
 
       {#if store.isAdmin}
         <h4>Search</h4>
-        <label class="check"><input type="checkbox" bind:checked={s.search.enabled} /> Show search bar</label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={s.search.enabled} /> Show search bar</label>
         {#if s.search.enabled}
           <SearchEngines bind:search={s.search} />
         {/if}

@@ -30,6 +30,24 @@
 
   let back = $state<HTMLButtonElement>()
   let panel = $state<HTMLDivElement>()
+  let dlg = $state<HTMLDialogElement>()
+  let gone = false
+
+  // The browser's own modal dialog: it keeps keyboard focus inside, hides the
+  // rest of the page from screen readers, and Escape reaches only the
+  // topmost dialog. The page can still be scrolled (no scroll lock).
+  $effect(() => {
+    const d = dlg!
+    const opener = document.activeElement as HTMLElement | null
+    d.showModal()
+    ;(d.querySelector<HTMLElement>('[autofocus]') ?? panel)?.focus()
+    return () => {
+      gone = true
+      // focus goes back to what opened the dialog
+      queueMicrotask(() => opener?.isConnected && !document.querySelector('dialog[open]') && opener.focus())
+    }
+  })
+
   // keyboard focus follows the panel: to the "back" button while peeking,
   // and into the panel again afterwards
   let was = false
@@ -43,19 +61,38 @@
     })
   })
 
-  function onkeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape') return
-    // Escape first brings a put-away panel back, so nothing is lost by accident
+  // Escape: first brings a put-away panel back, so nothing is lost by
+  // accident, then asks the owner to close
+  function oncancel(e: Event) {
+    if (!e.cancelable) return // the browser closes it anyway: handled in onclosed
+    e.preventDefault()
     if (peek) peek = false
     else onclose()
   }
+  // The browser may close the dialog itself (a second Escape with no click in
+  // between). Keep it open until the owner removes it: it may ask first.
+  function onclosed() {
+    if (gone) return
+    if (peek) peek = false
+    else onclose()
+    tick().then(() => !gone && !dlg?.open && dlg?.showModal())
+  }
 </script>
 
-<svelte:window {onkeydown} />
-
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" class:side class:sheet class:clear class:peek onclick={(e) => !clear && e.target === e.currentTarget && onclose()}>
-  <div class="panel" bind:this={panel} tabindex="-1" role="dialog" aria-modal="true" aria-label={title} style="--w:{width}px" inert={peek}>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<dialog
+  bind:this={dlg}
+  class="modal backdrop"
+  class:side
+  class:sheet
+  class:clear
+  class:peek
+  aria-label={title}
+  {oncancel}
+  onclose={onclosed}
+  onclick={(e) => !clear && e.target === e.currentTarget && onclose()}
+>
+  <div class="panel" bind:this={panel} tabindex="-1" style="--w:{width}px" inert={peek}>
     <header>
       <h2>{title}</h2>
       <button class="icon-btn" onclick={onclose} aria-label="Close"><Icon name="x" /></button>
@@ -66,13 +103,22 @@
   {#if peek}
     <button class="btn primary back" bind:this={back} onclick={() => (peek = false)}><Icon name="gear" /> Back to {title.toLowerCase()}</button>
   {/if}
-</div>
+</dialog>
 
 <style>
+  /* the dialog element itself is the full-screen layer; the browser's own
+     ::backdrop stays empty */
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 50;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    color: inherit;
+    overflow: hidden;
     background: rgba(5, 8, 14, 0.5);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
@@ -82,6 +128,9 @@
     padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
       max(20px, env(safe-area-inset-left));
     animation: fade 0.15s ease;
+  }
+  .backdrop::backdrop {
+    background: transparent;
   }
   /* the page stays as it is: wallpaper, blur and dim are seen live.
      The layer still catches clicks (nothing on the page opens by accident

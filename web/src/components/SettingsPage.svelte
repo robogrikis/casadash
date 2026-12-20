@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // Settings as a full page (#settings/<section>[/<tab>]): a list of
   // sections on the left (on phones: the list, then one section), the
   // section on the right. Appearance stays in the side drawer, next to the
@@ -61,12 +62,12 @@
     location.hash = `settings/${id}`
     document.querySelector('.settings-main')?.scrollTo({ top: 0 })
   }
-  function openAppearance() {
-    if (dirty && !confirm('Leave without saving your changes here?')) return
+  async function openAppearance() {
+    if (dirty && !(await ask('Leave without saving your changes here?'))) return
     store.openSettings('look')
   }
-  function leave() {
-    if (dirty && !confirm('Leave Settings without saving your changes?')) return
+  async function leave() {
+    if (dirty && !(await ask('Leave Settings without saving your changes?'))) return
     store.load() // drop anything previewed and not saved
     location.hash = store.backHash
     if (!store.backHash) history.replaceState(null, '', location.pathname + location.search)
@@ -169,9 +170,9 @@
     crypto.getRandomValues(b)
     return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
   }
-  function generate(i: number) {
+  async function generate(i: number) {
     if (!s) return
-    if (s.docker[i].hasToken && !confirm('Replace the saved token? The agent on that host must then be restarted with the new one.')) return
+    if (s.docker[i].hasToken && !(await ask('Replace the saved token? The agent on that host must then be restarted with the new one.'))) return
     const t = newToken()
     s.docker[i].token = t
     shownToken[i] = t
@@ -230,7 +231,7 @@
   async function restore(e: Event) {
     const f = (e.target as HTMLInputElement).files?.[0]
     if (!f) return
-    if (!confirm('Replace ALL groups, apps and settings with this backup?')) return
+    if (!(await ask('Replace ALL groups, apps and settings with this backup?'))) return
     let data
     try {
       data = JSON.parse(await f.text())
@@ -297,8 +298,19 @@
     if (id === 'logs') loadLogs()
   })
 
+  // arrow keys, Home and End in a tab list (the plugin tabs)
+  function tabKeys(e: KeyboardEvent, keys: string[], cur: string) {
+    const i = keys.indexOf(cur)
+    const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: keys.length - 1 }[e.key]
+    if (n === undefined) return
+    e.preventDefault()
+    const k = keys[(n + keys.length) % keys.length]
+    location.hash = `settings/plugins/${k}`
+    document.getElementById(`ptab-${k}`)?.focus()
+  }
+
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !store.tileEditor && !store.dockerOpen && !document.querySelector('.modal')) leave()
+    if (e.key === 'Escape' && !store.tileEditor && !store.dockerOpen && !document.querySelector('dialog[open]')) leave()
   }
 </script>
 
@@ -401,16 +413,27 @@
     {:else if shown?.id === 'plugins'}
       {@const tabs = [['installed', 'Installed'], ['connections', 'Connections'], ['catalog', 'Get plugins'], ['repos', 'Repositories']]}
       {@const t = tabs.some(([k]) => k === tab) ? tab : 'installed'}
-      <div class="tabs" role="tablist">
+      <!-- tabs: only the chosen one is a Tab stop, arrow keys move between them -->
+      <div class="tabs" role="tablist" aria-label="Plugins" tabindex="-1" onkeydown={(e) => tabKeys(e, tabs.map(([k]) => k), t)}>
         {#each tabs as [k, l] (k)}
-          <button role="tab" aria-selected={t === k} class:active={t === k} onclick={() => (location.hash = `settings/plugins/${k}`)}>{l}</button>
+          <button
+            role="tab"
+            id="ptab-{k}"
+            aria-selected={t === k}
+            aria-controls="ptab-panel"
+            tabindex={t === k ? 0 : -1}
+            class:active={t === k}
+            onclick={() => (location.hash = `settings/plugins/${k}`)}>{l}</button
+          >
         {/each}
       </div>
-      {#key t}<PluginsTab bind:s={s!} goto={go} view={t as 'installed'} />{/key}
+      <div id="ptab-panel" role="tabpanel" aria-labelledby="ptab-{t}">
+        {#key t}<PluginsTab bind:s={s!} goto={go} view={t as 'installed'} />{/key}
+      </div>
     {:else if shown?.id === 'media'}
       <MediaTab bind:s={s!} />
     {:else if shown?.id === 'docker'}
-      <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> Show Docker button in the top bar</label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={s.widgets.docker} /> Show Docker button in the top bar</label>
       <p class="muted small">One entry per Docker host. Each runs the small <strong>CasaDash agent</strong>, which can only list, start, stop and restart containers.</p>
       {#each s.docker as ep, i (i)}
         <div class="ep">

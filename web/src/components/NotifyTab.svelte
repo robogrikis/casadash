@@ -96,7 +96,7 @@
 {#each n.dests as d, i (i)}
   <div class="dest">
     <div class="row">
-      <label class="check"><input type="checkbox" bind:checked={d.enabled} /> <strong>{d.kind === 'discord' ? 'Discord' : 'Webhook'}</strong></label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={d.enabled} /> <strong>{d.kind === 'discord' ? 'Discord' : 'Webhook'}</strong></label>
       <span class="spacer"></span>
       <button class="btn small" disabled={!d.url} onclick={() => test(i, d)}>Send a test</button>
       <button class="btn small danger" title="Remove" aria-label="Remove" onclick={() => remove(i)}><Icon name="trash" /></button>
@@ -134,7 +134,7 @@
 {/if}
 
 <h4>Quiet hours</h4>
-<label class="check"><input type="checkbox" bind:checked={n.quiet.on} /> Don't push between</label>
+<label class="check"><input type="checkbox" role="switch" bind:checked={n.quiet.on} /> Don't push between</label>
 <div class="row">
   <select bind:value={n.quiet.from} disabled={!n.quiet.on} aria-label="Quiet from">
     {#each times as t (t)}<option value={t}>{clockLabel(t, timeFormat)}</option>{/each}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   import { onMount } from 'svelte'
   import { api, type Container, type EndpointContainers, type ScanStatus, type Suggestion, type Suggestions } from '../lib/api'
   import { store } from '../lib/store.svelte'
@@ -200,7 +201,7 @@
                   <span class="muted small">{busy[c.id]}…</span>
                 {:else if c.state === 'running'}
                   <button class="act" title="Restart" onclick={() => act(ep.id, c, 'restart')}><Icon name="restart" /></button>
-                  <button class="act" title="Stop" onclick={() => confirm(`Stop ${c.name}?`) && act(ep.id, c, 'stop')}><Icon name="stop" /></button>
+                  <button class="act" title="Stop" onclick={async () => (await ask({ text: `Stop ${c.name}?`, ok: 'Stop', danger: true })) && act(ep.id, c, 'stop')}><Icon name="stop" /></button>
                 {:else}
                   <button class="act" title="Start" onclick={() => act(ep.id, c, 'start')}><Icon name="play" /></button>
                 {/if}

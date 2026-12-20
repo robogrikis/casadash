@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   import LinksEditor from './LinksEditor.svelte'
   import ConnectionsPanel from './ConnectionsPanel.svelte'
   import ProjectsEditor from './ProjectsEditor.svelte'
@@ -147,16 +148,14 @@
     return r ? `from ${r.name}` : 'from a link'
   }
   /** Ask before installing anything the CasaDash project hasn't checked. */
-  function okUnverified(name: string, url: string) {
+  async function okUnverified(name: string, url: string) {
     if (isVerified(url)) return true
-    return confirm(
-      `${name} is not verified: nobody from CasaDash has checked it. It may break, stop working or misbehave, ` +
+    return (await ask(`${name} is not verified: nobody from CasaDash has checked it. It may break, stop working or misbehave, ` +
         `and it can contact the hosts it lists and the addresses you give it.\n\n` +
-        `Before you install it, read "How to check a plugin" (linked under Plugin repositories).\n\nInstall anyway?`,
-    )
+        `Before you install it, read "How to check a plugin" (linked under Plugin repositories).\n\nInstall anyway?`,))
   }
   async function installEntry(c: CatalogEntry, update = false) {
-    if (!update && !okUnverified(c.name, c.manifest)) return
+    if (!update && !(await okUnverified(c.name, c.manifest))) return
     const r = await act(() => api.post<{ id: string; updated: boolean }>('/api/plugins', { url: c.manifest }))
     if (r) store.toast(update ? `Updated ${c.name} to ${c.version}` : `Installed ${c.name}`)
   }
@@ -167,10 +166,10 @@
       await loadCatalog()
     }
   }
-  function addRepo() {
+  async function addRepo() {
     const u = newRepo.trim()
     if (!u || !data) return
-    if (!confirm('Plugins from this repository are not verified: nobody from CasaDash has checked them. Add it?')) return
+    if (!(await ask('Plugins from this repository are not verified: nobody from CasaDash has checked them. Add it?'))) return
     saveRepos([...data.repos, u])
   }
   const removeRepo = (u: string) => data && saveRepos(data.repos.filter((x) => x !== u))
@@ -184,31 +183,29 @@
   }
 
   /** A plugin that searches the local network asks first, and the grant is stored. */
-  function install(m: PluginManifest) {
+  async function install(m: PluginManifest) {
     const grants: string[] = []
     if (m.permissions?.lan) {
-      const ok = confirm(
-        `${m.name} searches your local network.\n\n` +
+      const ok = (await ask(`${m.name} searches your local network.\n\n` +
           `It may ask CasaDash to look for devices (a broadcast on your LAN), and to check ports and web pages ` +
           `of private addresses (192.168.x.x, 10.x.x.x, 172.16–31.x.x) that it found or that you enter. ` +
-          `Nothing leaves your network, and it can't reach anything else.\n\nAllow and install?`,
-      )
+          `Nothing leaves your network, and it can't reach anything else.\n\nAllow and install?`,))
       if (!ok) return
       grants.push('lan')
     }
     act(() => api.post('/api/plugins', { id: m.id, grants }), 'Plugin installed')
   }
   async function installFromUrl() {
-    if (!okUnverified('This plugin', installUrl.trim())) return
+    if (!(await okUnverified('This plugin', installUrl.trim()))) return
     const r = await act(() => api.post<{ id: string; updated: boolean }>('/api/plugins', { url: installUrl.trim() }))
     if (r) {
       store.toast(r.updated ? `Updated ${r.id}` : `Installed ${r.id}`)
       installUrl = ''
     }
   }
-  function uninstall(p: PluginView) {
+  async function uninstall(p: PluginView) {
     const n = widgetsOf(p.manifest.id).length
-    if (!confirm(`Remove ${p.manifest.name}${n ? ` and its ${n} widget(s)` : ''}?`)) return
+    if (!(await ask({ text: `Remove ${p.manifest.name}${n ? ` and its ${n} widget(s)` : ''}?`, ok: 'Remove', danger: true }))) return
     act(() => api.del(`/api/plugins/${encodeURIComponent(p.manifest.id)}`), 'Plugin removed')
   }
 
@@ -217,7 +214,7 @@
   let oldReleases = $derived(data?.widgets.filter((w) => w.plugin === 'github-releases' && !w.owner && w.settings.repo) ?? [])
   async function mergeReleases() {
     const n = oldReleases.length
-    if (!confirm(`Replace ${n} GitHub releases widget${n === 1 ? '' : 's'} with one Releases widget?`)) return
+    if (!(await ask(`Replace ${n} GitHub releases widget${n === 1 ? '' : 's'} with one Releases widget?`))) return
     if (await act(() => api.post('/api/releases/merge', {}), `Merged ${n} widget${n === 1 ? '' : 's'} into one Releases widget`)) store.widgetRev++
   }
   const manifestOf = (id: string) => data?.installed.find((p) => p.manifest.id === id)?.manifest ?? data?.builtin?.find((m) => m.id === id)
@@ -326,7 +323,7 @@
   let saved = $state('') // the settings as saved, to know when the form differs
   let changed = $derived(!!edit?.id && JSON.stringify(body()) !== saved)
   async function runAction(a: PluginAction) {
-    if (!edit?.id || !confirm(a.confirm || `${a.label}?`)) return
+    if (!edit?.id || !(await ask(a.confirm || `${a.label}?`))) return
     preview = null
     previewErr = `${a.label}…`
     try {
@@ -366,8 +363,8 @@
     }
   }
   const toggle = (w: PluginWidget) => act(() => api.put(`/api/plugins/widgets/${w.id}`, { title: w.title, enabled: !w.enabled }))
-  function removeWidget(w: PluginWidget) {
-    if (!confirm(`Remove the widget "${w.title || w.plugin}"?`)) return
+  async function removeWidget(w: PluginWidget) {
+    if (!(await ask({ text: `Remove the widget "${w.title || w.plugin}"?`, ok: 'Remove', danger: true }))) return
     act(() => api.del(`/api/plugins/widgets/${w.id}`), 'Widget removed')
   }
   function move(w: PluginWidget, dir: -1 | 1) {
@@ -389,7 +386,7 @@
   <h4>{edit.id ? 'Edit' : 'New'} {m.name} widget</h4>
   <label class="field"><span>Title (optional)</span><input type="text" maxlength="60" bind:value={edit.title} placeholder="Defaults to what the plugin provides" /></label>
   <label class="check" title="When off, only you (logged in) see this widget">
-    <input type="checkbox" bind:checked={edit.visible} /> Visible to everyone who sees the page <span class="muted small">(off: only people who edit the dashboard, and the widget’s own user)</span>
+    <input type="checkbox" role="switch" bind:checked={edit.visible} /> Visible to everyone who sees the page <span class="muted small">(off: only people who edit the dashboard, and the widget’s own user)</span>
   </label>
   {#if connKindOf(m.id)}
     {@const ck = connKindOf(m.id)!}
@@ -409,7 +406,7 @@
   {/if}
   {#each (m.settings ?? []).filter((f) => !fromConn(f.key)) as f (f.key)}
     {#if f.type === 'bool'}
-      <label class="check"><input type="checkbox" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
     {:else if f.type === 'note'}
       <label class="field">
         <span>{f.label}</span>
@@ -528,14 +525,14 @@
     <h4>Part of CasaDash</h4>
     <div class="card">
       <div class="bi">
-        <label class="check"><input type="checkbox" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={s.widgets.host} /> <span><strong>Host stats</strong> · CPU, RAM, disk and network of this machine</span></label>
       </div>
       {#if s.widgets.host}
-        <label class="check sub"><input type="checkbox" bind:checked={s.widgets.public} /> Host stats visible without login</label>
+        <label class="check sub"><input type="checkbox" role="switch" bind:checked={s.widgets.public} /> Host stats visible without login</label>
         <p class="muted small sub">In Docker, mount the host's <code>/proc</code> at <code>/host/proc</code>. Reachable from the internet? Keep server stats private.</p>
       {/if}
       <div class="bi">
-        <label class="check"><input type="checkbox" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers (button in the top bar)</span></label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={s.widgets.docker} /> <span><strong>Docker</strong> · start, stop and restart containers (button in the top bar)</span></label>
         <button class="link" onclick={() => goto('docker')}>Docker hosts</button>
       </div>
       <p class="muted small">Switches here are kept with <strong>Save</strong>.</p>
@@ -560,7 +557,7 @@
         {#each widgetsOf(m.id) as w (w.id)}
           {@const st = widgetStatus(m, w)}
           <div class="wrow">
-            <input type="checkbox" checked={w.enabled} title="Show on the dashboard" aria-label="Show on the dashboard" onchange={() => toggle(w)} />
+            <input type="checkbox" role="switch" checked={w.enabled} title="Show on the dashboard" aria-label="Show on the dashboard" onchange={() => toggle(w)} />
             <span class="wt"
               >{w.title || (w.settings.url as string) || (w.settings.repo as string) || connName(w.connection) || m.name}
               {#if m.id === 'links'}<span class="muted small">· {((w.settings.links as unknown[]) ?? []).length} links</span>{/if}

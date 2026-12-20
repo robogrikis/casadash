@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // Renders one plugin widget. Data comes from the server, which fetches
   // and caches it; this only polls the cached result. A plugin with its own
   // UI is drawn in a sandboxed iframe (opaque origin, strict CSP set by the
@@ -110,7 +111,7 @@
 
   async function runAction(a: PluginAction) {
     if (!store.state?.authed || running) return
-    if (!confirm(a.confirm || `${a.label}?`)) return
+    if (!(await ask(a.confirm || `${a.label}?`))) return
     running = a.id
     try {
       const r = await api.post<WidgetResult>(`/api/widgets/plugin/${encodeURIComponent(w.id)}/action`, { action: a.id })

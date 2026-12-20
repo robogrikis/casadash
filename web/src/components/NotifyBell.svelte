@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // The bell in the header (admin only): what needs attention. The server
   // collects it (notify.go); this asks every 30 seconds while the tab shows.
   import { onMount } from 'svelte'
@@ -44,7 +45,7 @@
     await load()
   }
   async function clear() {
-    if (!confirm('Delete all notifications?')) return
+    if (!(await ask({ text: 'Delete all notifications?', ok: 'Delete', danger: true }))) return
     await api.del('/api/notifications')
     await load()
   }

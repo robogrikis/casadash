@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // Connections: services (a Pi-hole, a Sonarr, a GitHub token) whose
   // address and secrets several widgets share. Secrets are write-only: the
   // server sends set ones back masked and keeps them when the mask returns.
@@ -89,7 +90,7 @@
     }
   }
   async function remove(c: Connection) {
-    if (!confirm(`Remove the connection "${c.name}"?`)) return
+    if (!(await ask({ text: `Remove the connection "${c.name}"?`, ok: 'Remove', danger: true }))) return
     busy = true
     const r = await store.run(() => api.del(`/api/connections/${c.id}`), 'Connection removed')
     busy = false
@@ -120,7 +121,7 @@
     {/if}
     {#each otherFields(k) as f (f.key)}
       {#if f.type === 'bool'}
-        <label class="check"><input type="checkbox" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
+        <label class="check"><input type="checkbox" role="switch" bind:checked={edit.values[f.key] as boolean} /> {f.label}</label>
       {:else}
         <label class="field">
           <span>{f.label}{f.required ? '' : ' (optional)'}</span>

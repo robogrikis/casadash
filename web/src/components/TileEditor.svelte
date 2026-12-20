@@ -117,8 +117,8 @@
         {#if !sizes.some(([v]) => v === form.size)}<option value={form.size}>{form.size.replace('x', '×')}</option>{/if}
       </select>
     </label>
-    <label class="check"><input type="checkbox" bind:checked={form.newTab} /> Open in new tab</label>
-    <label class="check"><input type="checkbox" bind:checked={form.ping} /> Show online status</label>
+    <label class="check"><input type="checkbox" role="switch" bind:checked={form.newTab} /> Open in new tab</label>
+    <label class="check"><input type="checkbox" role="switch" bind:checked={form.ping} /> Show online status</label>
     {#if form.ping}
       <label class="field">
         <span>Health check address <span class="muted">(optional)</span></span>
@@ -130,11 +130,11 @@
       </p>
     {/if}
     <label class="check" title="Off: private. Visitors and users who can’t edit the dashboard don’t see it; on your own page, only you do.">
-      <input type="checkbox" bind:checked={form.visible} /> Visible to everyone who sees the page
+      <input type="checkbox" role="switch" bind:checked={form.visible} /> Visible to everyone who sees the page
     </label>
     {#if form.ping}
       <label class="check" title="For things that are often off, such as a console or a laptop">
-        <input type="checkbox" bind:checked={form.hideDown} /> Hide while it's down
+        <input type="checkbox" role="switch" bind:checked={form.hideDown} /> Hide while it's down
       </label>
       <p class="muted small hint">
         Hidden from the dashboard after 2 failed checks, back on the first good one. Edit mode and search still show it. The check runs from the

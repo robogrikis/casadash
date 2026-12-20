@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from './lib/ask.svelte'
   import { onMount } from 'svelte'
   import { dndzone, type DndEvent } from 'svelte-dnd-action'
   import { flip } from 'svelte/animate'
@@ -11,6 +12,7 @@
   import GridWidget from './components/GridWidget.svelte'
   import ResizeHandle from './components/ResizeHandle.svelte'
   import HostWidget from './components/HostWidget.svelte'
+  import AskDialog from './components/AskDialog.svelte'
   import Icon from './components/Icon.svelte'
   import LoginModal from './components/LoginModal.svelte'
   import PluginWidget from './components/PluginWidget.svelte'
@@ -464,9 +466,7 @@
     if (!fullPage) return
     if (phonePage) return showPhone()
     if (
-      !confirm(
-        `Make a phone version of "${fullPage.name}"?\n\nPhones open it instead of this page. It shows the same apps and widgets (change one and it changes on both), in an order of its own where you can also hide things. Visitors and shared users see it when they see this page.`,
-      )
+      !(await ask(`Make a phone version of "${fullPage.name}"?\n\nPhones open it instead of this page. It shows the same apps and widgets (change one and it changes on both), in an order of its own where you can also hide things. Visitors and shared users see it when they see this page.`,))
     )
       return
     const p = await store.run(() => api.post<Page>(`/api/pages/${fullPage!.id}/phone`, {}), 'Phone version made: arrange it for phones')
@@ -477,7 +477,7 @@
   }
   async function removePhoneVersion() {
     if (!page?.phoneOf || !fullPage) return
-    if (!confirm(`Remove "${page.name}"? Phones show "${fullPage.name}" again. Its apps and widgets stay on "${fullPage.name}".`)) return
+    if (!(await ask({ text: `Remove "${page.name}"? Phones show "${fullPage.name}" again. Its apps and widgets stay on "${fullPage.name}".`, ok: 'Remove', danger: true }))) return
     const id = page.id
     if (await store.run(() => api.del(`/api/pages/${id}`), 'Phone version removed')) goto(fullPage)
   }
@@ -495,7 +495,7 @@
   }
   async function deleteGroup(g: Group) {
     const both = onPhonePage ? ` from "${fullPage?.name}" and its phone version (to leave it out on phones only, hide it with the eye)` : phonePage ? ' (from the phone version too)' : ''
-    if (!confirm(`Delete group "${g.name}"${g.tiles.length ? ` and its ${g.tiles.length} app(s)` : ''}${both}?`)) return
+    if (!(await ask({ text: `Delete group "${g.name}"${g.tiles.length ? ` and its ${g.tiles.length} app(s)` : ''}${both}?`, ok: 'Delete', danger: true }))) return
     await store.run(() => api.del(`/api/groups/${g.id}`), 'Group deleted')
   }
   async function addGroup() {
@@ -515,6 +515,14 @@
     await store.run(() => api.put(`/api/pages/${p.id}`, { name: change.name ?? '', public: change.public, sidebar: change.sidebar, shared: change.shared }))
   }
   let reportOpen = $state(false)
+
+  // Each new toast is shown again, so it lands above any dialog opened since.
+  let toastBox = $state<HTMLDivElement>()
+  $effect(() => {
+    if (!toastBox || !store.toasts.length) return
+    if (toastBox.matches(':popover-open')) toastBox.hidePopover()
+    toastBox.showPopover()
+  })
   // sharing: everyone logged in, groups or single users
   let sharing = $state<{ page: Page; targets: { id: string; name: string }[]; chosen: string[] } | null>(null)
   async function openShare(p: Page) {
@@ -542,7 +550,7 @@
     const groups = (st?.groups ?? []).filter((g) => g.pageId === p.id)
     const apps = groups.reduce((n, g) => n + g.tiles.filter((t) => !t.widget).length, 0)
     const ph = phoneFor.get(p.id)
-    if (!confirm(`Delete page "${p.name}"${groups.length ? ` with its ${groups.length} group(s) and ${apps} app(s)` : ''}${ph ? `, and its phone version "${ph.name}"` : ''}? This can't be undone.`)) return
+    if (!(await ask({ text: `Delete page "${p.name}"${groups.length ? ` with its ${groups.length} group(s) and ${apps} app(s)` : ''}${ph ? `, and its phone version "${ph.name}"` : ''}? This can't be undone.`, ok: 'Delete', danger: true }))) return
     if (await store.run(() => api.del(`/api/pages/${p.id}`), 'Page deleted')) goto(pages.find((x) => x.id !== p.id))
   }
   async function movePage(i: number, d: number) {
@@ -572,7 +580,7 @@
   }
   async function deleteTile(t: Tile) {
     const both = onPhonePage ? ` It goes from "${fullPage?.name}" too. To leave it out on phones only, hide it with the eye.` : phonePage ? ' It goes from the phone version too.' : ''
-    if (!confirm(`Remove ${t.name}?${both}`)) return
+    if (!(await ask({ text: `Remove ${t.name}?${both}`, ok: 'Remove', danger: true }))) return
     await store.run(() => api.del(`/api/tiles/${t.id}`), `Removed ${t.name}`)
   }
 
@@ -756,7 +764,7 @@
           <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Name of the phone version" />
           <span class="muted small" title="Visitors and shared users see it whenever they may see the full page">Seen by whoever sees {fullPage?.name}</span>
           <label class="check" title="Show the column of widgets on the phone version">
-            <input type="checkbox" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
+            <input type="checkbox" role="switch" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
           </label>
           <span class="spacer"></span>
           <button class="btn small" title="Edit the full page" onclick={showFull}>Full page</button>
@@ -768,12 +776,12 @@
           <input class="pname" value={page.name} onchange={(e) => renamePage(page!, (e.target as HTMLInputElement).value)} aria-label="Page name" />
           {#if store.can('edit') || store.isAdmin}
             <label class="check" title="Visitors who aren't logged in can see this page, with the addresses its apps and widgets link to. Apps and widgets marked private stay hidden.">
-              <input type="checkbox" checked={page.public} onchange={(e) => updatePage(page!, { public: (e.target as HTMLInputElement).checked })} /> Visible without login
+              <input type="checkbox" role="switch" checked={page.public} onchange={(e) => updatePage(page!, { public: (e.target as HTMLInputElement).checked })} /> Visible without login
             </label>
           {/if}
           <button class="mini" title="Share this page with users or groups" onclick={() => openShare(page!)}><Icon name="share" />{page.shared?.length ? ' ' + page.shared.length : ''}</button>
           <label class="check" title="Show the column of widgets on this page">
-            <input type="checkbox" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
+            <input type="checkbox" role="switch" checked={page.sidebar} onchange={(e) => updatePage(page!, { sidebar: (e.target as HTMLInputElement).checked })} /> Side column
           </label>
           <span class="spacer"></span>
           {#if pi === 0}<span class="muted small">Home page</span>{/if}
@@ -981,7 +989,8 @@
   <TileEditor tile={store.tileEditor.tile} groupId={store.tileEditor.groupId} onclose={() => (store.tileEditor = null)} />
 {/if}
 
-<div class="toasts" aria-live="polite">
+<AskDialog />
+<div class="toasts" popover="manual" bind:this={toastBox} aria-live="polite">
   {#each store.toasts as t (t.id)}
     <div class="toast glass {t.kind}">{t.text}</div>
   {/each}
@@ -1552,8 +1561,16 @@
     padding: 30px;
     text-align: center;
   }
+  /* a popover, so the browser puts it above open dialogs (the "top layer") */
   .toasts {
     position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    overflow: visible;
     bottom: calc(20px + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);

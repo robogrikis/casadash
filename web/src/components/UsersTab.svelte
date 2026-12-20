@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // Users, their groups and how they sign in. A group is a set of switches;
   // nobody can give out switches they don't have, and only the owner hands
   // on ownership. Sign-in settings are the owner's alone. Proxy login and
@@ -73,7 +74,7 @@
     busy = false
   }
   async function remove(u: User) {
-    if (!confirm(`Remove ${u.name}? They are signed out everywhere, and their own pages, widgets and API tokens are deleted.`)) return
+    if (!(await ask({ text: `Remove ${u.name}? They are signed out everywhere, and their own pages, widgets and API tokens are deleted.`, ok: 'Remove', danger: true }))) return
     await store.run(() => api.del(`/api/users/${u.id}`), `${u.name} removed`)
     await load()
   }
@@ -81,7 +82,7 @@
   async function handOver() {
     const h = handing!
     const u = users?.find((x) => x.id === h.id)
-    if (!u || !confirm(`Make ${u.name} the owner? You become an admin, and only ${u.name} can hand it back.`)) return
+    if (!u || !(await ask(`Make ${u.name} the owner? You become an admin, and only ${u.name} can hand it back.`))) return
     busy = true
     if (await store.run(() => api.post(`/api/users/${h.id}/owner`, { password: h.password }), `${u.name} is the owner now`)) {
       handing = null
@@ -108,7 +109,7 @@
     busy = false
   }
   async function removeGroup(g: UserGroup) {
-    if (!confirm(`Remove the group ${g.name}?`)) return
+    if (!(await ask({ text: `Remove the group ${g.name}?`, ok: 'Remove', danger: true }))) return
     await store.run(() => api.del(`/api/usergroups/${g.id}`), 'Group removed')
     await load()
   }
@@ -159,7 +160,7 @@
           {/if}
           <label class="field"><span>New password (8+ characters, empty keeps it)</span><input type="password" bind:value={editing.password} autocomplete="new-password" /></label>
           {#if u.group !== 'owner' && u.password}
-            <label class="check"><input type="checkbox" bind:checked={editing.clear} /> Remove the password (single sign-on or proxy only)</label>
+            <label class="check"><input type="checkbox" role="switch" bind:checked={editing.clear} /> Remove the password (single sign-on or proxy only)</label>
           {/if}
           <div class="row">
             <button class="btn small primary" disabled={busy} onclick={save}>Save</button>
@@ -238,7 +239,7 @@
 {#if users && si}
   <h4>Single sign-on (OpenID Connect)</h4>
   <p class="muted small">A “Sign in with …” button on the login form, for Authentik, Authelia, Keycloak, Pocket ID and other OpenID providers. People sign in as the CasaDash user with the same name. The password login keeps working, also when the provider is down.</p>
-  <label class="check"><input type="checkbox" bind:checked={si.oidc.enabled} /> Turn on single sign-on</label>
+  <label class="check"><input type="checkbox" role="switch" bind:checked={si.oidc.enabled} /> Turn on single sign-on</label>
   <label class="field"><span>Provider address (issuer)</span><input type="url" bind:value={si.oidc.issuer} placeholder="https://auth.example.com/application/o/casadash" /></label>
   <div class="row wrap">
     <label class="field grow"><span>Client ID</span><input type="text" bind:value={si.oidc.clientId} autocapitalize="off" spellcheck="false" /></label>
@@ -259,12 +260,12 @@
       <select bind:value={si.oidc.autoCreate}><option value="">Refuse</option>{#each newcomerGroups as g (g.id)}<option value={g.id}>Add to {g.name}</option>{/each}</select>
     </label>
   </div>
-  <label class="check"><input type="checkbox" bind:checked={si.oidc.admins} /> The owner and admins may sign in this way too</label>
+  <label class="check"><input type="checkbox" role="switch" bind:checked={si.oidc.admins} /> The owner and admins may sign in this way too</label>
   <p class="muted small">Off: people whose group has System use their password. Each CasaDash user is tied to the provider account that first signs in as them; changing the provider’s address unties everyone.</p>
 
   <h4>Login through a reverse proxy</h4>
   <p class="muted small">If an authentication proxy such as Authelia or Authentik (on its own, or behind a proxy like Nginx Proxy Manager or Traefik) signs people in before they reach CasaDash, it can pass the user name in a header. CasaDash believes that header only on connections that come straight from the addresses below.</p>
-  <label class="check"><input type="checkbox" bind:checked={si.proxy.enabled} /> Turn on proxy login</label>
+  <label class="check"><input type="checkbox" role="switch" bind:checked={si.proxy.enabled} /> Turn on proxy login</label>
   <label class="field"
     ><span>Your proxy’s addresses or networks, one per line</span>
     <textarea rows="2" bind:value={trustedText} placeholder="192.168.1.5&#10;172.18.0.0/16"></textarea>
@@ -278,7 +279,7 @@
     </label>
   </div>
   <label class="field"><span>Log out address (optional, the proxy’s own logout)</span><input type="url" bind:value={si.proxy.logoutUrl} placeholder="https://auth.example.com/logout" /></label>
-  <label class="check"><input type="checkbox" bind:checked={si.proxy.admins} /> The owner and admins may sign in this way too</label>
+  <label class="check"><input type="checkbox" role="switch" bind:checked={si.proxy.admins} /> The owner and admins may sign in this way too</label>
   <p class="muted small">
     Make sure people can’t reach CasaDash around the proxy, and that the proxy <strong>overwrites or removes this header on every request</strong>, on every address that leads to CasaDash. A proxy host without forward authentication passes a visitor’s own header straight through. Authelia sends <code>Remote-User</code>; Authentik sends <code>X-authentik-username</code>.
     {#if si.proxy.admins}Your owner account is called <strong>{users.find((u) => u.group === 'owner')?.name}</strong>: whoever the proxy names that way is the owner.{:else}The owner and admins keep using their password.{/if}

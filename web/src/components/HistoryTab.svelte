@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from '../lib/ask.svelte'
   // Change history: every change to the dashboard, by you or an AI
   // assistant, with Undo; and restore points to go back to a whole earlier
   // state. Admin only (internal/api/history.go).
@@ -61,7 +62,7 @@
   }
 
   async function restore(p: RestorePoint) {
-    if (!confirm(`Put the dashboard back as it was ${when(p.at)}? This is itself recorded, so you can undo it.`)) return
+    if (!(await ask(`Put the dashboard back as it was ${when(p.at)}? This is itself recorded, so you can undo it.`))) return
     busy = true
     try {
       const r = await api.post<{ entry: HistoryEntry; warnings?: string[] }>(`/api/history/points/${p.id}/restore`)

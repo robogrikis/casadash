@@ -76,7 +76,7 @@
             <input type="text" maxlength="200" bind:value={p.filter} placeholder="Version filter (optional), e.g. ^v2\." aria-label="Version filter" />
             <input type="text" bind:value={p.icon} placeholder="Icon (optional): jellyfin, mdi-home, /uploads/…" aria-label="Icon" />
           </div>
-          <label class="check small"><input type="checkbox" bind:checked={p.pre} /> Include pre-releases (beta, rc, …)</label>
+          <label class="check small"><input type="checkbox" role="switch" bind:checked={p.pre} /> Include pre-releases (beta, rc, …)</label>
         {:else}
           <button class="link small" onclick={() => (more[i] = true)}>More: container, version filter, icon, pre-releases</button>
         {/if}
